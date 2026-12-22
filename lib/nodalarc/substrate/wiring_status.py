@@ -97,6 +97,10 @@ class NodeWiringStatus(BaseModel):
     pod_uid: str
     sandbox_id: str
     netns_id: str
+    # The Node Agent pass that wired the pod. One pass wires every pod of its
+    # server from nothing, so a pod that was never replaced still loses its
+    # links when another pod on its server is. The sandbox alone cannot say so.
+    wiring_pass: str
     status: PhaseState
     phases: list[WiringPhaseResult]
     dirty_kernel: bool = False
@@ -109,6 +113,7 @@ class NodeWiringStatus(BaseModel):
         "pod_uid",
         "sandbox_id",
         "netns_id",
+        "wiring_pass",
     )
     @classmethod
     def _nonempty(cls, value: str) -> str:
@@ -124,6 +129,13 @@ class NodeWiringStatus(BaseModel):
             repeated = sorted({name for name in names if names.count(name) > 1})
             raise ValueError(f"wiring status phases repeated: {', '.join(repeated)}")
         return value
+
+    @property
+    def wired_sandbox(self) -> str:
+        """The pod's sandbox as one wiring pass left it. It changes when the pod is replaced
+        and when its server is wired again, and in both cases the links its interfaces carried
+        are gone."""
+        return f"{self.sandbox_id}/{self.wiring_pass}"
 
     def ready_for(self, manifest: WiringManifest) -> bool:
         """The one readiness rule: this row proves every phase the manifest requires.
@@ -151,6 +163,7 @@ def wiring_row(
     pod_uid: str,
     sandbox_id: str,
     netns_id: str,
+    wiring_pass: str,
     state: RowState,
 ) -> NodeWiringStatus:
     """A complete row for one node in one of its two whole states.
@@ -172,6 +185,7 @@ def wiring_row(
         pod_uid=pod_uid,
         sandbox_id=sandbox_id,
         netns_id=netns_id,
+        wiring_pass=wiring_pass,
         status=state,
         phases=[
             WiringPhaseResult(phase=phase, status=phase_state) for phase in REQUIRED_WIRING_PHASES
@@ -187,6 +201,7 @@ def failed_status(
     pod_uid: str,
     sandbox_id: str,
     netns_id: str,
+    wiring_pass: str,
     phase: str,
     error_message: str,
     dirty_kernel: bool = False,
@@ -218,6 +233,7 @@ def failed_status(
         pod_uid=pod_uid,
         sandbox_id=sandbox_id,
         netns_id=netns_id,
+        wiring_pass=wiring_pass,
         status="dirty_kernel" if dirty_kernel else "failed",
         phases=phases,
         dirty_kernel=dirty_kernel,

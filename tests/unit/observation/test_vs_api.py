@@ -2067,6 +2067,22 @@ class TestActuationHealth:
         ]
         assert health["scheduler_instances"][0]["status"] == "clean"
 
+    def test_a_session_wired_again_shows_only_its_new_schedulers_state(self):
+        """The Operator gives the session a new wiring generation and a new Scheduler. What the
+        replaced one last said about a node is not shown beside the new one's word."""
+        ctx = SessionContext.__new__(SessionContext)
+        ctx._init_state_only()
+        replaced = {"instance": "sched-old", "node_id": "gs-den", "generation": "sha256:old"}
+        ctx._update_actuation_notice(
+            self._event(**replaced, code="KERNEL_DIRTY", after="kernel_dirty")
+        )
+        current = {"instance": "sched-new", "node_id": "gs-den", "generation": "sha256:new"}
+        ctx._update_actuation_notice(self._event(**current, code="ACTUATION_CLEAN", after="clean"))
+
+        instances = ctx.build_actuation_health()["scheduler_instances"]
+        assert [inst["scheduler_instance_id"] for inst in instances] == ["sched-new"]
+        assert ctx.actuation_notices_by_key == {}
+
     def test_health_reports_worst_state_across_known_ground_stations(self):
         ctx = SessionContext.__new__(SessionContext)
         ctx._init_state_only()
@@ -2216,6 +2232,28 @@ class TestKernelActualRecovery:
                     writer_epoch=epoch,
                 )
             assert "sched-old" not in ctx.actual_links_by_instance, order
+            assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-09")}), order
+
+    def test_a_session_wired_again_shows_no_link_of_its_replaced_wiring(self):
+        """A new wiring generation took every link of the old one out of the kernel. The replaced
+        Scheduler's retained set, whenever it arrives, must not show them as up."""
+        published = {
+            "sched-old": ("sha256:old", 1, [("gs-den", "sat-03")]),
+            "sched-new": ("sha256:new", 2, [("gs-den", "sat-09")]),
+        }
+        for order in (("sched-old", "sched-new"), ("sched-new", "sched-old")):
+            ctx = SessionContext.__new__(SessionContext)
+            ctx._init_state_only()
+            for instance in order:
+                generation, epoch, pairs = published[instance]
+                self._deliver(
+                    ctx,
+                    instance=instance,
+                    pairs=pairs,
+                    emitted_at=self._EMITTED_AT,
+                    generation=generation,
+                    writer_epoch=epoch,
+                )
             assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-09")}), order
 
     def _ctx_with_snapshot_and_clean_roster(self):

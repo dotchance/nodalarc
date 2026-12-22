@@ -196,3 +196,61 @@ def test_a_container_the_kernel_killed_is_named_and_not_counted_as_running():
     )
     assert view.running_count == 2
     assert view.describe_terminations() == "sat-p00s00/c0 OOMKilled (exit 137)"
+
+
+def test_the_wiring_a_scheduler_is_bound_to_changes_when_a_server_is_wired_again():
+    """The Operator replaces the Scheduler when the wiring differs from the one it is bound to. A
+    pod that kept its sandbox while its server was wired again lost its links all the same. The
+    generation tells whether the Operator asked for that or the server did it on its own."""
+    from nodalarc.substrate.manifest_contract import REQUIRED_WIRING_PHASES
+    from nodalarc.substrate.wiring_status import (
+        WIRING_STATUS_ANNOTATION,
+        NodeWiringStatus,
+        encode_status,
+    )
+    from nodalarc_operator.session_pods import SessionPodView, SessionWiring, _observed
+
+    identity = _identity()
+
+    def wiring(passes: dict[str, str], *, generation: str = "g1", order=EXPECTED) -> SessionWiring:
+        pods = []
+        for node_id in order:
+            pod = _pod(node_id)
+            pod.metadata.annotations[WIRING_STATUS_ANNOTATION] = encode_status(
+                NodeWiringStatus(
+                    node_id=node_id,
+                    session_id=RUN,
+                    session_run_id=RUN,
+                    wiring_generation=generation,
+                    pod_uid=pod.metadata.uid,
+                    sandbox_id=f"sb-{node_id}",
+                    netns_id="4026532100",
+                    wiring_pass=passes[node_id],
+                    status="ready",
+                    phases=[{"phase": p, "status": "ready"} for p in REQUIRED_WIRING_PHASES],
+                )
+            )
+            pods.append(_observed(pod, identity.classify(pod)))
+        return SessionPodView(identity=identity, pods=tuple(pods)).wiring()
+
+    wired = {"sat-p00s00": "1", "sat-p00s01": "1", "gs-denver": "2"}
+    first = wiring(wired)
+    assert first == wiring(wired, order=tuple(reversed(EXPECTED)))
+    assert first == SessionWiring.parse(str(first))
+    assert not first.left_links_half_down(first)
+
+    one_server_again = wiring({**wired, "gs-denver": "3"})
+    assert one_server_again != first and one_server_again.left_links_half_down(first)
+    # Every server was wired again: no far end holds a half, so once is enough.
+    every_server_again = wiring({"sat-p00s00": "4", "sat-p00s01": "4", "gs-denver": "5"})
+    assert every_server_again != first and not every_server_again.left_links_half_down(first)
+    # The Operator asked for this one.
+    new_generation = wiring({**wired, "gs-denver": "3"}, generation="g2")
+    assert new_generation != first and not new_generation.left_links_half_down(first)
+
+    unproven = SessionPodView(
+        identity=identity,
+        pods=tuple(_observed(p, identity.classify(p)) for p in (_pod(n) for n in EXPECTED)),
+    )
+    with pytest.raises(SessionPodStateError, match="no wiring proof"):
+        unproven.wiring()

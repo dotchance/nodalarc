@@ -8,6 +8,8 @@ change, it diffs desired (the wiring manifest) vs actual (kernel) and acts:
   Case A — No kernel state, no current wiring proof: wire from scratch
   Case B — Every local pod carries current wiring proof: no-op
   Case C — Kernel state exists but proof is absent or stale: clean, re-wire
+A server that wires no pod (no manifest, or a manifest that places every pod
+elsewhere) is cleaned and proven to hold no NodalArc device.
 """
 
 from __future__ import annotations

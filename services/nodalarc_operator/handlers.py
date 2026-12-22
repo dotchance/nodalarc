@@ -22,6 +22,7 @@ import enum
 import functools
 import logging
 import os
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -70,6 +71,7 @@ from nodalarc_operator.session_deployer import (
     prepare_session_workloads,
     retire_session_services,
     roll_session_services,
+    scheduler_wiring,
     session_services_on_other_run,
     teardown_session,
     wait_for_session_services_retired,
@@ -81,6 +83,7 @@ from nodalarc_operator.session_pods import (
     SessionPodIdentity,
     SessionPodStateError,
     SessionPodView,
+    canonical_node_id,
     delete_all_owned_pods,
     delete_ineligible_pods,
     observe_session_pods,
@@ -497,8 +500,10 @@ def _wiring_manifest_matches_spec(
     expected_count: int,
     session_run_id: str,
     desired_platform_hash: str,
+    placement: Mapping[str, str],
 ) -> bool:
-    """Return True only when the live wiring manifest matches desired session identity."""
+    """Return True only when the live wiring manifest matches the desired session identity and
+    names the server each session pod runs on (``placement``, from this pass's observation)."""
     from nodalarc_operator.session_deployer import _get_v1
 
     v1 = _get_v1()
@@ -573,6 +578,34 @@ def _wiring_manifest_matches_spec(
             desired_session_id,
             manifest.get("wiring_generation") or "",
             data.get("wiring_generation") or "",
+        )
+        return False
+    # Kubernetes evicts the pods of a lost server and this Operator creates them again on the
+    # servers left. Each Node Agent wires the pods the manifest places on it and no others.
+    moves = Counter(
+        (str(node.get("host")), str(placement.get(canonical_node_id(node_id))))
+        for node_id, node in manifest_nodes.items()
+        if node.get("host") != placement.get(canonical_node_id(node_id))
+    )
+    if moves:
+        described = ", ".join(
+            f"{count} from {old} to {new}" for (old, new), count in sorted(moves.items())
+        )
+        log.warning(
+            "%d session pod(s) run on another server than the wiring manifest names (%s): "
+            "wiring every server again; every link drops once",
+            moves.total(),
+            described,
+            extra={
+                "code": "SESSION_PODS_MOVED",
+                "details": {
+                    "session_run_id": session_run_id,
+                    "moves": [
+                        {"from": old, "to": new, "pods": count}
+                        for (old, new), count in sorted(moves.items())
+                    ],
+                },
+            },
         )
         return False
     return True
@@ -1068,8 +1101,10 @@ async def _reconcile_session(
         expected_count,
         session_run_id,
         platform_hash,
+        view.placement(),
     )
-    if not manifest_current:
+
+    async def _publish_manifest(replaces_generation: str | None) -> bool:
         refresh_message = "Writing pod IP addresses and wiring manifest"
         _update_status(
             name,
@@ -1096,6 +1131,7 @@ async def _reconcile_session(
                 active_session,
                 platform_hash,
                 view.placement(),
+                replaces_generation,
             )
 
             # OME and the Scheduler do NOT start here: their runtime session
@@ -1159,6 +1195,9 @@ async def _reconcile_session(
         )
         log.info("Reconcile: wiring manifest written, advanced to Wiring")
         return False
+
+    if not manifest_current:
+        return await _publish_manifest(None)
 
     # Manifest exists — check wiring completion
     try:
@@ -1235,10 +1274,37 @@ async def _reconcile_session(
         log.debug("Reconcile: wired, %d/%d pods running", ready, expected_count)
         return False
 
+    # When some servers were wired again on their own, every link of their
+    # routers is gone and the servers at the far ends still hold their halves.
+    # One generation is one wiring of the whole session, so the session gets a
+    # new one and no half is left anywhere.
+    wiring = view.wiring()
+    try:
+        bound = await loop.run_in_executor(None, scheduler_wiring, namespace)
+    except kubernetes.client.rest.ApiException as exc:
+        log.warning("Reconcile: Scheduler wiring check failed: %s", exc)
+        return True
+    if bound is not None and wiring.left_links_half_down(bound):
+        log.warning(
+            "%d server(s) were wired again on their own (a session pod was replaced or lost its "
+            "network namespace) and %d were not: wiring every server again; every link drops once",
+            len(wiring.passes - bound.passes),
+            len(wiring.passes & bound.passes),
+            extra={
+                "code": "SESSION_WIRED_AGAIN",
+                "details": {
+                    "session_run_id": session_run_id,
+                    "replaced_generation": wiring.generation,
+                },
+            },
+        )
+        return await _publish_manifest(wiring.generation)
+
     # Wired and all workloads Running — now (and only now) start the
     # session services: write the runtime session ConfigMap they load and
     # roll OME and the Scheduler onto it. Both steps are no-ops on every later
-    # pass with the same runtime.
+    # pass with the same runtime and the same wiring. When a server was wired
+    # again since, the Scheduler alone is replaced.
     try:
         runtime_config_current = await loop.run_in_executor(
             None,
@@ -1257,7 +1323,12 @@ async def _reconcile_session(
                 deployment_context,
             )
         await loop.run_in_executor(
-            None, roll_session_services, namespace, runtime_hash, session_run_id
+            None,
+            roll_session_services,
+            namespace,
+            runtime_hash,
+            session_run_id,
+            wiring,
         )
     except kubernetes.client.rest.ApiException as exc:
         log.warning("Reconcile: session service start error: %s", exc)
@@ -1271,6 +1342,7 @@ async def _reconcile_session(
             runtime_hash,
             active_session.proof,
             deployment_context,
+            wiring,
         )
     except kubernetes.client.rest.ApiException as exc:
         log.warning("Reconcile: platform readiness check error: %s", exc)
@@ -1699,6 +1771,7 @@ async def _audit_ready(spec, name, namespace, meta, status, runtime: _SessionRun
             verification.runtime_hash,
             runtime.active_session.proof,
             verification.deployment_context,
+            view.wiring(),
         )
     except kubernetes.client.rest.ApiException as exc:
         log.warning("Ready session platform proof check failed: %s", exc)

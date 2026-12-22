@@ -31,7 +31,7 @@ from nodalarc.substrate.manifest_contract import (
     POD_SESSION_RUN_LABEL,
     WIRING_MANIFEST_CONFIGMAP,
 )
-from nodalarc.substrate.wiring_status import WIRING_STATUS_ANNOTATION
+from nodalarc.substrate.wiring_status import WIRING_STATUS_ANNOTATION, decode_status
 from nodalarc.workload_target import NODE_ID_LABEL
 
 from nodalarc_operator.workloads.materializer import WORKLOAD_SELECTION_ANNOTATION
@@ -289,6 +289,40 @@ def _list_session_pods(v1: kubernetes.client.CoreV1Api, namespace: str) -> list[
 
 
 @dataclass(frozen=True, slots=True)
+class SessionWiring:
+    """One wiring of a session's pods: the generation the Operator published, and the Node Agent
+    passes that wired it, one per server.
+
+    A Scheduler commands the wiring its gate proved when it started. A pass wires every pod of
+    its server from nothing, so any other pass means links that Scheduler holds as up are gone.
+    When the generation is still the same, the Operator did not ask for the new pass: the server
+    was wired again on its own, because a pod on it was replaced or lost its network namespace.
+    """
+
+    generation: str
+    passes: frozenset[str]
+
+    def __str__(self) -> str:
+        return f"{self.generation}/{','.join(sorted(self.passes))}"
+
+    @classmethod
+    def parse(cls, value: str) -> SessionWiring:
+        generation, _separator, passes = value.partition("/")
+        if not (generation and passes):
+            raise ValueError(f"not a session wiring: {value!r}")
+        return cls(generation=generation, passes=frozenset(passes.split(",")))
+
+    def left_links_half_down(self, before: SessionWiring) -> bool:
+        """Whether some servers were wired again since ``before`` and others were not. The others
+        still hold their halves of the links the first dropped."""
+        return (
+            self.generation == before.generation
+            and self.passes != before.passes
+            and not self.passes.isdisjoint(before.passes)
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class SessionPodView:
     """Membership, placement and addresses derived from one observation."""
 
@@ -356,6 +390,23 @@ class SessionPodView:
                 "missing session pod placement for manifest nodes: " + ", ".join(missing[:20])
             )
         return placement
+
+    def wiring(self) -> SessionWiring:
+        """The wiring the current pods prove. Asked once every pod carries proof of the active
+        generation; a pod without proof, or proofs of two generations, are refused."""
+        generations = set()
+        passes = set()
+        for pod in self.current:
+            if pod.wiring_proof is None:
+                raise SessionPodStateError(f"session pod {pod.name} carries no wiring proof")
+            proof = decode_status(pod.wiring_proof)
+            generations.add(proof.wiring_generation)
+            passes.add(proof.wiring_pass)
+        if len(generations) != 1:
+            raise SessionPodStateError(
+                f"the session pods prove {len(generations)} wiring generations, not one"
+            )
+        return SessionWiring(generation=generations.pop(), passes=frozenset(passes))
 
     def describe_terminations(self, limit: int = 5) -> str:
         """The current pods' terminated containers (OOMKilled among them), or empty."""

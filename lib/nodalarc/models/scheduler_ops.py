@@ -226,11 +226,11 @@ class ActualLinkSnapshot(BaseModel):
     snapshot by it. A restarted Scheduler takes its predecessor's links from the
     current snapshot before it commands anything.
 
-    ``wired_sandboxes`` names, for every session node, the CRI sandbox of the pod the Node
-    Agent wired, as the instance's wiring gate proved it. The links in ``active_links`` live in
-    those sandboxes' network namespaces. A pod replaced under the same wiring generation is
-    wired anew from nothing, so a successor takes over only what sits in sandboxes its own
-    wiring gate still proves.
+    ``wired_sandboxes`` names, for every session node, the CRI sandbox of its pod and the Node
+    Agent pass that wired it (``NodeWiringStatus.wired_sandbox``), as the instance's wiring gate
+    proved it. The links in ``active_links`` live in those sandboxes' network namespaces. A pass
+    wires every pod of its server from nothing, a pod that was not replaced included, so a
+    successor takes over only what sits in wired sandboxes its own wiring gate still proves.
 
     ``pending_pairs`` carries the Scheduler-owned in_flight -> faulted clock for every
     desired-but-not-kernel-actual pair (see ``PendingActuationPair``); it rides the same
@@ -260,9 +260,11 @@ class ActualLinkSnapshot(BaseModel):
 
 
 def current_actual_links(
-    snapshots: Iterable[ActualLinkSnapshot], *, session_id: str, wiring_generation: str
+    snapshots: Iterable[ActualLinkSnapshot], *, session_id: str, wiring_generation: str | None
 ) -> ActualLinkSnapshot | None:
-    """The snapshot of the Scheduler that last commanded a session's wiring generation.
+    """The snapshot of the Scheduler that last commanded a session's wiring generation, or the
+    session itself when ``wiring_generation`` is None: a session wired again has the snapshots of
+    more than one generation, and only its last commander's links are in the kernel.
 
     Each Scheduler instance retains one snapshot on its own subject, at the writer epoch it
     commanded with. The writer Lease gives each instance that takes it a higher epoch than the
@@ -273,7 +275,8 @@ def current_actual_links(
     matching = [
         snapshot
         for snapshot in snapshots
-        if snapshot.session_id == session_id and snapshot.wiring_generation == wiring_generation
+        if snapshot.session_id == session_id
+        and wiring_generation in (None, snapshot.wiring_generation)
     ]
     if not matching:
         return None
@@ -281,7 +284,7 @@ def current_actual_links(
     current = [snapshot for snapshot in matching if snapshot.writer_epoch == top]
     if len(current) > 1:
         raise ValueError(
-            f"session {session_id} generation {wiring_generation}: Scheduler instances "
+            f"session {session_id} generation {wiring_generation or 'any'}: Scheduler instances "
             f"{sorted(s.scheduler_instance_id for s in current)} all published at writer epoch "
             f"{top}; the writer Lease gives each instance its own epoch"
         )

@@ -65,6 +65,7 @@ def _row(phases: list[dict], *, status: str = "ready") -> dict:
         "pod_uid": "pod-sat-a",
         "sandbox_id": "sb-sat-a",
         "netns_id": "4026532100",
+        "wiring_pass": "pass-1",
         "status": status,
         "phases": phases,
         "dirty_kernel": False,
@@ -156,7 +157,15 @@ def test_constructor_refuses_states_it_cannot_express() -> None:
     manifest = _manifest()
     for state in ("failed", "dirty_kernel", "pending_pid"):
         with pytest.raises(ValueError, match="state must be ready or wiring"):
-            wiring_row("sat-a", manifest, pod_uid="p", sandbox_id="s", netns_id="n", state=state)  # type: ignore[arg-type]
+            wiring_row(
+                "sat-a",
+                manifest,
+                pod_uid="p",
+                sandbox_id="s",
+                netns_id="n",
+                wiring_pass="1",
+                state=state,  # type: ignore[arg-type]
+            )
 
 
 def test_manifest_required_phases_must_be_unique() -> None:
@@ -169,16 +178,27 @@ def test_manifest_required_phases_must_be_unique() -> None:
 
 def test_one_constructor_keeps_the_ready_and_wiring_distinction() -> None:
     manifest = _manifest()
-    ready = wiring_row("sat-a", manifest, pod_uid="p", sandbox_id="s", netns_id="n", state="ready")
-    wiring = wiring_row(
-        "sat-a", manifest, pod_uid="p", sandbox_id="s", netns_id="n", state="wiring"
-    )
+    identity = {"pod_uid": "p", "sandbox_id": "s", "netns_id": "n", "wiring_pass": "1"}
+    ready = wiring_row("sat-a", manifest, **identity, state="ready")
+    wiring = wiring_row("sat-a", manifest, **identity, state="wiring")
 
     assert ready.status == "ready" and ready.ready_for(manifest)
     assert {phase.status for phase in ready.phases} == {"ready"}
     assert wiring.status == "wiring" and not wiring.ready_for(manifest)
     assert {phase.status for phase in wiring.phases} == {"pending_pid"}
     assert [phase.phase for phase in wiring.phases] == list(REQUIRED_WIRING_PHASES)
+
+
+def test_a_pod_wired_again_is_not_the_wired_sandbox_it_was() -> None:
+    """One replaced pod gets its whole server wired again. The other pods keep their sandboxes
+    and lose their links, so what a Scheduler proved in them no longer holds."""
+    identity = {"pod_uid": "p", "sandbox_id": "s", "netns_id": "n", "state": "ready"}
+    first = wiring_row("sat-a", _manifest(), **identity, wiring_pass="1")
+    again = wiring_row("sat-a", _manifest(), **identity, wiring_pass="2")
+
+    assert first.ready_for(_manifest()) and again.ready_for(_manifest())
+    assert first.wired_sandbox == first.model_copy().wired_sandbox
+    assert first.wired_sandbox != again.wired_sandbox
 
 
 def test_rule_needs_the_manifest_identity() -> None:

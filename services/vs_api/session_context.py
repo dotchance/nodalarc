@@ -1277,10 +1277,11 @@ class SessionContext:
         carries ``pending_pairs`` (the Scheduler-owned in_flight -> faulted clock) and
         ``emitted_at``, so the divergence timing recovers atomically with the actual set.
         We stamp ``received_at`` on receipt so ``pending_actuation`` can derive divergence
-        age skew-free. Of the snapshots of one wiring generation only the current one is kept:
-        ``current_actual_links`` picks it by writer epoch, the rule a restarted Scheduler uses
-        to take over its predecessor's links. A snapshot of an earlier writer is a dead
-        predecessor's and is dropped, so a stale set never over-reports kernel-up.
+        age skew-free. Of the session's snapshots only the current one is kept, whichever
+        wiring generation it names: ``current_actual_links`` picks it by writer epoch, the rule a
+        restarted Scheduler uses to take over its predecessor's links. A snapshot of an earlier
+        writer is a dead predecessor's and is dropped, so a stale set never over-reports
+        kernel-up.
         """
         try:
             snap = ActualLinkSnapshot.model_validate_json(msg.data)
@@ -1309,12 +1310,12 @@ class SessionContext:
             peers = {
                 old_instance: rec
                 for old_instance, rec in self.actual_links_by_instance.items()
-                if old_instance != instance_id and rec["generation"] == snap.wiring_generation
+                if old_instance != instance_id
             }
             current = current_actual_links(
                 [*(rec["snapshot"] for rec in peers.values()), snap],
                 session_id=snap.session_id,
-                wiring_generation=snap.wiring_generation,
+                wiring_generation=None,
             )
             if current is None:
                 raise RuntimeError(f"no current snapshot among those including {instance_id}'s own")
@@ -1421,18 +1422,13 @@ class SessionContext:
         after_state = parse_actuation_state(details.get("actuation_state_after"))
         after = after_state.value
         key = (instance_id, node_id)
-        generation = details.get("wiring_generation")
         if event.get("code") == "ACTUATION_CLEAN":
             # Single Scheduler owner per session. A startup clean roster from a
-            # new instance replaces stale per-node health from a dead instance.
-            for old_key, old_event in list(self.actuation_latest_by_node.items()):
+            # new instance replaces stale per-node health from a dead instance,
+            # also when the session was wired again under a new generation since.
+            for old_key in list(self.actuation_latest_by_node):
                 old_instance, old_node = old_key
-                old_generation = (old_event.get("details") or {}).get("wiring_generation")
-                if (
-                    old_node == node_id
-                    and old_instance != instance_id
-                    and old_generation == generation
-                ):
+                if old_node == node_id and old_instance != instance_id:
                     self.actuation_latest_by_node.pop(old_key, None)
                     self.actuation_notices_by_key.pop(old_key, None)
         self.actuation_latest_by_node[key] = event

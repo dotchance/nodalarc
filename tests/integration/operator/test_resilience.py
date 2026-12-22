@@ -17,7 +17,15 @@ from typing import Any
 import pytest
 
 from .harness.client import Operator
-from .harness.faults import cut_ground_terminal
+from .harness.cluster import nodalarc_devices_on, session_phase
+from .harness.faults import (
+    cut_ground_terminal,
+    give_server_back,
+    kill_node,
+    message_bus_server,
+    session_servers,
+    take_server_out,
+)
 from .harness.network import ShownNetwork, link_interface, link_key, router_neighbors, watch
 from .harness.workloads import run_in_shell
 from .truths import assert_session_is_truthful, no_fault_is_reported
@@ -189,3 +197,55 @@ def test_a_cut_ground_link_is_shown_as_a_fault_and_an_operator_repair_restores_t
     assert "OPERATOR_REPAIR_SUCCEEDED" in codes and "OPERATOR_REPAIR_FAILED" not in codes
 
     assert_session_is_truthful(operator)
+
+
+def _session_recovers() -> None:
+    """The Operator finds the session broken, then makes it ready again with nobody acting."""
+    _wait_until(
+        "the Operator finding the session broken", 120.0, lambda: session_phase() != "Ready"
+    )
+    _wait_until("the session becoming ready by itself", 420.0, lambda: session_phase() == "Ready")
+
+
+def test_a_session_recovers_when_one_node_is_replaced(
+    operator: Operator, session_left_working: None
+) -> None:
+    """Replacing one node gets its whole server wired again, so the other nodes on that server
+    lose their links too. All of them have to come back."""
+    nodes = operator.state()["nodes"]
+    satellites = {node["node_id"] for node in nodes if node["node_type"] == "satellite"}
+    server, on_server = max(
+        session_servers().items(), key=lambda entry: len(satellites.intersection(entry[1]))
+    )
+    victim = sorted(satellites.intersection(on_server))[0]
+    print(f"ending {victim}, one of {len(on_server)} session nodes on {server}")
+    kill_node(victim)
+    _session_recovers()
+    assert_session_is_truthful(operator)
+
+
+def test_a_session_recovers_when_its_nodes_move_to_other_servers(
+    operator: Operator, session_left_working: None
+) -> None:
+    """A server NodalArc can no longer use loses its session nodes to the servers left. The
+    session runs on without it, and when it returns it holds nothing of the links that moved."""
+    placed = session_servers()
+    movable = sorted(set(placed) - {message_bus_server()})
+    if not movable:
+        pytest.skip("the session runs on the one server NATS runs on")
+    server = movable[-1]
+    print(f"taking {server} out; it runs {len(placed[server])} of the session's nodes")
+    take_server_out(server)
+    try:
+        _session_recovers()
+        moved = session_servers()
+        assert server not in moved, f"{server} was out of service and still runs {moved[server]}"
+        assert_session_is_truthful(operator)
+    finally:
+        give_server_back(server)
+    _wait_until(
+        f"{server} holding no NodalArc device after its nodes moved away",
+        180.0,
+        lambda: nodalarc_devices_on(server) == [],
+    )
+    assert session_phase() == "Ready"

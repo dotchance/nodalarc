@@ -60,6 +60,7 @@ from nodalarc_operator.session_pods import (
     PodClass,
     SessionPodIdentity,
     SessionPodView,
+    SessionWiring,
     canonical_node_id,
     delete_conflicting_pod,
 )
@@ -907,6 +908,7 @@ def write_wiring_manifest(
     active_session: ResolvedRuntimeConfig | None,
     platform_hash: str | None,
     pod_placement: Mapping[str, str],
+    replaces_generation: str | None = None,
 ) -> int:
     """Generate and write the topology wiring manifest ConfigMap.
 
@@ -914,6 +916,10 @@ def write_wiring_manifest(
     Agent watches this ConfigMap and executes all data plane wiring operations.
     ``pod_placement`` maps each canonical node id to its Kubernetes node, from
     the reconciliation's session-pod observation.
+
+    A generation is the hash of what the manifest says, so the same session on the same servers
+    keeps its generation and its wiring. ``replaces_generation`` asks for a new one although the
+    manifest says the same: every server then wires again.
 
     Returns the number of ISL links in the manifest.
     """
@@ -1102,7 +1108,11 @@ def write_wiring_manifest(
         "site_lans": site_lans,
         "isl_link_count": len(isl_pairs),
     }
-    manifest["wiring_generation"] = derive_wiring_generation(manifest)
+    manifest["wiring_generation"] = derive_wiring_generation(
+        {**manifest, "replaces_generation": replaces_generation}
+        if replaces_generation
+        else manifest
+    )
 
     payload = encode_wiring_manifest_payload(manifest)
 
@@ -1133,39 +1143,51 @@ def write_wiring_manifest(
 
 # The session-scoped platform services. Each loads one session at start and
 # serves only that session; a new session needs new pods.
-SESSION_SERVICE_APPS: tuple[str, ...] = ("nodalarc-ome", "nodalarc-scheduler")
+SCHEDULER_APP = "nodalarc-scheduler"
+SESSION_SERVICE_APPS: tuple[str, ...] = ("nodalarc-ome", SCHEDULER_APP)
 SESSION_SERVICE_SELECTOR = f"app in ({','.join(SESSION_SERVICE_APPS)})"
 # The runtime a session-service pod template (and so each of its pods) is
 # bound to: the runtime hash the Operator verifies, and the session run it
 # belongs to. Absent: the pods are idle and serve no session.
 RUNTIME_HASH_ANNOTATION = "nodalarc.io/config-hash"
 SESSION_RUN_ANNOTATION = "nodalarc.io/session-run-id"
+# The ``SessionWiring`` the Scheduler's pod template is bound to. A Scheduler
+# whose wiring is replaced stops commanding and waits to be replaced itself.
+# OME reads no wiring and carries no such binding, so simulated time runs on
+# through a rewire.
+WIRING_ANNOTATION = "nodalarc.io/wiring"
 RUNTIME_SESSION_CONFIGMAP = "nodalarc-session"
 
 
 def roll_session_services(
-    namespace: str, runtime_hash: str | None, session_run_id: str | None
+    namespace: str,
+    runtime_hash: str | None,
+    session_run_id: str | None,
+    wiring: SessionWiring | None,
 ) -> None:
-    """Replace the OME and Scheduler pods with pods bound to one runtime.
+    """Replace the OME and Scheduler pods with pods bound to one runtime, and the Scheduler
+    to one wiring of the session's pods.
 
-    ``None`` for both binds them to no session: the replacement pods start
+    ``None`` for all binds them to no session: the replacement pods start
     idle and wait for a runtime session ConfigMap. Patching the pod-template
     annotations makes the Deployment replace its pods; both Deployments use
     the Recreate strategy, so an old and a new instance never run together.
     Patching the values a template already carries changes nothing.
     """
-    if (runtime_hash is None) != (session_run_id is None):
+    if len({value is None for value in (runtime_hash, session_run_id, wiring)}) != 1:
         raise ValueError(
-            "a session-service binding names both a runtime hash and a run id, or neither"
+            "a session-service binding names a runtime hash, a run id and a wiring, or none"
         )
     apps_v1 = _get_apps_v1()
-    binding = {RUNTIME_HASH_ANNOTATION: runtime_hash, SESSION_RUN_ANNOTATION: session_run_id}
-    body = {"spec": {"template": {"metadata": {"annotations": binding}}}}
     failures: list[str] = []
     deployments = apps_v1.list_namespaced_deployment(
         namespace, label_selector=SESSION_SERVICE_SELECTOR
     )
     for deploy in deployments.items:
+        binding = {RUNTIME_HASH_ANNOTATION: runtime_hash, SESSION_RUN_ANNOTATION: session_run_id}
+        if deploy.metadata.labels["app"] == SCHEDULER_APP:
+            binding[WIRING_ANNOTATION] = None if wiring is None else str(wiring)
+        body = {"spec": {"template": {"metadata": {"annotations": binding}}}}
         annotations = dict(getattr(deploy.spec.template.metadata, "annotations", None) or {})
         if all(annotations.get(key) == value for key, value in binding.items()):
             continue
@@ -1181,6 +1203,20 @@ def roll_session_services(
         )
     if failures:
         raise RuntimeError("Failed to roll session service deployment(s): " + "; ".join(failures))
+
+
+def scheduler_wiring(namespace: str) -> SessionWiring | None:
+    """The wiring the Scheduler's Deployment is bound to; None when it serves no session."""
+    deployments = _get_apps_v1().list_namespaced_deployment(
+        namespace, label_selector=f"app={SCHEDULER_APP}"
+    )
+    bound = [
+        dict(deploy.spec.template.metadata.annotations or {}).get(WIRING_ANNOTATION)
+        for deploy in deployments.items
+    ]
+    if len(bound) != 1:
+        raise RuntimeError(f"expected one Scheduler Deployment, found {len(bound)}")
+    return SessionWiring.parse(bound[0]) if bound[0] else None
 
 
 def session_services_on_other_run(namespace: str, session_run_id: str) -> list[str]:
@@ -1205,7 +1241,7 @@ def retire_session_services(namespace: str) -> None:
     cannot mount it; then both Deployments roll to idle pods.
     """
     _delete_configmap_or_absent(_get_v1(), RUNTIME_SESSION_CONFIGMAP, namespace)
-    roll_session_services(namespace, None, None)
+    roll_session_services(namespace, None, None, None)
 
 
 def _pod_serves_a_session(pod: Any) -> bool:
@@ -1305,8 +1341,10 @@ def check_platform_runtime_ready(
     runtime_hash: str,
     expected_content_proof: RuntimeConfigProof,
     deployment_context: RuntimeDeploymentContext,
+    wiring: SessionWiring,
 ) -> tuple[bool, str]:
-    """Accept only current OME/Scheduler pods proving this CR generation."""
+    """Accept only current OME/Scheduler pods proving this CR generation, and only a Scheduler
+    bound to the wiring the session's pods carry now."""
     if not runtime_hash:
         raise ValueError("runtime_hash is required")
     if expected_content_proof.deployment_identity_bound:
@@ -1330,6 +1368,8 @@ def check_platform_runtime_ready(
         annotations = dict(getattr(spec.template.metadata, "annotations", None) or {})
         if annotations.get(RUNTIME_HASH_ANNOTATION) != runtime_hash:
             return False, f"Waiting for {service} runtime template update"
+        if service == "Scheduler" and annotations.get(WIRING_ANNOTATION) != str(wiring):
+            return False, "Waiting for a Scheduler bound to the current wiring"
         generation = int(getattr(metadata, "generation", 0) or 0)
         observed_generation = int(getattr(status, "observed_generation", 0) or 0)
         if generation <= 0 or observed_generation < generation:
@@ -1359,6 +1399,8 @@ def check_platform_runtime_ready(
                 return False, f"Waiting for retired {service} runtime pod deletion"
             if pod_annotations.get(RUNTIME_HASH_ANNOTATION) != runtime_hash:
                 return False, f"Waiting for retired {service} runtime pod replacement"
+            if service == "Scheduler" and pod_annotations.get(WIRING_ANNOTATION) != str(wiring):
+                return False, "Waiting for the Scheduler of the previous wiring to be replaced"
             current_pods.append(pod)
         if len(current_pods) != desired:
             return (

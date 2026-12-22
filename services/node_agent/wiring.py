@@ -340,6 +340,7 @@ def execute_wiring(
     manifest: dict[str, Any] | WiringManifest,
     namespace: str,
     handles: dict[str, NamespaceHandle],
+    wiring_pass: str,
     progress_fn: Callable[[str], None] | None = None,
 ) -> dict[str, NodeWiringStatus]:
     """Execute all data plane wiring operations from a topology manifest.
@@ -351,6 +352,7 @@ def execute_wiring(
             pods, from discover_expected_handles. Wiring never discovers
             independently: the caller resolves one handle set, decides
             whether destruction is warranted, and passes that exact set in.
+        wiring_pass: The identity of this pass, which every proof it writes names.
         progress_fn: Optional callback for real-time progress via NATS.
 
     Returns:
@@ -402,6 +404,7 @@ def execute_wiring(
                 pod_uid=handle.pod_uid,
                 sandbox_id=handle.sandbox_id,
                 netns_id=handle.netns_id,
+                wiring_pass=wiring_pass,
                 phase="host_path_mtu",
                 error_message=host_path_refusal,
             )
@@ -806,6 +809,7 @@ def execute_wiring(
                 pod_uid=handle.pod_uid,
                 sandbox_id=handle.sandbox_id,
                 netns_id=handle.netns_id,
+                wiring_pass=wiring_pass,
                 phase=phase,
                 error_message=message,
                 dirty_kernel=True,
@@ -817,6 +821,7 @@ def execute_wiring(
                 pod_uid=handle.pod_uid,
                 sandbox_id=handle.sandbox_id,
                 netns_id=handle.netns_id,
+                wiring_pass=wiring_pass,
                 state="ready",
             )
 

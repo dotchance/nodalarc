@@ -10,15 +10,17 @@ recovery and its stale footprint. A Scheduler that holds the writer Lease reads 
 commands anything, so its first reconcile starts from what the kernel carries: it takes down the
 links OME no longer wants, brings up the new ones and retimes every link it took over.
 
-The record describes the network namespaces of the pods the predecessor's wiring gate proved,
-named by their sandboxes in the snapshot. A pod replaced since then (a ``make upgrade`` that
-rolls the session images replaces every one) was wired anew by its Node Agent from nothing, under
-the same session and wiring generation. What the record says about that pod is not in the
-kernel, so the successor takes over only what sits in sandboxes its own wiring gate still
-proves. A link with both ends on replaced pods is gone. A link with one end on a replaced pod
-left its other half where it was: the half of a link a node chooses becomes that node's stale
-footprint and the node starts unproven; a fixed link is left out, and the first reconcile brings it up
-as a Scheduler with no predecessor does.
+The record describes the network namespaces the predecessor's wiring gate proved: each pod's
+sandbox and the Node Agent pass that wired it, named together in the snapshot. A pod wired since
+then was wired from nothing, under the same session and wiring generation. That is every pod a
+``make upgrade`` replaces when it rolls the session images. It is also every other pod on the
+server of one replaced pod, because a pass rewires its whole server: those pods keep their
+sandboxes and lose their links. What the record says about such a pod is not in the kernel, so
+the successor takes over only what its own wiring gate still proves. A link with both ends on
+rewired pods is gone. A link with one end on a rewired pod left its other half where it was: the
+half of a link a node chooses becomes that node's stale footprint and the node starts unproven; a
+fixed link is left out, and the first reconcile brings it up as a Scheduler with no predecessor
+does.
 
 Rejected alternative: survey the kernel with KernelInventory and build ``_actual_links`` from what
 it finds. KernelInventory is the referee that compares the kernel with the Scheduler's record. A
@@ -62,9 +64,9 @@ NODE_STATE_CODES = frozenset(
 class Takeover:
     """What a starting Scheduler took over from its predecessor.
 
-    ``recorded``: the nodes whose retained state it resumes. ``rewired``: the nodes whose pod
-    was replaced since the predecessor's wiring gate; their Node Agent wired them anew, and the
-    successor's own wiring gate proved that wiring. ``unproven``: the nodes left holding a link
+    ``recorded``: the nodes whose retained state it resumes. ``rewired``: the nodes whose Node
+    Agent wired them anew since the predecessor's wiring gate, and the successor's own wiring
+    gate proved that wiring. ``unproven``: the nodes left holding a link
     half whose other end was rewired, which start kernel_dirty until KernelInventory proves the
     half down.
     """
@@ -78,7 +80,8 @@ class Takeover:
 def rewired_nodes(
     snapshot: ActualLinkSnapshot, wired_sandboxes: Mapping[str, str]
 ) -> frozenset[str]:
-    """The nodes whose pod sandbox differs from the one the predecessor's wiring gate proved."""
+    """The nodes wired since the predecessor's wiring gate: their pod's sandbox or the pass that
+    wired it differs from the one the snapshot names."""
     return frozenset(
         node_id
         for node_id, sandbox in wired_sandboxes.items()

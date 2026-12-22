@@ -162,7 +162,7 @@ def wait_for_wiring_gate(
     sleep: Callable[[float], None] = _time.sleep,
 ) -> dict[str, str]:
     """Block Scheduler startup until Node Agent wiring is complete, and return the pod sandbox
-    of each expected node as its wiring proof names it: the network namespaces this Scheduler
+    of each expected node as one wiring pass left it: the network namespaces this Scheduler
     commands, which its link record names for a successor.
 
     Dispatching before every namespace has its veth/bridge wiring creates a
@@ -178,7 +178,7 @@ def wait_for_wiring_gate(
             ready = {node_id for node_id, status in statuses.items() if status.ready_for(manifest)}
             if expected_nodes.issubset(ready):
                 log.info("Wiring gate passed: %d/%d nodes ready", len(ready), expected_count)
-                return {node_id: statuses[node_id].sandbox_id for node_id in expected_nodes}
+                return {node_id: statuses[node_id].wired_sandbox for node_id in expected_nodes}
             current_statuses = {
                 node_id: status
                 for node_id, status in statuses.items()

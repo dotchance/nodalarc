@@ -375,7 +375,7 @@ class Dispatcher:
         if not wiring_generation:
             raise ValueError("wiring_generation is required")
         self._wiring_generation = wiring_generation
-        # Each session node's pod sandbox as this Scheduler's wiring gate proved it: the network
+        # Each session node's wired sandbox as this Scheduler's wiring gate proved it: the network
         # namespaces its record describes (ActualLinkSnapshot.wired_sandboxes).
         self._wired_sandboxes = dict(wired_sandboxes)
         # The transition count of the session writer lease this instance

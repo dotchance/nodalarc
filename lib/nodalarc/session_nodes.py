@@ -17,6 +17,10 @@ NODE_AGENT_POD_SELECTOR = "app=nodalarc-node-agent"
 
 
 def _ready(pod: Any) -> bool:
+    # A Node Agent shutting down stays Ready until it is gone. A pod placed
+    # beside it now would find nobody to wire it.
+    if pod.metadata.deletion_timestamp is not None:
+        return False
     return any(
         condition.type == "Ready" and condition.status == "True"
         for condition in (pod.status.conditions if pod.status else None) or ()

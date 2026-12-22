@@ -29,6 +29,7 @@ import os
 import signal
 import socket
 import threading
+import uuid
 from pathlib import Path
 
 import nats
@@ -321,6 +322,10 @@ async def main() -> None:
         expect_emulated_lan = False
         # The observation the loop last acted on; waits resume from it.
         seen_version = 0
+        # Whether this server was proven free of NodalArc devices since the
+        # manifest was last present. False at start: devices an earlier Node
+        # Agent left behind are cleaned with no manifest to announce them.
+        cleaned_without_manifest = False
 
         def _wait(version: int) -> None:
             # Wake on the next manifest change, or after the steady-state
@@ -335,22 +340,20 @@ async def main() -> None:
                 seen_version = state.version
                 try:
                     if not state.present:
-                        if last_resource_version:
-                            log.info("Wiring manifest removed — cleaning kernel state")
-                            report = clean_and_verify_host_state()
-                            if report.clean:
-                                log.info(
-                                    "Host cleanup verified clean: removed=%s", list(report.removed)
-                                )
-                                last_resource_version = ""
-                            else:
-                                # Not handled: the next pass of this path tries again.
-                                log.error(
-                                    "Host cleanup did not verify clean; retrying on the next pass: %s",
-                                    report.model_dump_json(),
-                                )
+                        if not cleaned_without_manifest:
+                            log.info("No wiring manifest — cleaning kernel state")
+                            # Dispatch stays closed: with no manifest this server
+                            # serves no session, and a Scheduler still running
+                            # must not create a device after the clean. The next
+                            # manifest opens it.
+                            cleaned_without_manifest = withdraw_and_clean(
+                                dispatch_gate, shared_handles
+                            )
+                            last_resource_version = ""
+                            expect_emulated_lan = False
                         _wait(seen_version)
                         continue
+                    cleaned_without_manifest = False
 
                     cm = state.config_map
                     rv = state.resource_version
@@ -433,10 +436,14 @@ async def main() -> None:
                     # untouched and returns to the manifest.
                     expected_local = expected_local_nodes(manifest_model)
                     if not expected_local:
-                        log.info("Manifest places no pods on this node — nothing to wire")
-                        if not replace_handles_when_idle(dispatch_gate, shared_handles, {}):
+                        # Its pods may have moved to other servers while this one
+                        # kept running: the devices of their old links would
+                        # answer on the same tunnels as the new ones.
+                        log.info("Manifest places no pods on this node — cleaning kernel state")
+                        if not withdraw_and_clean(dispatch_gate, shared_handles):
                             _wait(seen_version)
                             continue
+                        dispatch_gate.resume()
                         loop.call_soon_threadsafe(first_wiring_done.set)
                         last_resource_version = rv
                         expect_emulated_lan = False
@@ -622,6 +629,10 @@ def perform_rewire(
         )
         dispatch_gate.resume()
         return None
+    # Every proof of this pass names it. The pass removes every link of every
+    # pod on this server, whichever pod it was started for, and the name is how
+    # the Scheduler and the Operator learn that.
+    wiring_pass = uuid.uuid4().hex
     try:
         write_wiring_status(
             {
@@ -631,6 +642,7 @@ def perform_rewire(
                     pod_uid=handles[node_id].pod_uid,
                     sandbox_id=handles[node_id].sandbox_id,
                     netns_id=handles[node_id].netns_id,
+                    wiring_pass=wiring_pass,
                     state="wiring",
                 )
                 for node_id in expected_local
@@ -669,7 +681,11 @@ def perform_rewire(
         log.info("Cleaned %d stale kernel interfaces", len(report.removed))
 
         statuses = execute_wiring(
-            manifest_model, namespace=namespace, handles=handles, progress_fn=progress_fn
+            manifest_model,
+            namespace=namespace,
+            handles=handles,
+            wiring_pass=wiring_pass,
+            progress_fn=progress_fn,
         )
 
         ready_count = sum(1 for s in statuses.values() if s.status == "ready")
@@ -698,14 +714,38 @@ def perform_rewire(
     return statuses
 
 
+def withdraw_and_clean(dispatch_gate, shared_handles: dict) -> bool:
+    """Leave a server that wires no pod without a handle and without a NodalArc device.
+
+    Dispatch is drained first, so no command in progress creates a device
+    after the clean, and it is left closed: the caller opens it when commands
+    may be answered again. False means the server is not proven clean and the
+    caller must retry. A drain timeout touches nothing and restores dispatch.
+    """
+    if not dispatch_gate.drain():
+        log.warning("Dispatch drain timed out — host cleanup deferred; retrying")
+        dispatch_gate.resume()
+        return False
+    shared_handles.clear()
+    report = clean_and_verify_host_state()
+    if not report.clean:
+        log.error(
+            "Host cleanup did not verify clean; dispatch stays closed, retrying on the next pass: %s",
+            report.model_dump_json(),
+        )
+        return False
+    log.info("Host cleanup verified clean: removed=%s", list(report.removed))
+    return True
+
+
 def replace_handles_when_idle(dispatch_gate, shared_handles: dict, new_handles: dict) -> bool:
     """Swap the shared handle map only when dispatch is fully drained.
 
-    The terminal states (no local pods; wiring already current) replace the
-    handle map without a rebuild, and the same rule applies as everywhere
-    else: a request in flight must never observe a half-swapped map. On a
-    drain timeout nothing is touched, dispatch is restored, and False is
-    returned — the caller must not advance and must retry.
+    Wiring that is already current replaces the handle map without a rebuild,
+    and the same rule applies as everywhere else: a request in flight must
+    never observe a half-swapped map. On a drain timeout nothing is touched,
+    dispatch is restored, and False is returned — the caller must not advance
+    and must retry.
     """
     if not dispatch_gate.drain():
         log.warning("Dispatch drain timed out — handle swap deferred; retrying")

@@ -29,6 +29,51 @@ def _kubectl(*arguments: str) -> str:
     return done.stdout.strip()
 
 
+def session_servers() -> dict[str, list[str]]:
+    """The nodes of the running session on each server, to choose what to break."""
+    rows = _kubectl(
+        "get", "pods", "-n", NAMESPACE, "-l", NODE_ID_LABEL,
+        "-o", "jsonpath={range .items[*]}{.spec.nodeName} {.metadata.name}{\"\\n\"}{end}",
+    )  # fmt: skip
+    servers: dict[str, list[str]] = {}
+    for row in rows.splitlines():
+        server, node_id = row.split()
+        servers.setdefault(server, []).append(node_id)
+    return servers
+
+
+def message_bus_server() -> str:
+    """The server NATS keeps its store on. Taking it out breaks more than the session's nodes."""
+    return _kubectl(
+        "get", "pods", "-n", NAMESPACE, "-l", "app=nodalarc-nats",
+        "-o", "jsonpath={.items[0].spec.nodeName}",
+    )  # fmt: skip
+
+
+def kill_node(node_id: str) -> None:
+    """End one node of the running session, as an eviction or a crashed sandbox does."""
+    _kubectl(
+        "delete", "pods", "-n", NAMESPACE, "-l", f"{NODE_ID_LABEL}={node_id}", "--wait=false"
+    )  # fmt: skip
+
+
+_OUT_OF_SERVICE = "nodalarc.io/test-out-of-service"
+
+
+def take_server_out(server: str) -> None:
+    """Take a server away from NodalArc while it keeps running, as a lost network does: no Node
+    Agent runs there, and its session nodes are evicted. Other software on it is left alone."""
+    _kubectl("taint", "nodes", server, f"{_OUT_OF_SERVICE}=:NoSchedule", "--overwrite")
+    on_server = ("--field-selector", f"spec.nodeName={server}", "--wait=false")
+    _kubectl("delete", "pods", "-n", NAMESPACE, "-l", "app=nodalarc-node-agent", *on_server)
+    _kubectl("delete", "pods", "-n", NAMESPACE, "-l", NODE_ID_LABEL, *on_server)
+
+
+def give_server_back(server: str) -> None:
+    """End ``take_server_out``. Kubernetes starts the Node Agent there again."""
+    _kubectl("taint", "nodes", server, f"{_OUT_OF_SERVICE}:NoSchedule-")
+
+
 def cut_ground_terminal(ground: str, interface: str) -> str:
     """Take down the server-side interface behind one ground terminal of the running session.
 

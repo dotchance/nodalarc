@@ -124,6 +124,7 @@ function AppInner() {
   const {
     showCatalog, hasEverDeployed, setHasEverDeployed, setShowCatalog,
     openCatalog, closeCatalog, activeSessionName, sessionStatus,
+    firstWiring, liveSessionFault,
     viewMode, setViewMode, colorMode, setColorMode, areaInstanceId, setAreaInstanceId,
     showGroundLinks, setShowGroundLinks, showIslLinks, setShowIslLinks,
     showSatPaths, setShowSatPaths, showTrails, setShowTrails,
@@ -393,6 +394,11 @@ function AppInner() {
             Playback command failed: {playback.error}
           </div>
         )}
+        {liveSessionFault !== null && !switching && !sessionTransitioning && sessionError === null && (
+          <div className="connection-banner connection-banner--fail">
+            SESSION NOT READY - {liveSessionFault}
+          </div>
+        )}
         {snapshot?.stale && (
           <div className="connection-banner connection-banner--fail">
             STALE DATA - waiting for upstream update
@@ -417,7 +423,7 @@ function AppInner() {
           </div>
         </div>
       )}
-      {!switching && sessionStatus === "wiring" && (
+      {!switching && firstWiring && (
         <div className="session-switching-overlay">
           <div className="switching-box">
             <p>Data plane wiring in progress</p>

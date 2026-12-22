@@ -127,6 +127,37 @@ describe("useAppState", () => {
     expect(result.current.simTimeAdvanced).toBe(false);
   });
 
+  it("a session that breaks while on screen stays in view and gives the reason", () => {
+    const onScreen = { nodes: [{ node_id: "sat-a" }] };
+    const broken = {
+      ...onScreen,
+      session_status: "wiring",
+      session_status_detail: "Wired; pods running: 17/18; gw1/dtn OOMKilled (exit 137)",
+    };
+    const { result, rerender } = renderHook((props) => useAppState(props), {
+      initialProps: makeInputs({ snapshot: makeSnapshot(onScreen) }),
+    });
+    expect(result.current.liveSessionFault).toBeNull();
+
+    rerender(makeInputs({ snapshot: makeSnapshot(broken) }));
+    expect(result.current.liveSessionFault).toContain("OOMKilled");
+    expect(result.current.firstWiring).toBe(false);
+
+    rerender(makeInputs({ snapshot: makeSnapshot({ ...broken, session_status: "error" }) }));
+    expect(result.current.liveSessionFault).toContain("OOMKilled");
+
+    rerender(makeInputs({ snapshot: makeSnapshot(onScreen) }));
+    expect(result.current.liveSessionFault).toBeNull();
+  });
+
+  it("a session wired for the first time covers the empty view", () => {
+    const { result } = renderHook(() =>
+      useAppState(makeInputs({ snapshot: makeSnapshot({ session_status: "wiring" }) })),
+    );
+    expect(result.current.firstWiring).toBe(true);
+    expect(result.current.liveSessionFault).toBeNull();
+  });
+
   it("switching + active session cleans up state", () => {
     const clearSelection = vi.fn();
     const { result, rerender } = renderHook(

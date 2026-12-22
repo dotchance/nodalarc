@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from .harness.client import Operator
-from .harness.cluster import nodalarc_devices_on, session_phase
+from .harness.cluster import nodalarc_devices_on
 from .harness.faults import (
     cut_ground_terminal,
     give_server_back,
@@ -199,12 +199,14 @@ def test_a_cut_ground_link_is_shown_as_a_fault_and_an_operator_repair_restores_t
     assert_session_is_truthful(operator)
 
 
-def _session_recovers() -> None:
-    """The Operator finds the session broken, then makes it ready again with nobody acting."""
-    _wait_until(
-        "the Operator finding the session broken", 120.0, lambda: session_phase() != "Ready"
-    )
-    _wait_until("the session becoming ready by itself", 420.0, lambda: session_phase() == "Ready")
+def _session_recovers(operator: Operator) -> None:
+    """NodalArc shows that the session is broken, then makes it ready again with nobody acting."""
+
+    def shown() -> str:
+        return operator.state()["session_status"]
+
+    _wait_until("NodalArc showing the session as not ready", 120.0, lambda: shown() != "ready")
+    _wait_until("the session becoming ready by itself", 420.0, lambda: shown() == "ready")
 
 
 def test_a_session_recovers_when_one_node_is_replaced(
@@ -220,7 +222,7 @@ def test_a_session_recovers_when_one_node_is_replaced(
     victim = sorted(satellites.intersection(on_server))[0]
     print(f"ending {victim}, one of {len(on_server)} session nodes on {server}")
     kill_node(victim)
-    _session_recovers()
+    _session_recovers(operator)
     assert_session_is_truthful(operator)
 
 
@@ -237,7 +239,7 @@ def test_a_session_recovers_when_its_nodes_move_to_other_servers(
     print(f"taking {server} out; it runs {len(placed[server])} of the session's nodes")
     take_server_out(server)
     try:
-        _session_recovers()
+        _session_recovers(operator)
         moved = session_servers()
         assert server not in moved, f"{server} was out of service and still runs {moved[server]}"
         assert_session_is_truthful(operator)
@@ -248,4 +250,4 @@ def test_a_session_recovers_when_its_nodes_move_to_other_servers(
         180.0,
         lambda: nodalarc_devices_on(server) == [],
     )
-    assert session_phase() == "Ready"
+    assert operator.state()["session_status"] == "ready"

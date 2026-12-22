@@ -35,6 +35,17 @@ export function useAppState(inputs: AppStateInputs) {
     sessionStatus === "wiring";
   const activeSessionName = snapshot?.constellation_name ?? null;
 
+  // A session is on screen once its nodes are. Before that, wiring covers the
+  // view: there is nothing to look at yet. After that, the Operator can still
+  // find the session broken, for seconds (a server is wired again) or for good
+  // (a container died). The view stays usable and says so.
+  const sessionOnScreen = (snapshot?.nodes.length ?? 0) > 0;
+  const firstWiring = sessionStatus === "wiring" && !sessionOnScreen;
+  const liveSessionFault =
+    sessionOnScreen && (sessionStatus === "wiring" || sessionStatus === "error")
+      ? snapshot?.session_status_detail || "The Operator gave no reason"
+      : null;
+
   useEffect(() => {
     if (hasActiveSession && !hasEverDeployed) {
       setHasEverDeployed(true);
@@ -136,6 +147,8 @@ export function useAppState(inputs: AppStateInputs) {
     hasActiveSession,
     activeSessionName,
     sessionStatus,
+    firstWiring,
+    liveSessionFault,
 
     // View / display
     viewMode,

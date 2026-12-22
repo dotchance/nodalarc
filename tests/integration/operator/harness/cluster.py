@@ -1,28 +1,17 @@
 # Copyright 2024-2026 .chance (dotchance)
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
-"""What the cluster says, for the two facts the product does not show.
+"""What a server's kernel holds of NodalArc, for the one fact the product does not show.
 
 NodalArc shows the links a session has. A server whose session nodes moved away has none, so
-nothing in the product tells whether the devices of its old links are gone. VS-API shows that a
-session became ready and not that the Operator has since found it broken, so a test that breaks a
-session reads the Operator's verdict here.
+nothing in the product tells whether the devices of its old links are gone.
 """
 
 from __future__ import annotations
 
 import json
 
-from nodalarc.cr_runtime_config import CR_GROUP, CR_NAME, CR_PLURAL
-
 from .faults import NAMESPACE, _kubectl
-
-
-def session_phase() -> str:
-    """The Operator's verdict on the running session: Ready, or the step it is working on."""
-    return _kubectl(
-        "get", f"{CR_PLURAL}.{CR_GROUP}", CR_NAME, "-n", NAMESPACE, "-o", "jsonpath={.status.phase}"
-    )  # fmt: skip
 
 
 def nodalarc_devices_on(server: str) -> list[str] | None:

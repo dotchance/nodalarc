@@ -1347,6 +1347,28 @@ async def _activate_session_context_from_cr(
     )
 
 
+def _show_live_session_not_ready(cr: dict[str, Any]) -> None:
+    """Show the Operator's verdict and reason once the live session is no longer Ready.
+
+    The Operator keeps judging a session after it was Ready: a container dies, a server is
+    wired again. The session stays on screen, and it must not be shown as ready meanwhile. A
+    switch owns the status until it ends, and a status written for an earlier generation of the
+    spec says nothing about the current one.
+    """
+    if (
+        _session_manager is None
+        or _active_context is None
+        or _session_manager.status == "switching"
+        or _session_transition_lock.locked()
+    ):
+        return
+    observed = ConstellationSpecStatus.from_cr(cr.get("status"))
+    if observed.phase in (None, "", "Ready") or not cr_status_observes_current_generation(cr):
+        return
+    _session_manager._status = "error" if observed.phase == "Error" else "wiring"
+    _session_manager.status_detail = observed.message or f"Status: {observed.phase}"
+
+
 async def _monitor_cr_session(api: Any, core_v1_api: Any, namespace: str) -> None:
     """Continuously reconcile VS-API SessionContext with the authoritative CR.
 
@@ -1391,6 +1413,7 @@ async def _monitor_cr_session(api: Any, core_v1_api: Any, namespace: str) -> Non
                 next_upload_reconciliation = now + _CATALOG_UPLOAD_RECONCILE_INTERVAL_SECONDS
             ident = _cr_ready_identity(cr)
             if ident is None:
+                _show_live_session_not_ready(cr)
                 continue
             generation, run_id = ident
 

@@ -406,6 +406,46 @@ class TestConstellationCRReadiness:
 
         assert ready is None
 
+    @pytest.mark.parametrize(
+        ("phase", "shown"),
+        [("Creating", "wiring"), ("Wiring", "wiring"), ("Pending", "wiring"), ("Error", "error")],
+    )
+    def test_a_live_session_that_stops_being_ready_is_not_shown_as_ready(
+        self, monkeypatch, phase, shown
+    ):
+        """The Operator moved a session with a dead container out of Ready, and the page went on
+        showing it as ready."""
+        import vs_api.main as m
+        from vs_api.session_manager import SessionManager
+
+        manager = SessionManager()
+        manager._status = "ready"
+        monkeypatch.setattr(m, "_session_manager", manager)
+        monkeypatch.setattr(m, "_active_context", object())
+        cr = _constellation_cr(phase=phase)
+        cr["status"]["message"] = "Wired; pods running: 17/18"
+
+        m._show_live_session_not_ready(cr)
+
+        assert (manager.status, manager.status_detail) == (shown, "Wired; pods running: 17/18")
+
+    def test_only_the_live_sessions_own_verdict_changes_what_is_shown(self, monkeypatch):
+        import vs_api.main as m
+        from vs_api.session_manager import SessionManager
+
+        manager = SessionManager()
+        monkeypatch.setattr(m, "_session_manager", manager)
+        broken = _constellation_cr(phase="Wiring")
+        for status, context, cr in (
+            ("switching", object(), broken),  # the switch owns the status until it ends
+            ("idle", None, broken),  # no session is on screen
+            ("ready", object(), _constellation_cr(phase="Error", observed_generation=1)),
+        ):
+            manager._status = status
+            monkeypatch.setattr(m, "_active_context", context)
+            m._show_live_session_not_ready(cr)
+            assert manager.status == status
+
     def test_ready_identity_requires_positive_agreeing_counts(self):
         import vs_api.main as m
 

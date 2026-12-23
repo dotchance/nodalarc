@@ -341,7 +341,7 @@ def apply_long_delay_transmit_shaping(
 ) -> None:
     """Shape a long-delay end's transmitting pod interface: the terminal's rate, no delay queue,
     and the rate class's queue as an explicit pfifo leaf (handle 20:) of
-    ``LONG_DELAY_TRANSMIT_LEAF_PACKETS``, the limit the memory budget counts.
+    ``LONG_DELAY_TRANSMIT_LEAF_PACKETS``.
 
     The leaf is explicit so the stop can purge it: deleting a leaf drops what it holds and adds
     the count to the root qdisc's drops, which is how the stop counts the untransmitted backlog

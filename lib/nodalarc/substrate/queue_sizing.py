@@ -11,11 +11,13 @@ terminal's rate in its catalog file changes its queues. Rejected alternative: on
 traffic envelope sizing every long-delay queue whatever its terminals declare, which made a
 256 kbit/s and a 100 Mbit/s terminal hold the same queue.
 
-One function sizes a queue wherever a queue is sized: the Node Agent's initial shaping, every
-later delay update, and the Operator's per-server memory estimate
-(``nodalarc.substrate.queue_budget``). Rejected alternative: sizing at each site. The first delay
-update would then restore whatever the initial shaping did not use, and the estimate would count
-queues the kernel does not hold.
+One function sizes a queue wherever a queue is sized: the Node Agent's initial shaping and every
+later delay update. Rejected alternative: sizing at each site. The first delay update would then
+restore whatever the initial shaping did not use.
+
+A limit is not a reservation. A queue holds memory only for the packets in it, and experiments send
+far below the terminals' rates. Rejected alternative: refusing a session whose queues could not all
+be full at once on a server. A lunar relay at 1 Gbit/s would be refused for traffic nobody sends.
 
 Traffic above a queue's limit is dropped by netem and counted as substrate resource loss.
 """
@@ -29,8 +31,7 @@ IN_FLIGHT_PACKET_BYTES = 1500
 # The kernel's default netem limit, kept as every queue's buffer above its in-flight room.
 BUFFER_PACKETS = 1000
 # The packet limit of a long-delay end's transmit leaf, the queue behind its rate shaper: the
-# kernel's default interface queue length. The Node Agent creates the leaf with it and the memory
-# estimate counts the leaf full at it, so the two cannot disagree.
+# kernel's default interface queue length.
 LONG_DELAY_TRANSMIT_LEAF_PACKETS = 1000
 # The rate shaper's burst covers this much time at its rate (one HTB tick of traffic).
 _SHAPER_BURST_SECONDS_DIVISOR = 250

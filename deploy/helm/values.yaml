@@ -87,20 +87,6 @@ network:
   # Seconds of one-way delay that separate local links from long-delay links.
   # A link whose delay can exceed it is a long-delay link.
   longDelayBoundSeconds: 10.0
-  # The long-delay queue capacity estimate. Each long-delay receive queue is
-  # counted from its peer terminal's configured transmit rate and the link's
-  # longest delay. bytesPerBuffer is the memory counted per buffer of each
-  # transmit leaf (buffers up to 64 KiB on servers with 4 KiB pages; node
-  # qualification refuses a server that needs more). serverShare is the share of each
-  # server's allocatable memory a session's long-delay queues may hold there by
-  # that estimate. Local link queues are not counted. A session over it is
-  # refused, naming the server and its long-delay link ends. Allocatable memory is what
-  # Kubernetes offers pods on the server (its capacity less system
-  # reservations), not the memory unused at the time, so the share leaves room
-  # for everything else the server runs.
-  queueMemory:
-    bytesPerBuffer: 73728
-    serverShare: 0.1
 
 # VS-API: FastAPI server for visualization state
 vsApi:

@@ -15,8 +15,7 @@ Operator places session pods only on servers whose Node Agent is ready. To
 see every check, passed and failed, run it by hand in a Node Agent pod::
 
     kubectl exec <node agent pod> -c node-agent -- python -m node_agent.qualification \
-        --host-ip <node address> --link-mtu 8800 --vxlan-port 14789 \
-        --queue-bytes-per-buffer 73728
+        --host-ip <node address> --link-mtu 8800 --vxlan-port 14789
 
 Checks between hosts (the path MTU) depend on both ends and are not part of
 a node's qualification: each session proves its own host paths before it is
@@ -59,12 +58,6 @@ REQUIRED_KERNEL_MODULES = (
     "cls_matchall",
     "act_gact",
 )
-# The largest buffer a link queue can receive from an interface NodalArc creates: the kernel's
-# default GSO and GRO limit, which its veths and VXLAN devices keep.
-DEFAULT_GSO_GRO_MAX_BYTES = 65_536
-# Per-buffer overhead the queue memory estimate allows besides the data and page rounding: the
-# buffer's descriptor and shared info, about 920 bytes measured on kernel 6.8.
-BUFFER_OVERHEAD_BYTES = 1_024
 FEATURE_KERNEL_MODULES = {"MPLS": ("mpls_router", "mpls_iptunnel")}
 MIN_INOTIFY_INSTANCES = 8192
 MIN_INOTIFY_WATCHES = 65536
@@ -153,41 +146,6 @@ def _node_interface_check(ipr: IPRoute, host_ip: str, link_mtu: int) -> Check:
     return Check("node network MTU", mtu >= needed, f"{mtu} on {name}", f">= {needed}")
 
 
-def queue_buffer_bytes_needed(*, largest_buffer: int, page_size: int) -> int:
-    """The memory the queue estimate must count per buffer on a server: the largest buffer
-    rounded up to whole pages, one more page, and the buffer overhead."""
-    pages = -(-largest_buffer // page_size)
-    return pages * page_size + page_size + BUFFER_OVERHEAD_BYTES
-
-
-def _queue_buffer_check(ipr: IPRoute, host_ip: str, bytes_per_buffer: int, page_size: int) -> Check:
-    """Whether the installation's per-buffer queue memory estimate covers this server.
-
-    The estimate assumes buffers no larger than the kernel's default GSO and GRO limit and the
-    page size it was set for. A server whose page size, or whose node interface's GSO or GRO
-    limit (raised for BIG TCP), needs more fails, with the value it needs. Not read: the IPv4
-    BIG TCP limits (gso_ipv4_max_size, gro_ipv4_max_size), which pyroute2 0.9.6 does not decode;
-    the installation documentation states that the estimate assumes them at their default."""
-    name = "queue memory estimate"
-    link = _host_link(ipr, host_ip)
-    if link is None:
-        return Check(name, False, f"no interface holds {host_ip}", "a node interface")
-    limits = [
-        value
-        for value in (link.get_attr("IFLA_GSO_MAX_SIZE"), link.get_attr("IFLA_GRO_MAX_SIZE"))
-        if value is not None
-    ]
-    largest = max([DEFAULT_GSO_GRO_MAX_BYTES, *limits])
-    needed = queue_buffer_bytes_needed(largest_buffer=largest, page_size=page_size)
-    return Check(
-        name,
-        bytes_per_buffer >= needed,
-        f"{bytes_per_buffer} bytes per buffer; page size {page_size}, buffers up to {largest} "
-        f"bytes on {link.get_attr('IFLA_IFNAME')}",
-        f"network.queueMemory.bytesPerBuffer >= {needed}",
-    )
-
-
 def _vxlan_port_check(ipr: IPRoute, port: int) -> Check:
     others = []
     for link in ipr.get_links():
@@ -237,7 +195,6 @@ def run_checks(
     host_ip: str,
     link_mtu: int,
     vxlan_port: int,
-    queue_bytes_per_buffer: int,
     proc_root: Path = Path("/proc"),
     sys_root: Path = Path("/sys"),
     modules_root: Path = Path("/lib/modules"),
@@ -249,7 +206,6 @@ def run_checks(
             _node_interface_check(ipr, host_ip, link_mtu),
             *_kernel_checks(sys_root=sys_root, modules_dir=modules_dir),
             _vxlan_port_check(ipr, vxlan_port),
-            _queue_buffer_check(ipr, host_ip, queue_bytes_per_buffer, os.sysconf("SC_PAGE_SIZE")),
         ]
     checks.extend(_inotify_checks(proc_root))
     return checks
@@ -365,19 +321,12 @@ def _main(argv: list[str] | None = None) -> int:
         required=True,
         help="NodalArc's VXLAN port (chart value network.vxlanPort)",
     )
-    parser.add_argument(
-        "--queue-bytes-per-buffer",
-        type=int,
-        required=True,
-        help="the queue memory estimate per buffer (chart value network.queueMemory.bytesPerBuffer)",
-    )
     parser.add_argument("--json", action="store_true", help="print the checks as JSON")
     args = parser.parse_args(argv)
     checks = run_checks(
         host_ip=args.host_ip,
         link_mtu=args.link_mtu,
         vxlan_port=args.vxlan_port,
-        queue_bytes_per_buffer=args.queue_bytes_per_buffer,
     )
     if args.json:
         sys.stdout.write(json.dumps([asdict(check) for check in checks]) + "\n")

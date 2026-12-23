@@ -60,16 +60,6 @@ class PlatformConfig(BaseModel):
     # candidate once, from every delay the candidate can have. Set at install
     # (chart value network.longDelayBoundSeconds).
     long_delay_bound_s: float = Field(gt=0, allow_inf_nan=False)
-    # The memory the long-delay queue capacity estimate counts for each buffer of a long-delay
-    # end's transmit leaf, which sits before the rate shaper and takes buffers up to 64 KiB on
-    # servers with 4 KiB pages. Node qualification refuses a server whose page size or GSO/GRO
-    # limits need more. Set at install (chart value network.queueMemory.bytesPerBuffer).
-    queue_memory_bytes_per_buffer: int = Field(gt=0)
-    # The share of each server's Kubernetes allocatable memory that a session's long-delay queues
-    # on that server may hold by the estimate; local link queues are not counted. Allocatable memory is the server's capacity for pods, not its unused
-    # memory, so the share leaves room for every other consumer. Set at install (chart value
-    # network.queueMemory.serverShare).
-    queue_memory_server_share: float = Field(gt=0, le=1, allow_inf_nan=False)
     # Whether the Node Agent may load kernel modules a session needs (MPLS)
     # on its host. Set at install (chart value nodeAgent.loadKernelModules).
     node_agent_loads_kernel_modules: bool
@@ -224,14 +214,6 @@ CHART_TEMPLATED_SETTINGS = {
     "long_delay_bound_s": (
         '{{ required "network.longDelayBoundSeconds is required" '
         ".Values.network.longDelayBoundSeconds | float64 }}"
-    ),
-    "queue_memory_bytes_per_buffer": (
-        '{{ required "network.queueMemory.bytesPerBuffer is required" '
-        ".Values.network.queueMemory.bytesPerBuffer | int }}"
-    ),
-    "queue_memory_server_share": (
-        '{{ required "network.queueMemory.serverShare is required" '
-        ".Values.network.queueMemory.serverShare | float64 }}"
     ),
     "node_agent_loads_kernel_modules": (
         '{{ required "nodeAgent.loadKernelModules is required" '

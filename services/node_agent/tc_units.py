@@ -41,7 +41,7 @@ class HtbClass(NamedTuple):
 
 def htb_class(rate_mbps: float, mtu_bytes: int) -> HtbClass:
     """The shaper class for a link at ``rate_mbps``: ceiling at the rate, and the shared burst
-    (``queue_sizing.shaper_burst_bytes``), which the memory estimate counts too."""
+    (``queue_sizing.shaper_burst_bytes``)."""
     rate = mbps_to_bytes_per_second(rate_mbps)
     burst = shaper_burst_bytes(rate_mbps, mtu_bytes)
     return HtbClass(rate=rate, ceil=rate, burst=burst, cburst=burst, quantum=SHAPER_QUANTUM_BYTES)

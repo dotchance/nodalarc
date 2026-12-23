@@ -31,8 +31,6 @@ def _valid_config_dict() -> dict:
         "veth_interface_mtu_bytes": 9000,
         "vxlan_udp_port": 14789,
         "long_delay_bound_s": 10.0,
-        "queue_memory_bytes_per_buffer": 73728,
-        "queue_memory_server_share": 0.1,
         "node_agent_loads_kernel_modules": False,
         "kubelet_root_dir": "/var/lib/kubelet",
         "vs_api_visual_beam_falloff_exponent": 2.0,
@@ -96,9 +94,6 @@ class TestPlatformConfig:
         assert platform["veth_interface_mtu_bytes"] == values["network"]["linkMtu"]
         assert platform["vxlan_udp_port"] == values["network"]["vxlanPort"]
         assert platform["long_delay_bound_s"] == values["network"]["longDelayBoundSeconds"]
-        memory = values["network"]["queueMemory"]
-        assert platform["queue_memory_bytes_per_buffer"] == memory["bytesPerBuffer"]
-        assert platform["queue_memory_server_share"] == memory["serverShare"]
         assert (
             platform["node_agent_loads_kernel_modules"] == values["nodeAgent"]["loadKernelModules"]
         )

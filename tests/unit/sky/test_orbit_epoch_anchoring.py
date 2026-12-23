@@ -447,7 +447,7 @@ class TestWindowAuthority:
                 satellites=inputs.satellites,
                 addressing=inputs.addressing,
                 gs_file=inputs.gs_file,
-                neighbors=inputs.neighbors,
+                neighbors=frozenset(),
                 epoch_unix=window_epoch,
                 duration_s=30.0,
                 propagator_id=inputs.propagator_id,

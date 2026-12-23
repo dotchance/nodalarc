@@ -137,7 +137,7 @@ def _step_context_from_bundle(cfg):
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=cfg.neighbors,
+        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,

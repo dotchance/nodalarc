@@ -67,7 +67,7 @@ def test_scheduler_reads_terminal_capacity_and_stated_modes_from_the_resolved_se
     between_orbits = {
         node_id
         for candidate in resolved.link_candidates
-        if candidate.assigned_terminals and candidate.kind != "access"
+        if candidate.kind != "access"
         for node_id in candidate.pair
     }
     assert between_orbits

@@ -418,7 +418,7 @@ class TestTerminalBindingClass:
         with pytest.raises(SessionResolutionError, match="bindings must be disjoint"):
             resolve_session(raw)
 
-    def test_fixed_interfaces_come_from_the_selected_terminal_block(self) -> None:
+    def test_home_interfaces_come_from_the_selected_terminal_block(self) -> None:
         raw = _session(constellation={"planes": {"count": 1, "sats_per_plane": 2}})
         assert raw.space_node_ref is not None
         node_document = raw.read_catalog(raw.space_node_ref)
@@ -450,7 +450,7 @@ class TestTerminalBindingClass:
         ]
         assert optical_candidates
         for candidate in optical_candidates:
-            interface_a, interface_b = candidate.fixed_interfaces
+            interface_a, interface_b = candidate.home_interfaces
             for node_id, iface in (
                 (candidate.node_a, interface_a),
                 (candidate.node_b, interface_b),

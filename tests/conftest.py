@@ -148,6 +148,6 @@ def load_runtime_ome_test_inputs(*, origin: str, name: str = "earth-leo-simple")
         runtime.gs_file,
         runtime.satellites,
         runtime.addressing,
-        runtime.neighbors,
+        runtime.assigned_space_pairs,
         dict(runtime.ground_candidate_satellites_by_gs),
     )

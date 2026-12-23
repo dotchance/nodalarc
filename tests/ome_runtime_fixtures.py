@@ -121,6 +121,7 @@ def allocate_ground_scenario(
             gs_terminal_indices=gs_terminal_indices,
             sat_terminal_indices_by_body=sat_ground_terminal_indices_by_body,
         ),
+        home_terminals={},
         stating_nodes=set(ground_station_ids) | set(gs_terminal_indices),
         rule_n={},
         selection_policies=gs_selection_policies,

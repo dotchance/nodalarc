@@ -105,16 +105,16 @@ class TestPacingTelemetryWindow:
 
 class TestComputeStepAttribution:
     def test_compute_step_attributes_physics_segments(self):
-        session, _resolved, gs_file, sats, addressing, neighbors, candidates = (
+        session, _resolved, gs_file, sats, addressing, space_pairs, candidates = (
             load_runtime_ome_test_inputs(origin="test.pacing_telemetry")
         )
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=candidates,

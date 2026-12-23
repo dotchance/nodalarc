@@ -23,7 +23,6 @@ from nodalarc.models.addressing import (
     AssignedSpaceEnd,
     AssignedSpacePair,
     IslPlaneRelation,
-    NeighborAssignment,
 )
 from nodalarc.models.events import EphemerisBodyFrame
 from nodalarc.models.ground_policy import HandoverPolicySpec, SelectionPolicySpec
@@ -77,10 +76,8 @@ class ResolvedOmeInputs:
     satellites: list[SatelliteNode]
     addressing: ResolvedAddressingView
     gs_file: GroundStationFile | None
-    neighbors: frozenset[tuple[str, NeighborAssignment]]
     period: float
     propagator_id: SessionPropagatorId
-    interface_map: dict[tuple[str, str], tuple[str, str]]
     # Each node's selected access terminal interfaces by terminal index
     # (``ResolvedSession.terminal_interface_names``).
     terminal_interface_names: dict[str, dict[int, str]]
@@ -181,7 +178,6 @@ def build_ome_inputs_from_resolved(resolved: ResolvedSession) -> ResolvedOmeInpu
         {facts.body_id: facts.mean_radius_km for facts in resolved.bodies},
     )
     addressing = ResolvedAddressingView(resolved)
-    neighbors = _neighbors_from_resolved(resolved)
     propagator_id = _single_ome_propagator(resolved)
     # Anchor every working photograph to the session epoch at birth. Every
     # consumer of these inputs - live pacing, batch timeline, coverage
@@ -209,17 +205,15 @@ def build_ome_inputs_from_resolved(resolved: ResolvedSession) -> ResolvedOmeInpu
         satellites=satellites,
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=neighbors,
         period=period,
         propagator_id=propagator_id,
-        interface_map=resolved.link_interface_map(),
         terminal_interface_names=resolved.terminal_interface_names(),
         rule_map=_rule_map_from_resolved(resolved),
         ground_candidate_satellites_by_gs=ground_candidate_satellites_by_gs,
         long_delay_access_pairs=frozenset(
             tuple(sorted(candidate.pair))
             for candidate in resolved.link_candidates
-            if candidate.assigned_terminals and candidate.delay_class == "long_delay"
+            if candidate.delay_class == "long_delay"
         ),
         assigned_space_pairs=_assigned_space_pairs(resolved),
         ground_pair_pools=ground_pair_pools,
@@ -433,45 +427,6 @@ def _single_ome_propagator(resolved: ResolvedSession) -> SessionPropagatorId:
     return _ome_propagator_id(next(iter(propagators)))
 
 
-def _neighbors_from_resolved(
-    resolved: ResolvedSession,
-) -> frozenset[tuple[str, NeighborAssignment]]:
-    assignments: list[tuple[str, NeighborAssignment]] = []
-    nodes_by_id = {node.node_id: node for node in resolved.nodes}
-    for candidate in resolved.link_candidates:
-        if candidate.assigned_terminals:
-            continue
-        left = nodes_by_id[candidate.node_a]
-        right = nodes_by_id[candidate.node_b]
-        link_type = _isl_link_type(left, right)
-        interface_a, interface_b = candidate.fixed_interfaces
-        assignments.append(
-            (
-                candidate.node_a,
-                NeighborAssignment(
-                    interface=interface_a,
-                    peer_node_id=candidate.node_b,
-                    link_type=link_type,
-                    priority=candidate.priority,
-                    long_delay=candidate.delay_class == "long_delay",
-                ),
-            )
-        )
-        assignments.append(
-            (
-                candidate.node_b,
-                NeighborAssignment(
-                    interface=interface_b,
-                    peer_node_id=candidate.node_a,
-                    link_type=link_type,
-                    priority=candidate.priority,
-                    long_delay=candidate.delay_class == "long_delay",
-                ),
-            )
-        )
-    return frozenset(assignments)
-
-
 def _ground_pair_pools(
     resolved: ResolvedSession,
 ) -> tuple[dict[tuple[str, str], AssignedPairPools], dict[str, dict[str, tuple[int, ...]]]]:
@@ -535,15 +490,15 @@ def _ground_pair_pools(
 
 
 def _assigned_space_pairs(resolved: ResolvedSession) -> tuple[AssignedSpacePair, ...]:
-    """Every candidate pair between two space nodes whose terminals OME assigns per pass, with
-    each end's terminal pool: the terminals of the one mount its rule selects on that node.
-    The resolver refuses a rule that selects several mounts on one space node, so each end
-    has one mount, whose limits are the end's."""
+    """Every candidate pair between two space nodes, with each end's terminal pool, the terminals
+    of the mounts its rule selects on that node, and the end's home terminal. The end's limits
+    are its home terminal's, or those of the one mount the rule selects there: the resolver
+    refuses a pair without a home on several mounts."""
     nodes_by_id = {node.node_id: node for node in resolved.nodes}
     selections = resolved.assigned_terminal_selections_by_node()
     rules = {rule.rule_id: rule for rule in resolved.link_rules}
 
-    def end(node: ResolvedNode, rule_id: str) -> AssignedSpaceEnd:
+    def end(node: ResolvedNode, rule_id: str, home: str | None) -> AssignedSpaceEnd:
         endpoints = [
             endpoint for endpoint in rules[rule_id].endpoints if node.node_id in endpoint.node_ids
         ]
@@ -552,16 +507,23 @@ def _assigned_space_pairs(resolved: ResolvedSession) -> tuple[AssignedSpacePair,
             for item in selections[node.node_id]
             if any(endpoint.matches_terminal(item.block) for endpoint in endpoints)
         ]
-        if len(selected) != 1:
+        if home is None and len(selected) != 1:
             raise ValueError(
                 f"link rule {rule_id!r} selects {len(selected)} terminal mounts on space node "
-                f"{node.node_id!r}; its terminals are assigned from one mount"
+                f"{node.node_id!r}; a pair with no home interface takes its terminal from one mount"
             )
-        (selection,) = selected
-        block = selection.block
+        limits = next(item for item in selected if home is None or home in item.interface_names)
+        block = limits.block
         return AssignedSpaceEnd(
-            pool=f"mount:{block.terminal_id}",
-            terminal_indices=selection.interface_indices,
+            pool="mount:" + "+".join(sorted(item.block.terminal_id for item in selected)),
+            terminal_indices=tuple(
+                sorted(index for item in selected for index in item.interface_indices)
+            ),
+            home_terminal=(
+                None
+                if home is None
+                else limits.interface_indices[limits.interface_names.index(home)]
+            ),
             terminal_type=block.source_terminal_id or block.medium,
             max_range_km=block.max_range_km,
             max_tracking_rate_deg_s=block.tracking_rate_deg_s,
@@ -572,8 +534,9 @@ def _assigned_space_pairs(resolved: ResolvedSession) -> tuple[AssignedSpacePair,
 
     pairs = []
     for candidate in resolved.link_candidates:
-        if not candidate.assigned_terminals or candidate.kind == "access":
+        if candidate.kind == "access":
             continue
+        homes = dict(zip(candidate.pair, candidate.home_interfaces, strict=True))
         # Node-pair order, as the allocator takes every pair.
         first, second = sorted(
             (nodes_by_id[candidate.node_a], nodes_by_id[candidate.node_b]),
@@ -584,8 +547,8 @@ def _assigned_space_pairs(resolved: ResolvedSession) -> tuple[AssignedSpacePair,
                 pair=(first.node_id, second.node_id),
                 rule_id=candidate.rule_id,
                 link_type=_isl_link_type(first, second),
-                end_a=end(first, candidate.rule_id),
-                end_b=end(second, candidate.rule_id),
+                end_a=end(first, candidate.rule_id, homes[first.node_id]),
+                end_b=end(second, candidate.rule_id, homes[second.node_id]),
             )
         )
     return tuple(sorted(pairs, key=lambda item: item.pair))

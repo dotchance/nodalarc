@@ -1344,7 +1344,6 @@ Refusals before a session runs:
 |---|---|---|---|
 | `link_rule.cap_exceeds_terminals` | `n` plus a stated reserve exceeds a node's installed terminals of the mount | Rule, node, mount, `n`, `mbb_reserve`, installed count, and where each was stated | Lower `n` or the reserve, or install more terminals of the mount |
 | `unsupported.scheduling_at_both_nodes` (runtime-support gate) | A candidate pair has scheduling at both of its nodes | Rule, each such pair (all of them, or the first 20 and a count), and where each node's scheduling is stated | Remove scheduling from one side, until it is built |
-| `unsupported.fixed_candidates_exceed_terminals` (runtime-support gate, until fixed rules run on the one mechanism) | A node's `explicit_pairs` or `nearest_start` candidates exceed its installed terminals of the mount | Rule, node, mount, candidate count, installed count, and the candidates | Fewer pairs or a smaller `n`, more terminals, or `visible_candidates` |
 
 The existing scheduling refusals keep their meaning and gain the same detail:
 an incomplete stated scheduling block names the missing fields and the level;
@@ -1785,8 +1784,6 @@ runtime execution:
 - an access link between ground stations on two bodies (a direct
   surface-to-surface link across bodies);
 - scheduling stated at both nodes of one candidate pair;
-- one terminal mount drawn on by a rule that fixes its pairs and by a
-  `visible_candidates` rule;
 - bodies other than Earth, Luna and Mars;
 - workload adapters other than `frr`;
 - SGP4 and analytic propagators mixed under one central body, until they

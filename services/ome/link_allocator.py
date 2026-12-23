@@ -612,6 +612,7 @@ def allocate_links(
     current_associations: Mapping[tuple[str, str], tuple[int, int]],
     pending_teardowns: MbbTeardownState,
     terminal_pools: Mapping[str, Mapping[str, Sequence[int]]],
+    home_terminals: Mapping[tuple[str, str], tuple[int | None, int | None]],
     stating_nodes: AbstractSet[str],
     rule_n: Mapping[str, int],
     selection_policies: Mapping[str, SelectionPolicySpec],
@@ -648,8 +649,13 @@ def allocate_links(
     rule. A node's cap on a rule is ``n`` when the rule states it, and otherwise the pool's
     terminals less the make-before-break reserve the node states.
 
-    Terminal selection: surviving links keep their indices (sticky). New
-    links take the lowest free allowed index, preferring indices that
+    ``home_terminals`` holds the terminal a pair takes at each of its nodes whenever it is free,
+    in node-pair order. A rule that fixes its pairs gives them one, so their link comes back on
+    the terminals it had.
+
+    Terminal selection: surviving links keep their indices (sticky). A new link takes its home
+    terminal when it is free. Every other new
+    link takes the lowest free allowed index, preferring indices that
     were idle in the previously published authority state — an index vacated
     this tick may still be physically wired until the release is actuated, so
     reusing it forces the handover to break-before-make. When every free index
@@ -999,10 +1005,13 @@ def allocate_links(
         held = occupied.get(node_id, ())
         return any(index not in held for index in pool_of(node_id, pool_name))
 
-    def free_terminal(node_id: str, pool_name: str) -> int | None:
-        """A free index of the pool, preferring one that is not still receiving from a
-        released peer."""
+    def free_terminal(node_id: str, pool_name: str, pair: tuple[str, str]) -> int | None:
+        """The pair's home terminal at the node when it is free. Otherwise a free index of the
+        pool, preferring one that is not still receiving from a released peer."""
         held = occupied.setdefault(node_id, set())
+        home = home_terminals.get(pair, (None, None))[pair.index(node_id)]
+        if home is not None and home not in held:
+            return home
         pool = pool_of(node_id, pool_name)
         quiet = next(
             (index for index in pool if index not in held and window_for(node_id, index) is None),
@@ -1013,8 +1022,8 @@ def allocate_links(
         return next((index for index in pool if index not in held), None)
 
     def allocate_new(candidate: _Candidate) -> bool:
-        lead_idx = free_terminal(candidate.lead, candidate.lead_pool)
-        peer_idx = free_terminal(candidate.peer, candidate.peer_pool)
+        lead_idx = free_terminal(candidate.lead, candidate.lead_pool, candidate.pair)
+        peer_idx = free_terminal(candidate.peer, candidate.peer_pool, candidate.pair)
         if lead_idx is None or peer_idx is None:
             return False
         retargeted(candidate.lead, lead_idx, candidate)

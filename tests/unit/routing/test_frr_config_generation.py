@@ -412,7 +412,7 @@ def test_wan_interface_metrics_follow_own_transmit_rate_and_access_links() -> No
         for candidate in resolved.link_candidates
         if candidate.kind != "access"
         for owner, name in zip(
-            (candidate.node_a, candidate.node_b), candidate.fixed_interfaces, strict=True
+            (candidate.node_a, candidate.node_b), candidate.home_interfaces, strict=True
         )
         if owner == node_id
     }
@@ -553,7 +553,7 @@ def test_each_end_of_an_asymmetric_fixed_link_carries_its_own_metric() -> None:
     """The metric of a link end follows what that end transmits, not the peer."""
     resolved = _resolved(protocol="isis")
     candidate = next(c for c in resolved.link_candidates if c.kind != "access")
-    interface_a, interface_b = candidate.fixed_interfaces
+    interface_a, interface_b = candidate.home_interfaces
     node_a = resolved.node_by_id(candidate.node_a)
     assert node_a is not None
     terminal_a = next(w.terminal_id for w in node_a.wan_interfaces if w.name == interface_a)
@@ -1392,7 +1392,7 @@ def test_a_fixed_link_to_a_node_outside_the_domain_carries_no_igp() -> None:
     node_id = _first_satellite(resolved)
     [domain] = resolved.routing_domains
     peer_id, interface = next(
-        (candidate.node_b, candidate.fixed_interfaces[0])
+        (candidate.node_b, candidate.home_interfaces[0])
         for candidate in resolved.link_candidates
         if candidate.kind != "access" and candidate.node_a == node_id
     )

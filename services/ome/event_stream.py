@@ -490,6 +490,15 @@ class StepContext:
         }
 
     @cached_property
+    def home_terminals(self) -> dict[tuple[str, str], tuple[int | None, int | None]]:
+        """The home terminal at each node of every pair that has one, in node-pair order."""
+        return {
+            item.pair: (item.end_a.home_terminal, item.end_b.home_terminal)
+            for item in self.assigned_space_pairs
+            if item.end_a.home_terminal is not None or item.end_b.home_terminal is not None
+        }
+
+    @cached_property
     def allocator_tenant_ids(self) -> dict[str, str]:
         """The tenant of every node that can lead a pair in the allocator: each ground station,
         and each end of an assigned pair between two space nodes."""
@@ -1266,6 +1275,7 @@ def compute_step(
             current_associations=current_associations,
             pending_teardowns=mbb_pending_teardowns,
             terminal_pools=ctx.terminal_pools,
+            home_terminals=ctx.home_terminals,
             stating_nodes=ctx.stating_nodes,
             rule_n=ctx.rule_n,
             selection_policies=ctx.gs_selection_policies,

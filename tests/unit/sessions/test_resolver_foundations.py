@@ -7,7 +7,7 @@ import zlib
 
 import pytest
 from nodalarc.models.identity import IdentityMode
-from nodalarc.models.link_rules import NearestStartTopology, VisibleCandidatesTopology
+from nodalarc.models.link_rules import VisibleCandidatesTopology
 from nodalarc.models.resolved_session import (
     OspfInstanceAreas,
     ResolvedBodyFacts,
@@ -498,112 +498,30 @@ def test_link_candidate_maps_and_ground_candidates() -> None:
         link_candidates=(candidate,),
     )
 
-    assert rs.link_interface_map() == {}
     assert rs.ground_candidate_satellites_by_gs() == {gs.node_id: (sat.node_id,)}
 
 
-def test_link_interface_map_contains_only_fixed_candidates() -> None:
-    left = _satellite("leo-sat-p00s00")
-    right = _satellite("leo-sat-p00s01")
-    rule = ResolvedLinkRule(
-        rule_id="isl",
-        kind="isl",
-        enabled=True,
-        endpoints=(
-            ResolvedEndpoint(segment_id="leo", terminal_role="isl", node_ids=(left.node_id,)),
-            ResolvedEndpoint(segment_id="leo", terminal_role="isl", node_ids=(right.node_id,)),
-        ),
-        topology=NearestStartTopology(mode="nearest_start", n=1),
-    )
-    candidate = ResolvedLinkCandidate(
-        rule_id="isl",
-        kind="isl",
-        terminal_roles=("isl", "isl"),
-        terminal_medium="optical",
-        node_a=left.node_id,
-        node_b=right.node_id,
-        interface_a="isl0",
-        interface_b="isl0",
-        topology_mode="nearest_start",
-        priority=0,
-        endpoint_segments=("leo", "leo"),
-        delay_class="local",
-        longest_delay_s=0.05,
-    )
-    resolved = _resolved_session(
-        nodes=(left, right),
-        link_rules=(rule,),
-        link_candidates=(candidate,),
-    )
-
-    assert resolved.link_interface_map() == {(left.node_id, right.node_id): ("isl0", "isl0")}
-
-
-def test_a_visible_candidates_candidate_between_space_nodes_has_its_terminals_assigned() -> None:
-    """A rule that chooses among visible candidates binds no interface to a pair, whatever
-    kind of node its ends are: OME assigns a terminal of each node for each pass."""
+@pytest.mark.parametrize(
+    ("kind", "topology_mode"),
+    [("isl", "visible_candidates"), ("access", "visible_candidates"), ("access", "nearest_start")],
+)
+def test_a_pair_that_takes_any_free_terminal_names_no_home_interface(kind, topology_mode) -> None:
     fields = {
         "rule_id": "relay",
-        "kind": "isl",
+        "kind": kind,
         "terminal_roles": ("crosslink", "crosslink"),
         "terminal_medium": "optical",
         "node_a": "geo-sat-0",
         "node_b": "luna-relay-0",
-        "topology_mode": "visible_candidates",
+        "topology_mode": topology_mode,
         "priority": 0,
         "endpoint_segments": ("geo", "luna"),
         "delay_class": "local",
-        "longest_delay_s": 1.4,
+        "longest_delay_s": 0.4,
     }
-    candidate = ResolvedLinkCandidate(**fields)
-    assert candidate.assigned_terminals
-    with pytest.raises(ValueError, match="no fixed interfaces"):
-        _ = candidate.fixed_interfaces
-
-    with pytest.raises(ValidationError, match="must not carry fixed interfaces"):
-        ResolvedLinkCandidate(**fields, interface_a="isl2", interface_b="isl2")
-
-    fixed = ResolvedLinkCandidate(
-        **{**fields, "topology_mode": "nearest_start"}, interface_a="isl2", interface_b="isl2"
-    )
-    assert not fixed.assigned_terminals
-
-
-def test_access_candidate_rejects_fabricated_fixed_interfaces() -> None:
-    with pytest.raises(ValidationError, match="must not carry fixed interfaces"):
-        ResolvedLinkCandidate(
-            rule_id="access",
-            kind="access",
-            terminal_roles=("access", "access"),
-            terminal_medium="rf",
-            node_a="ground",
-            node_b="sat",
-            interface_a="term0",
-            interface_b="gnd0",
-            topology_mode="visible_candidates",
-            priority=0,
-            endpoint_segments=("ground", "leo"),
-            delay_class="local",
-            longest_delay_s=0.05,
-        )
-
-
-def test_fixed_candidate_requires_both_interfaces() -> None:
-    with pytest.raises(ValidationError, match="requires both endpoint interfaces"):
-        ResolvedLinkCandidate(
-            rule_id="isl",
-            kind="isl",
-            terminal_roles=("isl", "isl"),
-            terminal_medium="optical",
-            node_a="sat-a",
-            node_b="sat-b",
-            interface_a="isl0",
-            topology_mode="nearest_start",
-            priority=0,
-            endpoint_segments=("leo", "leo"),
-            delay_class="local",
-            longest_delay_s=0.05,
-        )
+    assert ResolvedLinkCandidate(**fields).home_interfaces == (None, None)
+    with pytest.raises(ValidationError, match="must not name a home interface"):
+        ResolvedLinkCandidate(**fields, home_interface_a="isl2")
 
 
 def test_link_candidate_rejects_self_pair() -> None:
@@ -615,8 +533,8 @@ def test_link_candidate_rejects_self_pair() -> None:
             terminal_medium="optical",
             node_a="sat",
             node_b="sat",
-            interface_a="isl0",
-            interface_b="isl1",
+            home_interface_a="isl0",
+            home_interface_b="isl1",
             topology_mode="nearest_start",
             priority=0,
             endpoint_segments=("leo", "leo"),

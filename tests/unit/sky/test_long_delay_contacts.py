@@ -263,8 +263,8 @@ def test_a_shipped_trunk_keeps_its_contact_while_up_and_a_seek_opens_a_new_one()
     )
 
     cfg, ctx = _shipped_step_context(Path("catalog/nodalarc/sessions/earth-mars-hdtn-relay.yaml"))
-    assert ctx.long_delay_pairs == cfg.resolved.long_delay_fixed_pairs()
-    (trunk,) = ctx.long_delay_pairs
+    (trunk,) = ctx.long_delay_access_pairs
+    assert trunk == ("earth-relay-geo", "mars-relays-mto")
     epoch_unix = session_epoch_unix(cfg.resolved.time)
 
     def run(start_unix: float, steps: int) -> list[LinkState]:

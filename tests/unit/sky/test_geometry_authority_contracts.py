@@ -117,16 +117,16 @@ class TestOmeSnapshotGeometry:
         the tick, computed directly by the signal layer. The two directions differ on every
         link (by 10.6 ns at least on this tick), so a swap or a merge of directions anywhere
         fails."""
-        session, resolved, gs_file, satellites, addressing, neighbors, candidates = (
+        session, resolved, gs_file, satellites, addressing, space_pairs, candidates = (
             load_runtime_ome_test_inputs(origin="test.geometry_authority")
         )
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=satellites,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=candidates,
@@ -147,7 +147,7 @@ class TestOmeSnapshotGeometry:
         ome_inputs = build_ome_inputs_from_resolved(resolved)
         snapshot = build_link_state_snapshot(
             result.link_snapshot_source,
-            interface_map=ome_inputs.interface_map,
+            interface_map={},
             terminal_interface_names=ome_inputs.terminal_interface_names,
             handover_modes=ctx.gs_handover_modes,
             mbb_overlap_ticks=ctx.gs_mbb_overlap_ticks,
@@ -166,9 +166,11 @@ class TestOmeSnapshotGeometry:
             (event.node_a, event.node_b): (event.latency_a_to_b_ms, event.latency_b_to_a_ms)
             for event in events
         }
-        # Both kinds of link are up: on fixed interfaces and on assigned terminals.
-        assert {link.terminal_index_a is not None for link in up_links} == {False, True}
-        assert {event.terminal_index_a is not None for event in events} == {False, True}
+        # Links between satellites and links to the ground are both up, each on terminals OME
+        # assigned.
+        assert {link.interface_a[:3] for link in up_links} >= {"isl", "ter"}
+        assert all(link.terminal_index_a is not None for link in up_links)
+        assert all(event.terminal_index_a is not None for event in events if event.scheduled)
 
         endpoints = {
             **satellite_endpoints(

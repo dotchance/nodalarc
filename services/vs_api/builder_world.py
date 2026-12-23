@@ -114,11 +114,9 @@ def _builder_rule_allocations(resolved: ResolvedSession) -> tuple[BuilderRuleAll
     candidates_by_rule: dict[str, int] = {}
     for candidate in resolved.link_candidates:
         candidates_by_rule[candidate.rule_id] = candidates_by_rule.get(candidate.rule_id, 0) + 1
-        if candidate.assigned_terminals:
-            continue
-        interface_a, interface_b = candidate.fixed_interfaces
-        used_by_node.setdefault(candidate.node_a, set()).add(interface_a)
-        used_by_node.setdefault(candidate.node_b, set()).add(interface_b)
+        for node_id, home in zip(candidate.pair, candidate.home_interfaces, strict=True):
+            if home is not None:
+                used_by_node.setdefault(node_id, set()).add(home)
 
     allocations: list[BuilderRuleAllocation] = []
     for rule in resolved.link_rules:
@@ -148,7 +146,7 @@ def _builder_rule_allocations(resolved: ResolvedSession) -> tuple[BuilderRuleAll
                     for interface in node.wan_interfaces
                     if interface.terminal_id in selected_mounts
                     and (
-                        rule.assigns_terminals
+                        rule.kind == "access"
                         or node.wan_terminal(interface.name).endpoint_role != "access"
                     )
                 )
@@ -244,8 +242,8 @@ def _isl_limits(
     rule: ResolvedLinkRule,
 ) -> tuple[EndLimits, EndLimits] | None:
     """Each end's own range and field of regard for an ISL pair, as the runtime checks them;
-    None when no range is known. A fixed pair uses the terminals the allocator assigned (its
-    interfaces); a visible pair, which has no assignment, takes each node's tightest ISL
+    None when no range is known. A pair with a home interface at a node uses the terminal behind
+    it; a pair without one takes the node's tightest ISL
     terminal. FoR is 360 (gate off) when no terminal limit is known. Tracking is a motion gate,
     off for a frozen epoch.
 
@@ -254,10 +252,10 @@ def _isl_limits(
     node's interface."""
     constraints = ctx.sat_isl_terminal_constraints
     node_iface: dict[str, str] = {}
-    if candidate is not None and not candidate.assigned_terminals:
-        interface_a, interface_b = candidate.fixed_interfaces
-        node_iface[candidate.node_a] = interface_a
-        node_iface[candidate.node_b] = interface_b
+    if candidate is not None:
+        for node_id, home in zip(candidate.pair, candidate.home_interfaces, strict=True):
+            if home is not None:
+                node_iface[node_id] = home
 
     def _node_limit(node_id: str) -> tuple[float, float] | None:
         by_iface = constraints.get(node_id) or {}
@@ -286,17 +284,13 @@ def _isl_limits(
 
 
 def _isl_terminal_type(node_id: str, candidate: Any, ctx: Any) -> str | None:
-    """The allocated ISL terminal's type for a node in a FIXED pair, resolved by
-    node identity — or None for a visible pair (no allocation) or a missing
-    lookup. Keyed by identity so orientation can never cross the wires."""
-    if candidate is None or candidate.assigned_terminals:
+    """The type of the terminal behind a pair's home interface at a node, resolved by node
+    identity, or None for a pair without one there or a missing lookup. Keyed by identity so
+    orientation can never cross the wires."""
+    if candidate is None or node_id not in candidate.pair:
         return None
-    interface_a, interface_b = candidate.fixed_interfaces
-    if node_id == getattr(candidate, "node_a", None):
-        interface = interface_a
-    elif node_id == getattr(candidate, "node_b", None):
-        interface = interface_b
-    else:
+    interface = candidate.home_interfaces[candidate.pair.index(node_id)]
+    if interface is None:
         return None
     term = (ctx.sat_isl_terminal_constraints.get(node_id) or {}).get(interface)
     return term.terminal_type if term is not None else None
@@ -621,7 +615,7 @@ def world_from_resolution(resolution: SessionResolution) -> BuilderWorld:
             satellites=runtime.satellites,
             addressing=runtime.addressing,
             gs_file=runtime.gs_file,
-            neighbors=runtime.neighbors,
+            neighbors=frozenset(),
             propagator_id=runtime.propagator_id,
             ground_scheduling=runtime.ground_scheduling,
             ground_link_model=runtime.ground_link_model,

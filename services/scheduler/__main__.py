@@ -110,7 +110,6 @@ def _scheduler_terminal_maps(
         {
             node_id
             for candidate in resolved.link_candidates
-            if candidate.assigned_terminals
             for node_id in candidate.pair
             if node_id not in terminal_capacities
         }
@@ -132,7 +131,6 @@ def _scheduler_terminal_maps(
     tracked_nodes = frozenset(
         node_id
         for candidate in resolved.link_candidates
-        if candidate.assigned_terminals
         for node_id in choosing_nodes(candidate.pair, fixed_pairs=(), stating_nodes=handover_modes)
     )
     return terminal_capacities, handover_modes, tracked_nodes
@@ -532,7 +530,7 @@ def _run_scheduler() -> None:
     # A loaded Scheduler is not ready until it holds the writer lease: a
     # standby dispatches nothing.
     runtime_health.mark_loaded(runtime_config, waiting_for=f"the session writer lease {LEASE_NAME}")
-    interface_map = resolved.link_interface_map()
+    interface_map: dict[tuple[str, str], tuple[str, str]] = {}
     terminal_interface_names = resolved.terminal_interface_names()
     interface_rates = resolved.interface_terminal_rates()
     log.debug("Interface map: %d link pairs", len(interface_map))
@@ -632,14 +630,9 @@ def _run_scheduler() -> None:
             substrate_measurements=substrate_measurements,
             read_lifecycle_identity=_make_lifecycle_identity_reader(k8s_v1, ns),
             writer_epoch=writer_epoch,
-            # Fixed links by their canonical pair; pairs on assigned terminals sorted, as
-            # OME keys them.
+            # Sorted pairs, as OME keys them.
             long_delay_bounds_s={
-                (
-                    tuple(sorted(candidate.pair))
-                    if candidate.assigned_terminals
-                    else candidate.pair
-                ): candidate.longest_delay_s
+                tuple(sorted(candidate.pair)): candidate.longest_delay_s
                 for candidate in resolved.link_candidates
                 if candidate.delay_class == "long_delay"
             },

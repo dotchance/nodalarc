@@ -31,7 +31,9 @@ class AssignedSpaceEnd(NamedTuple):
     # The pool's name at the node, and the node's terminal indices in it.
     pool: str
     terminal_indices: tuple[int, ...]
-    # The limits of the pool's terminals.
+    # The terminal the pair takes whenever it is free, or None.
+    home_terminal: int | None
+    # The limits of the home terminal, or of the pool's one mount.
     terminal_type: str
     max_range_km: float
     max_tracking_rate_deg_s: float

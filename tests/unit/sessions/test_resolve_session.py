@@ -517,7 +517,7 @@ def test_a_link_runs_each_domain_its_two_routers_share() -> None:
     node_id = "space-sat-p00s00"
     interface_to = {
         (candidate.node_b if candidate.node_a == node_id else candidate.node_a): (
-            candidate.fixed_interfaces[0 if candidate.node_a == node_id else 1]
+            candidate.home_interfaces[0 if candidate.node_a == node_id else 1]
         )
         for candidate in resolved.link_candidates
         if candidate.kind != "access" and node_id in (candidate.node_a, candidate.node_b)

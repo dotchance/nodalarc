@@ -16,7 +16,7 @@ from tests.conftest import load_runtime_ome_test_inputs
 
 
 def _load_test_session():
-    session, resolved, gs_file, satellites, addressing, neighbors, candidates = (
+    session, resolved, gs_file, satellites, addressing, space_pairs, candidates = (
         load_runtime_ome_test_inputs(origin="test.fold_determinism")
     )
     return (
@@ -25,7 +25,7 @@ def _load_test_session():
         gs_file,
         satellites,
         addressing,
-        neighbors,
+        space_pairs,
         candidates,
     )
 
@@ -35,18 +35,20 @@ class TestFoldDeterminism:
 
     def test_fold_determinism_60s(self):
         """60 sim-seconds: batch window vs tick-by-tick produce identical events."""
-        session, _cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, _cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = sats[0].elements_epoch_unix
         n_steps = 60
         step_seconds = session.time.step_seconds
 
         window = precompute_timeline_window(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -61,11 +63,11 @@ class TestFoldDeterminism:
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -106,7 +108,9 @@ class TestFoldDeterminism:
     def test_look_ahead_matches_realtime(self):
         """NON-NEGOTIABLE GATE: look-ahead window and tick-by-tick produce
         bit-for-bit identical event sequences from the same seed."""
-        session, _cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, _cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = sats[0].elements_epoch_unix
         n_steps = 120
         step_seconds = session.time.step_seconds
@@ -114,11 +118,11 @@ class TestFoldDeterminism:
         # Simulate: first build associations from first 10 ticks (warm-up seed)
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -150,11 +154,11 @@ class TestFoldDeterminism:
 
         window = precompute_timeline_window(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             epoch_unix=seed_epoch,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -215,18 +219,20 @@ class TestFoldDeterminism:
         identical events to a continuous run; (c) hysteresis discount
         survives the boundary.
         """
-        session, _cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, _cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = sats[0].elements_epoch_unix
         step_seconds = session.time.step_seconds
         boundary = 30
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,

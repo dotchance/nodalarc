@@ -365,7 +365,7 @@ def _long_delay_access_peers_by_node(resolved: ResolvedSession) -> dict[str, dic
     nodes = {node.node_id: node for node in resolved.nodes}
     by_node: dict[str, dict[str, list[str]]] = {}
     for candidate in resolved.link_candidates:
-        if not candidate.assigned_terminals or candidate.delay_class != "long_delay":
+        if candidate.delay_class != "long_delay":
             continue
         for node_id, peer in (
             (candidate.node_a, candidate.node_b),
@@ -373,46 +373,6 @@ def _long_delay_access_peers_by_node(resolved: ResolvedSession) -> dict[str, dic
         ):
             by_node.setdefault(node_id, {})[peer] = _static_neighbors(nodes[peer])
     return {node_id: dict(sorted(peers.items())) for node_id, peers in by_node.items()}
-
-
-def _fixed_link_interfaces_by_node(resolved: ResolvedSession) -> dict[str, list[dict[str, Any]]]:
-    nodes = {node.node_id: node for node in resolved.nodes}
-    by_node: dict[str, list[dict[str, Any]]] = {}
-    for candidate in resolved.link_candidates:
-        if candidate.assigned_terminals:
-            continue
-        interface_a, interface_b = candidate.fixed_interfaces
-        # Address resolution takes seconds; across a long-delay link it cannot complete, so the
-        # Node Agent pins each next hop to the peer's link address. Local links keep resolving.
-        long_delay = candidate.delay_class == "long_delay"
-        by_node.setdefault(candidate.node_a, []).append(
-            {
-                "name": interface_a,
-                "peer_node": candidate.node_b,
-                "peer_iface": interface_b,
-                "static_neighbors": _static_neighbors(nodes[candidate.node_b])
-                if long_delay
-                else [],
-                "long_delay": long_delay,
-            }
-        )
-        by_node.setdefault(candidate.node_b, []).append(
-            {
-                "name": interface_b,
-                "peer_node": candidate.node_a,
-                "peer_iface": interface_a,
-                "static_neighbors": _static_neighbors(nodes[candidate.node_a])
-                if long_delay
-                else [],
-                "long_delay": long_delay,
-            }
-        )
-    return {
-        node_id: sorted(
-            items, key=lambda item: (item["name"], item["peer_node"], item["peer_iface"])
-        )
-        for node_id, items in by_node.items()
-    }
 
 
 def _publish_validation_ops_events(results: list, namespace: str, session_id: str) -> None:
@@ -893,7 +853,6 @@ def write_wiring_manifest(
         # ping cannot even exec. Datagram ICMP sockets need no capability.
         "net.ipv4.ping_group_range": "0 2147483647",
     }
-    fixed_interfaces = _fixed_link_interfaces_by_node(resolved_session)
     access_peers = _long_delay_access_peers_by_node(resolved_session)
     # Each node's interfaces whose peer OME assigns per pass, as the resolved session states
     # them. No interface name decides which they are.
@@ -944,7 +903,7 @@ def write_wiring_manifest(
                     else {}
                 ),
                 "sysctls": dict(node_sysctls),
-                "isl_interfaces": fixed_interfaces.get(node.node_id, []),
+                "isl_interfaces": [],
                 "gnd_interfaces": [{"name": name} for name in assigned_interfaces[node.node_id]],
                 "long_delay_access_peers": access_peers.get(node.node_id, {}),
                 "mpls_enable": requirements.mpls_enable,
@@ -983,11 +942,12 @@ def write_wiring_manifest(
             + "; ".join(f"{mac} for {', '.join(owners)}" for mac, owners in duplicates)
         )
 
-    # Count unique ISL links
-    isl_pairs: set[tuple[str, str]] = set()
-    for candidate in resolved_session.link_candidates:
-        if not candidate.assigned_terminals:
-            isl_pairs.add((candidate.node_a, candidate.node_b))
+    # Every pair of space nodes that can hold a link.
+    isl_pairs = {
+        (candidate.node_a, candidate.node_b)
+        for candidate in resolved_session.link_candidates
+        if candidate.kind != "access"
+    }
 
     missing_placement = sorted(
         node_id for node_id in nodes if canonical_node_id(node_id) not in pod_placement

@@ -20,7 +20,7 @@ from tests.conftest import load_runtime_ome_test_inputs
 
 def _load_test_session():
     """Load a small test constellation for step comparison."""
-    session, resolved, gs_file, satellites, addressing, neighbors, candidates = (
+    session, resolved, gs_file, satellites, addressing, space_pairs, candidates = (
         load_runtime_ome_test_inputs(origin="test.compute_step")
     )
     return (
@@ -29,7 +29,7 @@ def _load_test_session():
         gs_file,
         satellites,
         addressing,
-        neighbors,
+        space_pairs,
         candidates,
     )
 
@@ -39,7 +39,9 @@ class TestComputeStepMatchesWindow:
     precompute_timeline_window(duration_s=N*step_seconds)."""
 
     def test_first_10_steps_match_window_prefix(self):
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = 1704067200.0  # Fixed epoch for determinism
         n_steps = 10
         step_seconds = session.time.step_seconds
@@ -47,11 +49,11 @@ class TestComputeStepMatchesWindow:
         # Batch: compute a window of n_steps
         window = precompute_timeline_window(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -67,11 +69,11 @@ class TestComputeStepMatchesWindow:
         # Per-step: compute the same steps one at a time
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -106,18 +108,20 @@ class TestComputeStepMatchesWindow:
 
     def test_isl_state_continuity(self):
         """isl_state after N per-step calls matches window's returned isl_state."""
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = 1704067200.0
         n_steps = 10
         step_seconds = session.time.step_seconds
 
         window = precompute_timeline_window(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -131,11 +135,11 @@ class TestComputeStepMatchesWindow:
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -153,7 +157,9 @@ class TestComputeStepMatchesWindow:
 
     def test_context_precompute_uses_exact_context_configuration(self):
         """Context precompute uses the already-normalized StepContext."""
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         gs_file = gs_file.model_copy(
             update={
                 "stations": [
@@ -175,11 +181,11 @@ class TestComputeStepMatchesWindow:
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             ground_scheduling=GroundSchedulingConfig(
                 selection_policy=SelectionPolicySpec(name="lowest-elevation"),
                 handover_mode="bbm",
@@ -209,7 +215,9 @@ class TestComputeStepMatchesWindow:
         assert len(window.events) > 0
 
     def test_selection_score_ranking_rejects_incompatible_policy_scales(self):
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         if len(gs_file.stations) < 2:
             pytest.skip("test requires at least two ground stations")
 
@@ -223,11 +231,11 @@ class TestComputeStepMatchesWindow:
         with pytest.raises(ValueError, match="incompatible score scales"):
             build_step_context(
                 long_delay_access_pairs=frozenset(),
-                assigned_space_pairs=(),
+                assigned_space_pairs=space_pairs,
                 satellites=sats,
                 addressing=addressing,
                 gs_file=gs_file,
-                neighbors=neighbors,
+                neighbors=frozenset(),
                 ground_scheduling=GroundSchedulingConfig(
                     ranking_order=["selection_score", "lex_pair"],
                 ),
@@ -247,17 +255,19 @@ class TestComputeStepMatchesWindow:
         empty; the committed StepResult source must still contain the current
         visible pairs and allocation state.
         """
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = 1704067200.0
         step_seconds = session.time.step_seconds
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -306,17 +316,19 @@ class TestComputeStepMatchesWindow:
         pending teardowns. This keeps snapshot size proportional to actual link
         candidates rather than the full ground-station by satellite product.
         """
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = 1704067200.0
         step_seconds = session.time.step_seconds
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -339,9 +351,10 @@ class TestComputeStepMatchesWindow:
 
         assert set(source.ground_state) == expected_ground_pairs
         assert set(source.isl_state) == expected_isl_pairs
-        assert set(source.ground_state) < set(result.ground_decisions)
-        assert all(result.ground_decisions[pair].visible for pair in source.ground_state)
-        assert len(source.ground_state) < len(result.ground_decisions)
+        # The state also holds the pairs between satellites; the ground decisions do not.
+        ground = {pair for pair in source.ground_state if pair in result.ground_decisions}
+        assert ground and ground < set(result.ground_decisions)
+        assert all(result.ground_decisions[pair].visible for pair in ground)
 
     def test_ground_reason_completeness_audit_for_every_considered_pair(self):
         """Every considered ground pair has exactly one truth axis.
@@ -351,17 +364,19 @@ class TestComputeStepMatchesWindow:
         unscheduled reason. Scheduled/teardown pairs must be represented in the
         allocation state, not hidden in a missing-reason gap.
         """
-        session, cc, gs_file, sats, addressing, neighbors, ground_candidates = _load_test_session()
+        session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
+            _load_test_session()
+        )
         epoch_unix = 1704067200.0
         step_seconds = session.time.step_seconds
 
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,

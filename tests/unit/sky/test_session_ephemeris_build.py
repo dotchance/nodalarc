@@ -109,17 +109,17 @@ EPOCH = 1780876800.0  # 2026-06-08T00:00:00 UTC
 class TestBuildSessionEphemeris:
     def test_epoch_matches_the_owned_anchor(self):
         """The shipped session's element epoch and node population reach the wire."""
-        session, resolved, gs_file, sats, addressing, neighbors, candidates = (
+        session, resolved, gs_file, sats, addressing, space_pairs, candidates = (
             load_runtime_ome_test_inputs(origin="test.session_ephemeris")
         )
         start = datetime.fromisoformat(resolved.time.start_time.replace("Z", "+00:00")).timestamp()
         ctx = build_step_context(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=neighbors,
+            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=candidates,

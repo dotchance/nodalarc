@@ -224,8 +224,8 @@ def test_projection_normalizes_incidental_collection_and_endpoint_order(resolved
             update={
                 "node_a": candidate.node_b,
                 "node_b": candidate.node_a,
-                "interface_a": candidate.interface_b,
-                "interface_b": candidate.interface_a,
+                "home_interface_a": candidate.home_interface_b,
+                "home_interface_b": candidate.home_interface_a,
                 "terminal_roles": tuple(reversed(candidate.terminal_roles)),
                 "endpoint_segments": tuple(reversed(candidate.endpoint_segments)),
             }
@@ -343,13 +343,13 @@ def test_projection_digest_changes_for_runtime_semantic_changes(resolved) -> Non
     )
 
     candidate = next(
-        candidate for candidate in resolved.link_candidates if candidate.kind != "access"
+        candidate for candidate in resolved.link_candidates if candidate.home_interface_a
     )
-    interface_a, _interface_b = candidate.fixed_interfaces
+    interface_a = candidate.home_interface_a
     link_change = resolved.model_copy(
         update={
             "link_candidates": (
-                candidate.model_copy(update={"interface_a": interface_a + "-changed"}),
+                candidate.model_copy(update={"home_interface_a": interface_a + "-changed"}),
                 *(item for item in resolved.link_candidates if item is not candidate),
             )
         }

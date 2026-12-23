@@ -54,7 +54,6 @@ from nodalarc.models.resolved_session import (
     ResolvedWanInterface,
     SidBlock,
     SourceContext,
-    assigns_terminals,
     router_node_ids,
 )
 from nodalarc.models.segment_session import (
@@ -258,7 +257,6 @@ def resolve_session_with_assets(
     )
     _enforce_declared_candidate_bounds(cfg, base_resolved)
     _validate_access_terminal_bindings(cfg, base_resolved)
-    _refuse_assigned_rules_on_several_space_mounts(base_resolved)
     _refuse_selected_multi_user_terminals(cfg, base_resolved)
     _refuse_uncollapsible_access_physics(base_resolved)
     _refuse_unstated_ground_floors(base_resolved)
@@ -2965,23 +2963,20 @@ def _refuse_divergent_bfd_on_shared_interfaces(resolved: ResolvedSession) -> Non
 def _refuse_routing_beyond_adapter_limits(
     resolved: ResolvedSession, workload_profiles: Mapping[str, Profile]
 ) -> None:
-    """Refuse fixed links and prefix-SID indices outside what each router's
+    """Refuse links of fixed pairs and prefix-SID indices outside what each router's
     adapter declares it renders.
 
-    Each domain member's fixed links in the domain are checked against its
+    Each domain member's home interfaces in the domain are checked against its
     own adapter's link rate floor for the domain's protocol, at the transmit
     rate of the member's terminal on the link, and a segment-routing
     domain's indices against the member's adapter's capacity.
     """
     nodes = {node.node_id: node for node in resolved.nodes}
-    fixed_interfaces: dict[str, set[str]] = {}
+    home_interfaces: dict[str, set[str]] = {}
     for candidate in resolved.link_candidates:
-        if candidate.assigned_terminals:
-            continue
-        for node_id, interface in zip(
-            (candidate.node_a, candidate.node_b), candidate.fixed_interfaces, strict=True
-        ):
-            fixed_interfaces.setdefault(node_id, set()).add(interface)
+        for node_id, home in zip(candidate.pair, candidate.home_interfaces, strict=True):
+            if home is not None:
+                home_interfaces.setdefault(node_id, set()).add(home)
     interfaces_by_node = resolved.domain_interfaces_by_node()
     sid_indices = resolved.sid_index_by_domain()
     unsupported: list[UnsupportedFeature] = []
@@ -2996,7 +2991,7 @@ def _refuse_routing_beyond_adapter_limits(
                     f"routing domain {domain.domain_id!r} participant {node_id!r} runs no adapter"
                 )
             for interface in interfaces_by_node.get(node_id, {}).get(domain.domain_id, ()):
-                if interface in fixed_interfaces.get(node_id, ()):
+                if interface in home_interfaces.get(node_id, ()):
                     links.setdefault(adapter, {})[(node_id, interface)] = node.wan_terminal(
                         interface
                     ).transmit_mbps
@@ -3458,47 +3453,28 @@ def _validate_access_terminal_bindings(
                     bound[key] = rule.rule_id
 
 
-def _eligible_fixed_interfaces(
-    node: ResolvedNode,
-    rule: ResolvedLinkRule,
-    rule_selectors: tuple,
-    node_id: str,
+def _home_candidates(
+    node: ResolvedNode, rule: ResolvedLinkRule, rule_selectors: tuple, node_id: str
 ) -> list[str]:
-    """WAN interfaces on ``node`` whose owning terminal block matches the
-    rule's terminal selector on the side(s) that include the node.
-
-    A rule that fixes its pairs may bind only the interfaces of mounts that are
-    not access mounts, the same constraint ``_validate_fixed_interface_capacity``
-    enforces. Without it, a selector that also matches an access mount would let
-    the allocator claim (and the facts display advertise as free) an interface
-    the capacity validator then vetoes."""
+    """The interfaces on ``node`` that can be home to a pair of ``rule``: those whose owning
+    terminal block matches the rule's terminal selector on the side(s) that include the node, and
+    is not an access mount."""
     side_selectors = [
         selector
         for endpoint, selector in zip(rule.endpoints, rule_selectors, strict=True)
         if node_id in endpoint.node_ids
     ]
     blocks_by_id = {block.terminal_id: block for block in node.terminal_inventory}
-    eligible = [
+    return [
         iface.name
         for iface in node.wan_interfaces
         if iface.terminal_id in blocks_by_id
+        and blocks_by_id[iface.terminal_id].endpoint_role != "access"
         and any(
             _terminal_matches(blocks_by_id[iface.terminal_id], selector)
             for selector in side_selectors
         )
     ]
-    if rule.assigns_terminals:
-        return eligible
-    return [
-        name
-        for name in eligible
-        if blocks_by_id[_terminal_of(node, name)].endpoint_role != "access"
-    ]
-
-
-def _terminal_of(node: ResolvedNode, interface: str) -> str:
-    """The mount that owns one of ``node``'s WAN interfaces."""
-    return next(wan.terminal_id for wan in node.wan_interfaces if wan.name == interface)
 
 
 def _resolve_link_candidates(
@@ -3513,49 +3489,17 @@ def _resolve_link_candidates(
     bodies = {facts.body_id: facts for facts in resolved.bodies}
     used_ifaces: dict[str, set[str]] = {}
 
-    def _fixed_iface(node_id: str, rule_id: str) -> str:
-        # The interface comes from the wan manifest entries whose owning
-        # terminal block matches this rule's terminal selector — a candidate
-        # must never claim an interface the manifest assigned to a different
-        # mount (an rf link on the optical mount's interface is wire fiction).
-        node = node_by_id[node_id]
-        rule = rules_by_id[rule_id]
-        eligible = _eligible_fixed_interfaces(node, rule, selectors[rule_id], node_id)
+    def _home(node_id: str, rule_id: str) -> str | None:
+        """The next interface of the rule's mounts at the node that is home to no pair yet; None
+        when every one is taken, so the pair competes for whatever terminal is free."""
         used = used_ifaces.setdefault(node_id, set())
-        for name in eligible:
+        for name in _home_candidates(
+            node_by_id[node_id], rules_by_id[rule_id], selectors[rule_id], node_id
+        ):
             if name not in used:
                 used.add(name)
                 return name
-        # A rule that fixes its pairs binds one terminal to each pair. When a node's candidates
-        # of such rules outnumber the matching terminals, some candidate would have to be
-        # chosen over another, which fixed rules cannot do until they run on the mechanism
-        # that assigns terminals.
-        mounts = sorted({_terminal_of(node, name) for name in eligible})
-        peers = sorted(
-            peer
-            for item in declared
-            if item.rule_id == rule_id and node_id in item.pair
-            for peer in item.pair
-            if peer != node_id
-        )
-        raise UnsupportedFeatureError(
-            [
-                UnsupportedFeature(
-                    category=FeatureCategory.LINK_TOPOLOGY,
-                    value="fixed_candidates_exceed_terminals",
-                    message=(
-                        f"link rule {rule_id!r} ({rule.topology.mode}) gives {node_id!r} "
-                        f"{len(peers)} candidate(s) ({', '.join(peers)}), but the terminals "
-                        f"installed on {node_id!r} for it are {len(eligible)} "
-                        f"(mount(s) {', '.join(mounts) or 'none'}; interfaces "
-                        f"{sorted(eligible)}), of which {len(used & set(eligible))} are bound "
-                        "to other fixed pairs: state fewer pairs or a smaller n, install more "
-                        "terminals, or make the rule visible_candidates"
-                    ),
-                    support_note="until fixed rules run on the mechanism that assigns terminals",
-                )
-            ]
-        )
+        return None
 
     for candidate in declared:
         node_a, node_b = candidate.pair
@@ -3563,12 +3507,10 @@ def _resolve_link_candidates(
         right = node_by_id[node_b]
         if candidate.kind == "access":
             _validate_access_candidate_endpoints(left, right, candidate.rule_id)
-        if assigns_terminals(candidate.kind, candidate.topology_mode):
-            # OME assigns one of each node's selected terminals at each pass.
-            iface_a = iface_b = None
-        else:
-            iface_a = _fixed_iface(node_a, candidate.rule_id)
-            iface_b = _fixed_iface(node_b, candidate.rule_id)
+        home_a = home_b = None
+        if candidate.kind != "access" and candidate.topology_mode != "visible_candidates":
+            home_a = _home(node_a, candidate.rule_id)
+            home_b = _home(node_b, candidate.rule_id)
         role_a, role_b = _candidate_side_roles(
             candidate, node_a, node_b, rules_by_id[candidate.rule_id]
         )
@@ -3587,8 +3529,8 @@ def _resolve_link_candidates(
                 terminal_medium=candidate.terminal_medium,
                 node_a=node_a,
                 node_b=node_b,
-                interface_a=iface_a,
-                interface_b=iface_b,
+                home_interface_a=home_a,
+                home_interface_b=home_b,
                 topology_mode=candidate.topology_mode,
                 priority=candidate.priority,
                 endpoint_segments=candidate.endpoint_segments,
@@ -3596,89 +3538,38 @@ def _resolve_link_candidates(
                 longest_delay_s=longest_delay_s,
             )
         )
-    _validate_fixed_interface_capacity(candidates, node_by_id)
-    _refuse_mounts_bound_and_assigned(resolved, candidates, node_by_id)
+    _refuse_open_rules_on_several_space_mounts(resolved, candidates)
     _enforce_candidate_limits(candidates, resolved)
     return candidates
 
 
-def _refuse_assigned_rules_on_several_space_mounts(resolved: ResolvedSession) -> None:
-    """A rule between space nodes that assigns terminals per pass draws on one mount at each
-    node: that mount's terminals are the pool OME assigns from, and its limits are the limits
-    of the node's end of every pass. A rule whose terminal selector matches several mounts of
-    one space node states no single pool or limits, and is refused naming the node and the
-    mounts. (An access rule's mounts are read by the surface physics, which has its own
-    checks.)"""
-    node_by_id = {node.node_id: node for node in resolved.nodes}
-    for rule in resolved.link_rules:
-        if not rule.enabled or not rule.assigns_terminals or rule.kind == "access":
-            continue
-        for endpoint in rule.endpoints:
-            for node_id in endpoint.node_ids:
-                node = node_by_id[node_id]
-                mounts = sorted(
-                    block.terminal_id
-                    for block in node.terminal_inventory
-                    if endpoint.matches_terminal(block)
-                )
-                if len(mounts) > 1:
-                    raise SessionResolutionError(
-                        f"link rule {rule.rule_id!r} selects terminal mounts {mounts} on "
-                        f"{node_id!r}; a visible_candidates rule between space nodes assigns "
-                        "terminals from one mount per node: name the mount in the endpoint's "
-                        "terminal selector",
-                        subject_kind="link_rule",
-                        subject_id=rule.rule_id,
-                        segment_id=node.segment_id,
-                        node_id=node_id,
-                    )
-
-
-def _refuse_mounts_bound_and_assigned(
-    resolved: ResolvedSession,
-    candidates: list[ResolvedLinkCandidate],
-    node_by_id: dict[str, ResolvedNode],
+def _refuse_open_rules_on_several_space_mounts(
+    resolved: ResolvedSession, candidates: list[ResolvedLinkCandidate]
 ) -> None:
-    """A mount's terminals serve one form of rule. A rule that fixes its pairs binds a
-    terminal's interface to one peer for the session. A rule that assigns terminals per pass
-    draws on every terminal of the mounts it selects. One mount cannot do both: a terminal
-    bound to a fixed peer would also be handed to passes. The session is refused, naming the
-    node, the mount and both rules, until fixed rules run on the assigned mechanism."""
-    assigned_rules: dict[tuple[str, str], str] = {}
-    for rule in resolved.link_rules:
-        if not rule.enabled or not rule.assigns_terminals:
-            continue
-        for endpoint in rule.endpoints:
-            for node_id in endpoint.node_ids:
-                for block in node_by_id[node_id].terminal_inventory:
-                    if endpoint.matches_terminal(block):
-                        assigned_rules.setdefault((node_id, block.terminal_id), rule.rule_id)
-    unsupported: list[UnsupportedFeature] = []
-    seen: set[tuple[str, str]] = set()
+    """A pair between space nodes that has no home interface at a node takes any free terminal
+    of its rule's mount there: that mount's limits are the limits of the node's end. A rule
+    that gives a node such a pair and matches several of its mounts states no single limits, and
+    is refused naming the node and the mounts. A pair with a home interface has the limits of
+    the home's mount. (An access rule's mounts are read by the surface physics, which has its
+    own checks.)"""
+    node_by_id = {node.node_id: node for node in resolved.nodes}
+    mounts_by_rule = resolved.assigned_rule_mounts()
     for candidate in candidates:
-        if candidate.assigned_terminals:
+        if candidate.kind == "access":
             continue
-        for node_id, interface in zip(candidate.pair, candidate.fixed_interfaces, strict=True):
-            mount = _terminal_of(node_by_id[node_id], interface)
-            assigned_rule = assigned_rules.get((node_id, mount))
-            if assigned_rule is None or (node_id, mount) in seen:
-                continue
-            seen.add((node_id, mount))
-            unsupported.append(
-                UnsupportedFeature(
-                    category=FeatureCategory.LINK_TOPOLOGY,
-                    value="mount_bound_and_assigned",
-                    message=(
-                        f"terminal mount {mount!r} on {node_id!r} is drawn on by link rule "
-                        f"{candidate.rule_id!r}, which fixes its pairs "
-                        f"({candidate.topology_mode}), and by link rule {assigned_rule!r}, "
-                        "which assigns terminals per pass; a mount serves one form of rule: "
-                        "give each rule its own mount, or make both rules visible_candidates"
-                    ),
+        for node_id, home in zip(candidate.pair, candidate.home_interfaces, strict=True):
+            mounts = sorted(mounts_by_rule[(candidate.rule_id, node_id)])
+            if home is None and len(mounts) > 1:
+                raise SessionResolutionError(
+                    f"link rule {candidate.rule_id!r} selects terminal mounts {mounts} on "
+                    f"{node_id!r} and gives it a pair with no terminal of its own; such a pair "
+                    "takes its terminal from one mount: name the mount in the endpoint's "
+                    "terminal selector",
+                    subject_kind="link_rule",
+                    subject_id=candidate.rule_id,
+                    segment_id=node_by_id[node_id].segment_id,
+                    node_id=node_id,
                 )
-            )
-    if unsupported:
-        raise UnsupportedFeatureError(unsupported)
 
 
 def _largest_terminal_range_km(node: ResolvedNode, role: MountRole, rule_id: str) -> float:
@@ -3855,40 +3746,6 @@ def _candidate_side_roles(
         )
 
     return _role_for(node_a), _role_for(node_b)
-
-
-def _validate_fixed_interface_capacity(
-    candidates: list[ResolvedLinkCandidate],
-    node_by_id: dict[str, ResolvedNode],
-) -> None:
-    used: dict[str, set[str]] = {}
-    for candidate in candidates:
-        if candidate.assigned_terminals:
-            continue
-        interface_a, interface_b = candidate.fixed_interfaces
-        used.setdefault(candidate.node_a, set()).add(interface_a)
-        used.setdefault(candidate.node_b, set()).add(interface_b)
-    for node_id, interfaces in used.items():
-        node = node_by_id[node_id]
-        access_mounts = {
-            block.terminal_id
-            for block in node.terminal_inventory
-            if block.endpoint_role == "access"
-        }
-        available = {
-            iface.name for iface in node.wan_interfaces if iface.terminal_id not in access_mounts
-        }
-        extra = sorted(interfaces - available)
-        if extra:
-            raise SessionResolutionError(
-                f"fixed link candidate(s) landed on interface(s) {extra} of node "
-                f"{node_id!r}, which are not fixed-link capable "
-                f"(fixed-capable: {sorted(available)})",
-                subject_kind="node",
-                subject_id=node_id,
-                segment_id=node_by_id[node_id].segment_id,
-                node_id=node_id,
-            )
 
 
 # Pair distances are ranked to the millimetre. A Walker constellation has many

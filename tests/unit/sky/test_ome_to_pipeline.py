@@ -513,9 +513,10 @@ class TestPolarVisibilityTransitions:
         for node in ("leo-sat-p05s00", "leo-sat-p00s02"):
             assert limits[node].max_range_km == max_range_km
             assert limits[node].max_tracking_rate_deg_s == max_rate_deg_s
-        assignments = {
-            (node, a.peer_node_id): (a.interface, a.link_type) for node, a in cfg.neighbors
-        }
-        assert assignments[("leo-sat-p05s00", "leo-sat-p00s02")] == ("isl0", "cross_plane_isl")
-        assert assignments[("leo-sat-p00s02", "leo-sat-p05s00")] == ("isl0", "cross_plane_isl")
-        assert len(assignments) == 12
+        pairs = {item.pair: item for item in cfg.assigned_space_pairs}
+        seam = pairs[("leo-sat-p00s02", "leo-sat-p05s00")]
+        assert seam.link_type == "cross_plane_isl"
+        names = cfg.terminal_interface_names
+        assert names["leo-sat-p00s02"][seam.end_a.home_terminal] == "isl0"
+        assert names["leo-sat-p05s00"][seam.end_b.home_terminal] == "isl0"
+        assert len(pairs) == 6

@@ -509,17 +509,6 @@ class ResolvedBodyFacts(BaseModel):
     reference: str
 
 
-def assigns_terminals(kind: LinkLabel, topology_mode: TopologyMode) -> bool:
-    """Whether a rule's candidates have their terminals assigned per pass.
-
-    A ``visible_candidates`` rule chooses among its usable candidates as the geometry changes,
-    so a node's terminal serves one peer now and another later: no interface can be bound to
-    a pair. An access rule is assigned in every mode. Every other rule fixes its pairs, and
-    each pair keeps the interfaces the resolver bound to it.
-    """
-    return kind == "access" or topology_mode == "visible_candidates"
-
-
 # A link whose one-way delay can exceed the platform's long-delay bound is a
 # long-delay link; every other link is a local link. The resolver classifies
 # each candidate once, from every delay the candidate can have.
@@ -529,11 +518,14 @@ type LinkDelayClass = Literal["local", "long_delay"]
 class ResolvedLinkCandidate(BaseModel):
     """One declared candidate pair.
 
-    A candidate has one of two forms. A fixed candidate carries the interface the resolver
-    bound to it at each node. A candidate whose terminals are assigned per pass carries none:
-    OME assigns one of each node's selected terminals when it schedules the pair. A rule that
-    chooses among visible candidates as the geometry changes (``visible_candidates``) resolves
-    to the assigned form, as does every access rule.
+    OME assigns one of each node's selected terminals whenever it links the pair. A rule that
+    fixes its pairs (``nearest_start``, ``explicit_pairs``) also gives a pair a home interface at
+    each node: the pair takes it whenever it is free, so the link comes back on the interface it
+    had and a router's configuration of that interface keeps its meaning. A pair beyond a node's
+    terminals has no home there. A rule that chooses among visible candidates as the geometry
+    changes (``visible_candidates``) gives none, and neither does an access rule. Rejected
+    alternative: binding a fixed pair to its interfaces outside OME's assignment, which made every
+    link two mechanisms in every service.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -546,8 +538,9 @@ class ResolvedLinkCandidate(BaseModel):
     terminal_medium: TerminalMediumLiteral | None = None
     node_a: NonEmptyReference
     node_b: NonEmptyReference
-    interface_a: NonEmptyReference | None = None
-    interface_b: NonEmptyReference | None = None
+    # The pair's home interface at each node, or None.
+    home_interface_a: NonEmptyReference | None = None
+    home_interface_b: NonEmptyReference | None = None
     topology_mode: TopologyMode
     priority: int = Field(ge=0)
     endpoint_segments: tuple[NonEmptyReference, NonEmptyReference]
@@ -560,37 +553,23 @@ class ResolvedLinkCandidate(BaseModel):
     def _candidate_invariants(self) -> ResolvedLinkCandidate:
         if self.node_a == self.node_b:
             raise ValueError(f"link candidate {self.rule_id!r} has identical endpoints")
-        interfaces = (self.interface_a, self.interface_b)
-        if assigns_terminals(self.kind, self.topology_mode):
-            if any(interface is not None for interface in interfaces):
-                raise ValueError(
-                    f"candidate {self.rule_id!r} has its terminals assigned per pass and must "
-                    "not carry fixed interfaces"
-                )
-        elif any(interface is None for interface in interfaces):
+        if (self.kind == "access" or self.topology_mode == "visible_candidates") and any(
+            home is not None for home in self.home_interfaces
+        ):
             raise ValueError(
-                f"fixed link candidate {self.rule_id!r} requires both endpoint interfaces"
+                f"candidate {self.rule_id!r} takes any free terminal of its mounts and must not "
+                "name a home interface"
             )
         return self
-
-    @property
-    def assigned_terminals(self) -> bool:
-        """Whether OME assigns the candidate's terminals for each pass."""
-        return assigns_terminals(self.kind, self.topology_mode)
 
     @property
     def pair(self) -> tuple[str, str]:
         return (self.node_a, self.node_b)
 
     @property
-    def fixed_interfaces(self) -> tuple[str, str]:
-        """Return the resolver-owned interfaces of a fixed candidate."""
-        if self.interface_a is None or self.interface_b is None:
-            raise ValueError(
-                f"candidate {self.rule_id!r} has its terminals assigned per pass; it has no "
-                "fixed interfaces"
-            )
-        return self.interface_a, self.interface_b
+    def home_interfaces(self) -> tuple[str | None, str | None]:
+        """The pair's home interface at each node, in pair order."""
+        return self.home_interface_a, self.home_interface_b
 
 
 class ResolvedNode(BaseModel):
@@ -793,11 +772,6 @@ class ResolvedLinkRule(BaseModel):
     topology: LinkTopology
     constraints: LinkRuleConstraints | None = None
     tags: tuple[NonEmptyReference, ...] = ()
-
-    @property
-    def assigns_terminals(self) -> bool:
-        """Whether the rule's candidates have their terminals assigned per pass."""
-        return assigns_terminals(self.kind, self.topology.mode)
 
 
 class SidBlock(BaseModel):
@@ -1414,13 +1388,13 @@ class ResolvedSession(BaseModel):
         )
 
     def assigned_rule_mounts(self) -> dict[tuple[str, str], frozenset[str]]:
-        """The mounts each enabled rule that assigns terminals draws on at each of its nodes,
-        keyed by (rule_id, node_id): every mount of the node that an endpoint of the rule
-        holding the node matches."""
+        """The mounts each enabled rule draws on at each of its nodes, keyed by (rule_id,
+        node_id): every mount of the node that an endpoint of the rule holding the node
+        matches."""
         node_by_id = {node.node_id: node for node in self.nodes}
         mounts: dict[tuple[str, str], set[str]] = {}
         for rule in self.link_rules:
-            if not rule.enabled or not rule.assigns_terminals:
+            if not rule.enabled:
                 continue
             for endpoint in rule.endpoints:
                 for node_id in endpoint.node_ids:
@@ -1443,9 +1417,10 @@ class ResolvedSession(BaseModel):
         """The interfaces that can carry each candidate at each of its two nodes, by canonical
         pair, in WAN order.
 
-        A fixed candidate is bound to one interface at each node. A candidate whose terminals
-        OME assigns per pass can be carried by every interface of the mounts its rule draws
-        on at the node, since OME picks one of them at each pass. Every reading of what an
+        A pair with a home interface at a node is carried by that interface alone while every
+        pair that draws on its mount has a home there too: no other pair can then take it. Any
+        other pair can be carried by every interface of the mounts its rule draws on at the
+        node, since OME picks one of them each time it links the pair. Every reading of what an
         interface can reach or carry comes from here: its peers, its routing domains and the
         senders into its queue. Rejected alternative: reading a node's assigned interfaces as
         one pool, which gave an interface the peers of rules that draw on another mount, and
@@ -1454,9 +1429,23 @@ class ResolvedSession(BaseModel):
         """
         rule_mounts = self.assigned_rule_mounts()
         node_by_id = {node.node_id: node for node in self.nodes}
+        mount_of = {
+            (node.node_id, wan.name): wan.terminal_id
+            for node in self.nodes
+            for wan in node.wan_interfaces
+        }
+        shared: set[tuple[str, str]] = set()
+        for candidate in self.link_candidates:
+            for node_id, home in zip(candidate.pair, candidate.home_interfaces, strict=True):
+                if home is None:
+                    shared.update(
+                        (node_id, mount) for mount in rule_mounts[(candidate.rule_id, node_id)]
+                    )
         names: dict[tuple[str, str], tuple[str, ...]] = {}
 
-        def assigned_names(rule_id: str, node_id: str) -> tuple[str, ...]:
+        def carrying(rule_id: str, node_id: str, home: str | None) -> tuple[str, ...]:
+            if home is not None and (node_id, mount_of[(node_id, home)]) not in shared:
+                return (home,)
             key = (rule_id, node_id)
             if key not in names:
                 mounts = rule_mounts[key]
@@ -1467,22 +1456,18 @@ class ResolvedSession(BaseModel):
                 )
             return names[key]
 
-        carried: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {}
-        for candidate in self.link_candidates:
-            if candidate.assigned_terminals:
-                carried[candidate.pair] = (
-                    assigned_names(candidate.rule_id, candidate.node_a),
-                    assigned_names(candidate.rule_id, candidate.node_b),
-                )
-            else:
-                interface_a, interface_b = candidate.fixed_interfaces
-                carried[candidate.pair] = ((interface_a,), (interface_b,))
-        return carried
+        return {
+            candidate.pair: (
+                carrying(candidate.rule_id, candidate.node_a, candidate.home_interface_a),
+                carrying(candidate.rule_id, candidate.node_b, candidate.home_interface_b),
+            )
+            for candidate in self.link_candidates
+        }
 
     def assigned_terminal_selections_by_node(
         self,
     ) -> dict[str, tuple[ResolvedTerminalSelection, ...]]:
-        """Every mount an enabled rule that assigns terminals selects, by node.
+        """Every mount an enabled rule selects, by node.
 
         Selection is derived once from resolved endpoints. A terminal's index is the position
         of its interface in the node's WAN interface list, so every terminal of a node has one
@@ -1547,25 +1532,23 @@ class ResolvedSession(BaseModel):
         return result
 
     def assigned_interfaces_by_node(self) -> dict[str, tuple[str, ...]]:
-        """Each node's WAN interfaces whose peer OME assigns per pass, in WAN order: every
-        interface behind an access mount, and every interface behind a mount that an enabled
-        rule which assigns terminals selects. Every node has an entry; a node with none has an
-        empty one."""
-        selected = {
-            node_id: {item.block.terminal_id for item in selections}
-            for node_id, selections in self.assigned_terminal_selections_by_node().items()
-        }
-        result: dict[str, tuple[str, ...]] = {}
-        for node in self.nodes:
-            mounts = selected.get(node.node_id, set()) | {
-                block.terminal_id
-                for block in node.terminal_inventory
-                if block.endpoint_role == "access"
-            }
-            result[node.node_id] = tuple(
-                wan.name for wan in node.wan_interfaces if wan.terminal_id in mounts
+        """Each node's WAN interfaces that a link can use, in WAN order: every interface behind an
+        access mount, and every interface that can carry a candidate (``candidate_interfaces``).
+        A terminal no pair can ever take has no interface in the pod. Every node has an entry; a
+        node with none has an empty one."""
+        carrying: dict[str, set[str]] = {}
+        for pair, names in self.candidate_interfaces().items():
+            for node_id, interfaces in zip(pair, names, strict=True):
+                carrying.setdefault(node_id, set()).update(interfaces)
+        return {
+            node.node_id: tuple(
+                wan.name
+                for wan in node.wan_interfaces
+                if wan.name in carrying.get(node.node_id, ())
+                or node.wan_terminal(wan.name).endpoint_role == "access"
             )
-        return result
+            for node in self.nodes
+        }
 
     def terminal_interface_names(self) -> dict[str, dict[int, str]]:
         """Each node's selected terminal interfaces that OME assigns per pass, by terminal
@@ -1616,28 +1599,6 @@ class ResolvedSession(BaseModel):
             }
         return result
 
-    def link_interface_map(self) -> dict[tuple[str, str], tuple[str, str]]:
-        """Return resolver-assigned fixed-link interfaces by canonical pair.
-
-        A candidate whose terminals OME assigns per pass never appears in this map.
-        """
-        return {
-            candidate.pair: candidate.fixed_interfaces
-            for candidate in self.link_candidates
-            if not candidate.assigned_terminals
-        }
-
-    def long_delay_fixed_pairs(self) -> frozenset[tuple[str, str]]:
-        """The fixed links whose class is long-delay, by canonical pair. OME names each contact
-        on them and the Scheduler drains each at its end. A long-delay candidate whose
-        terminals are assigned per pass is not among them: its terminals are chosen per
-        contact."""
-        return frozenset(
-            candidate.pair
-            for candidate in self.link_candidates
-            if not candidate.assigned_terminals and candidate.delay_class == "long_delay"
-        )
-
     def interface_terminal_rates(self) -> dict[tuple[str, str], InterfaceRates]:
         """Each WAN interface's own terminal rates, keyed by (node_id, interface).
 
@@ -1656,9 +1617,8 @@ class ResolvedSession(BaseModel):
     def wan_interface_peers(self) -> dict[tuple[str, str], frozenset[str]]:
         """The nodes each WAN interface can reach, keyed by (node_id, interface).
 
-        A fixed link's interface reaches its one peer. An interface assigned per pass
-        reaches the peer of every candidate it can carry (``candidate_interfaces``). An
-        assigned interface that can carry none has an empty entry.
+        An interface reaches the peer of every candidate it can carry
+        (``candidate_interfaces``). An interface that can carry none has an empty entry.
         """
         peers: dict[tuple[str, str], set[str]] = {
             (node_id, interface): set()

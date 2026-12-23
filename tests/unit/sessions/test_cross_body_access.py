@@ -164,7 +164,7 @@ def test_ome_evaluates_an_earth_station_and_the_lunar_relay_at_their_true_range(
         satellites=inputs.satellites,
         addressing=inputs.addressing,
         gs_file=inputs.gs_file,
-        neighbors=inputs.neighbors,
+        neighbors=frozenset(),
         propagator_id=inputs.propagator_id,
         ground_scheduling=inputs.ground_scheduling,
         ground_link_model=inputs.ground_link_model,

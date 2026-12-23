@@ -229,19 +229,19 @@ def test_catalog_resolver_materializes_runtime_domains_and_link_candidates() -> 
     assert resolved.link_candidates
     assert all(candidate.node_a != candidate.node_b for candidate in resolved.link_candidates)
     fixed_candidates = [
-        candidate for candidate in resolved.link_candidates if not candidate.assigned_terminals
+        candidate
+        for candidate in resolved.link_candidates
+        if candidate.kind != "access" and candidate.topology_mode != "visible_candidates"
     ]
     assert fixed_candidates
-    assert all(candidate.interface_a and candidate.interface_b for candidate in fixed_candidates)
+    assert all(all(candidate.home_interfaces) for candidate in fixed_candidates)
 
     access_candidates = [
         candidate for candidate in resolved.link_candidates if candidate.kind == "access"
     ]
     assert access_candidates
     assert resolved.ground_candidate_satellites_by_gs()
-    assert all(candidate.interface_a is None for candidate in access_candidates)
-    assert all(candidate.interface_b is None for candidate in access_candidates)
-    assert set(resolved.link_interface_map()) == {candidate.pair for candidate in fixed_candidates}
+    assert all(candidate.home_interfaces == (None, None) for candidate in access_candidates)
 
 
 def test_link_classes_follow_resolved_body_relationships() -> None:

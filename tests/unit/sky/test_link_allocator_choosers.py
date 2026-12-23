@@ -164,6 +164,7 @@ def _allocate(
     priorities: dict[str, int] | None = None,
     successor_abort_policy: str = "hard_release",
     handover_policies: dict[str, HandoverPolicySpec] | None = None,
+    home_terminals: dict[tuple[str, str], tuple[int | None, int | None]] | None = None,
 ) -> LinkAllocationResult:
     modes = handover_modes or dict.fromkeys(stating, "bbm")
     return allocate_links(
@@ -172,6 +173,7 @@ def _allocate(
         current_associations=dict(previous.associations) if previous else {},
         pending_teardowns=dict(previous.pending_teardowns) if previous else {},
         terminal_pools=pools,
+        home_terminals=home_terminals or {},
         stating_nodes=stating,
         rule_n=rule_n or {},
         selection_policies={

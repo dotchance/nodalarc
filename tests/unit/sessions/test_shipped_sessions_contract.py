@@ -73,7 +73,7 @@ def _shipped_step_context(path: Path):
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=cfg.neighbors,
+        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -454,23 +454,38 @@ class TestTickRateContract:
                 )
 
 
-def test_a_mount_drawn_on_by_a_fixed_rule_and_an_assigned_rule_is_refused() -> None:
-    """mars-ion-relay-network's ``mars_relay_crosslink`` assigns the relays' ``relay_x``
-    terminals per pass. A rule that fixes a pair on the same mount would bind one of those
-    terminals to one peer while it is also handed to passes; the session is refused naming
-    the node, the mount and both rules."""
+def test_a_fixed_pair_shares_a_mount_with_a_rule_that_chooses_and_has_its_own_home() -> None:
+    """mars-ion-relay-network's ``mars_relay_crosslink`` chooses among the relays' ``relay_x``
+    terminals. A rule that fixes a pair on the same mount resolves: the pair has a home interface
+    there, and since the other rule can take it meanwhile, any interface of the mount can carry
+    the pair."""
     from nodalarc.resolve_session import resolve_session
-    from nodalarc.runtime_support import UnsupportedFeatureError
 
     raw = load_configuration_yaml((SESSIONS_DIR / "mars-ion-relay-network.yaml").read_text())
     crosslink = {"all": [{"role": "crosslink"}, {"medium": "rf"}, {"mount": "relay_x"}]}
-    raw["link_rules"].append(
+    raw["link_rules"] = [
+        rule for rule in raw["link_rules"] if rule["id"] != "mars_relay_crosslink"
+    ] + [
         {
             "id": "lmo_pair",
-            "topology": {"mode": "explicit_pairs", "pairs": [{"a": "mro", "b": "tgo"}]},
+            "topology": {"mode": "explicit_pairs", "pairs": [{"a": "mro", "b": "mto"}]},
             "endpoints": [
                 {
                     "select": {"all": [{"segment": "mars_relays"}, {"node": "mro"}]},
+                    "terminal": crosslink,
+                },
+                {
+                    "select": {"all": [{"segment": "mars_relays"}, {"node": "mto"}]},
+                    "terminal": crosslink,
+                },
+            ],
+        },
+        {
+            "id": "mto_relay",
+            "topology": {"mode": "visible_candidates"},
+            "endpoints": [
+                {
+                    "select": {"all": [{"segment": "mars_relays"}, {"node": "mto"}]},
                     "terminal": crosslink,
                 },
                 {
@@ -478,18 +493,17 @@ def test_a_mount_drawn_on_by_a_fixed_rule_and_an_assigned_rule_is_refused() -> N
                     "terminal": crosslink,
                 },
             ],
-        }
-    )
+        },
+    ]
 
-    with pytest.raises(UnsupportedFeatureError) as refusal:
-        resolve_session(raw, catalog=shipped_read_view())
+    resolved = resolve_session(raw, catalog=shipped_read_view())
 
-    values = {feature.value for feature in refusal.value.features}
-    assert values == {"mount_bound_and_assigned"}
-    message = " ".join(feature.message for feature in refusal.value.features)
-    assert (
-        "'relay_x'" in message and "'lmo_pair'" in message and "'mars_relay_crosslink'" in message
-    )
+    [pair] = [c for c in resolved.link_candidates if c.rule_id == "lmo_pair"]
+    homes = dict(zip(pair.pair, pair.home_interfaces, strict=True))
+    carried = dict(zip(pair.pair, resolved.candidate_interfaces()[pair.pair], strict=True))
+    assert carried["mars-relays-mro"] == (homes["mars-relays-mro"],)
+    assert homes["mars-relays-mto"] in carried["mars-relays-mto"]
+    assert len(carried["mars-relays-mto"]) > 1
 
 
 def _steps_of_a_changed_session(tmp_path: Path, change, steps: int = 31):
@@ -554,7 +568,7 @@ def test_a_rule_that_states_n_holds_each_node_to_n_links(tmp_path) -> None:
         assert ctx.rule_n == {"leo_access": 1}
         held: dict[str, int] = defaultdict(int)
         for pair in result.ground_allocation.scheduled_pairs:
-            if pair in result.pending_teardowns:
+            if pair in result.pending_teardowns or pair not in ctx.ground_pair_pools:
                 continue
             for node in pair:
                 held[node] += 1

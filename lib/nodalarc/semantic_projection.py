@@ -259,7 +259,7 @@ def _link_candidate_projection(candidate: ResolvedLinkCandidate) -> dict[str, An
             _without_none(
                 {
                     "node_id": candidate.node_a,
-                    "interface": candidate.interface_a,
+                    "home_interface": candidate.home_interface_a,
                     "terminal_role": candidate.terminal_roles[0],
                     "segment_id": candidate.endpoint_segments[0],
                 }
@@ -267,7 +267,7 @@ def _link_candidate_projection(candidate: ResolvedLinkCandidate) -> dict[str, An
             _without_none(
                 {
                     "node_id": candidate.node_b,
-                    "interface": candidate.interface_b,
+                    "home_interface": candidate.home_interface_b,
                     "terminal_role": candidate.terminal_roles[1],
                     "segment_id": candidate.endpoint_segments[1],
                 }

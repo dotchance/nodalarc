@@ -113,15 +113,16 @@ def build_template_vars_from_resolved(
             {
                 "name": name,
                 "peer_loopback_ipv4": _ip_from_interface(
-                    link["peer"].interfaces.lo0.ipv4, field=f"{link['peer'].node_id}.lo0.ipv4"
+                    link["static_peer"].interfaces.lo0.ipv4,
+                    field=f"{link['static_peer'].node_id}.lo0.ipv4",
                 ),
                 # Both ends carry IPv6 and the peer holds an IPv6 loopback.
                 "peer_loopback_ipv6": (
-                    _lo0_address(link["peer"], "ipv6") if carries_ipv6 else None
+                    _lo0_address(link["static_peer"], "ipv6") if carries_ipv6 else None
                 ),
             }
             for name, link in links.items()
-            if link["static_only"]
+            if link["static_peer"] is not None
         ],
         "segment_interfaces": [
             {"name": name, "addresses": segment["addresses"]} for name, segment in segments.items()
@@ -299,59 +300,45 @@ def _te_link_params(node: ResolvedNode, interface: str) -> dict[str, str]:
 def _wan_links(context: SessionContext, node: ResolvedNode) -> dict[str, dict[str, Any]]:
     """Every WAN interface the node's FRR configuration names, once each.
 
-    Fixed links come from the node's fixed link candidates, in candidate
-    order, each with its peer; ``static_only`` marks a fixed link a
-    ``static_ip`` routing boundary crosses. The interfaces whose peer OME
-    assigns per pass follow, with no fixed peer. ``reaches_ipv6`` marks an
+    Every interface that can carry a link, in WAN order. ``static_peer`` is the peer of a pair
+    a ``static_ip`` routing boundary crosses, on the interface that is home to the pair here;
+    None on every other interface. ``reaches_ipv6`` marks an
     interface some possible peer of which carries IPv6. ``access`` marks an
     interface of an access mount, which takes the access link metric. Every
-    other interface takes its metric from its own terminal's transmit rate,
-    whether its peer is fixed or assigned per pass. Rejected alternative:
-    the access metric for every interface assigned per pass, which gave a
-    crosslink a different metric when its rule changed mode.
+    other interface takes its metric from its own terminal's transmit rate.
+    Rejected alternative: the access metric for every interface whose peer OME
+    chooses, which gave a crosslink a different metric when its rule changed mode.
     """
     resolved = context.resolved
     static_rules = resolved.static_boundary_rule_ids()
     carries_ipv6 = {
         other.node_id for other in context.nodes_by_id.values() if "ipv6" in other.address_families
     }
-    peers = context.wan_interface_peers
-    links: dict[str, dict[str, Any]] = {}
+    static_peers: dict[str, ResolvedNode] = {}
     for candidate in resolved.link_candidates:
-        if candidate.assigned_terminals or node.node_id not in (
-            candidate.node_a,
-            candidate.node_b,
-        ):
+        if candidate.rule_id not in static_rules or node.node_id not in candidate.pair:
             continue
-        side = 0 if candidate.node_a == node.node_id else 1
-        name = candidate.fixed_interfaces[side]
-        peer_id = candidate.node_b if side == 0 else candidate.node_a
+        side = candidate.pair.index(node.node_id)
+        home = candidate.home_interfaces[side]
+        if home is None:
+            continue
+        peer_id = candidate.pair[1 - side]
         peer = context.nodes_by_id.get(peer_id)
         if peer is None or peer.interfaces is None:
             raise AdapterRenderRefusal(
                 f"link candidate {candidate.rule_id!r} references unresolved peer {peer_id!r}"
             )
-        if name in links:
-            raise AdapterRenderRefusal(f"node {node.node_id!r} names WAN interface {name!r} twice")
-        links[name] = {
-            "peer": peer,
-            "static_only": candidate.rule_id in static_rules,
-            "access": False,
-            "reaches_ipv6": peer_id in carries_ipv6,
-        }
-    for name in resolved.assigned_interfaces_by_node()[node.node_id]:
-        if name in links:
-            raise AdapterRenderRefusal(
-                f"node {node.node_id!r} names WAN interface {name!r} as both a fixed "
-                "link and a link whose peer is assigned per pass"
-            )
-        links[name] = {
-            "peer": None,
-            "static_only": False,
+        static_peers[home] = peer
+    peers = context.wan_interface_peers
+    return {
+        name: {
+            "static_peer": static_peers.get(name),
             "access": node.wan_terminal(name).endpoint_role == "access",
             "reaches_ipv6": bool(peers.get((node.node_id, name), frozenset()) & carries_ipv6),
         }
-    return links
+        for name in (wan.name for wan in node.wan_interfaces)
+        if (node.node_id, name) in peers
+    }
 
 
 def _segment_has_participant(

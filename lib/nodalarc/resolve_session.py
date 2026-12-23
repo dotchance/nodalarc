@@ -3706,43 +3706,26 @@ def _candidate_delay(
     bodies: Mapping[str, ResolvedBodyFacts],
     bound_s: float,
 ) -> tuple[LinkDelayClass, float]:
-    """A candidate's link class, from every one-way delay the candidate can have, and its
-    longest delay, which sizes the memory its queues can hold.
+    """A candidate's link class, and the longest one-way delay it can have.
 
-    The delays are bounded once, from the endpoints' bodies, orbit sizes and site radii, the two
+    The delay is bounded once, from the endpoints' bodies, orbit sizes and site radii, the two
     bodies' separation over the shipped data's whole coverage, and the farthest the endpoints'
-    terminals reach; a session declares no end time, so its own interval cannot bound them. A
-    candidate whose largest delay is under the bound is local, and one whose smallest delay is
-    over it is long-delay. A candidate whose delays span the bound would change class during the
-    session, and what the substrate holds for each class cannot follow, so it is refused. At the
-    shipped 10 s bound no pair of supported bodies has such a candidate: Earth-Moon delays stay
-    under 1.5 s and Earth-Mars delays above 185 s.
+    terminals reach; a session declares no end time, so its own interval cannot bound it. A
+    candidate that can ever be over the bound is a long-delay link for the whole session, at
+    short range too, so its class never changes. At a short delay the long-delay treatment gives
+    the same result with a shorter wait. Rejected alternative: refusing a candidate whose delays
+    fall on both sides of the bound. An installation could then set the bound only at values no
+    link of its sessions crosses: at 0.25 s that refused every session with a geostationary ring.
     """
     (left, role_a), (right, role_b) = end_a, end_b
     terminal_reach_km = min(
         _largest_terminal_range_km(left, role_a, rule_id),
         _largest_terminal_range_km(right, role_b, rule_id),
     )
-    shortest_s, longest_s = link_delay_range_s(
+    _shortest_s, longest_s = link_delay_range_s(
         node_link_end(left, bodies), node_link_end(right, bodies), range_limit_km=terminal_reach_km
     )
-    if longest_s < bound_s:
-        return "local", longest_s
-    if shortest_s > bound_s:
-        return "long_delay", longest_s
-    raise UnsupportedFeatureError(
-        [
-            UnsupportedFeature(
-                category=FeatureCategory.LINK_TOPOLOGY,
-                value="delay_spans_long_delay_bound",
-                message=(
-                    f"link rule {rule_id!r} joins {left.node_id} and {right.node_id}, whose "
-                    f"one-way delay can be from {shortest_s:.3f} s to {longest_s:.3f} s; a link's "
-                    f"delays must stay on one side of the {bound_s:g} s long-delay bound"
-                ),
-            )
-        ]
-    )
+    return ("local" if longest_s <= bound_s else "long_delay"), longest_s
 
 
 def _enforce_declared_candidate_bounds(

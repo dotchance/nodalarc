@@ -72,13 +72,16 @@ platform:
   vxlan_udp_port: 14789
 
   # Seconds of one-way delay that separate local links from long-delay links.
-  # A link whose delay can exceed it is a long-delay link; every other link is
-  # a local link. The resolver classifies each link candidate once, from the
-  # smallest and largest delay it can have over the shipped ephemeris data, and
-  # refuses a candidate whose delays span it. A long-delay link carries static
-  # neighbor entries: address resolution takes seconds and cannot complete
-  # across it. Chart value network.longDelayBoundSeconds replaces it at install.
-  long_delay_bound_s: 10.0
+  # A link whose delay can ever exceed it is a long-delay link for the whole
+  # session; every other link is a local link. The resolver decides once for
+  # each link candidate, from the largest delay it can have over the shipped
+  # ephemeris data. Below it the time a signal takes is not worth emulating
+  # end by end: both ends of a link change together. At 0.5 s every link
+  # around the Earth or Mars is local (the longest is 0.3 s) and every link to
+  # the Moon or between planets is long-delay. A long-delay link carries static
+  # neighbor entries, since address resolution can fail across it.
+  # Chart value network.longDelayBoundSeconds replaces it at install.
+  long_delay_bound_s: 0.5
 
   # Whether the Node Agent loads the kernel modules a session needs (MPLS)
   # on its host when the session is wired. Off: the host's own configuration

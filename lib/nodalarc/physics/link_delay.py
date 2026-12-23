@@ -11,8 +11,8 @@ so the range cannot come from the session's own interval.
 
 Delay is distance over the speed of light. A signal's light time differs from that by at most the
 endpoints' relative speed times the delay: about 5 us for Earth and the Moon (1.1 km/s for 1.4 s),
-and under 0.3 s between Earth and Mars orbiters (under 65 km/s for 1,342 s). Neither moves a
-delay across the 10 s local and long-delay bound.
+and under 0.3 s between Earth and Mars orbiters (under 65 km/s for 1,342 s). Neither
+changes a link's class at the shipped long-delay bound.
 """
 
 from __future__ import annotations

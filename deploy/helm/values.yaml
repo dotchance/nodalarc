@@ -85,8 +85,9 @@ network:
   # open between them, outside the ephemeral and NodePort ranges.
   vxlanPort: 14789
   # Seconds of one-way delay that separate local links from long-delay links.
-  # A link whose delay can exceed it is a long-delay link.
-  longDelayBoundSeconds: 10.0
+  # A link whose delay can ever exceed it is a long-delay link for the whole
+  # session. Any positive value works.
+  longDelayBoundSeconds: 0.5
 
 # VS-API: FastAPI server for visualization state
 vsApi:

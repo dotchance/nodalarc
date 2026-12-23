@@ -21,8 +21,8 @@ from .harness.network import Clock, Link, link_key, sim_seconds, watch
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(3600)]
 
-# A link is taken as long-delay when both its directions are shown taking more than this; the
-# platform's own bound is 10 s, and every link that long here is one between bodies.
+# This test takes links whose two directions are both shown taking more than this. The platform's
+# own bound is lower; every link this long is one between planets.
 LONG_DELAY_MS = 60_000.0
 SEEK_STEP = timedelta(days=15)
 MOST_SEEK_STEPS = 6

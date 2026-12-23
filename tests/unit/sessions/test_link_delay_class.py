@@ -21,7 +21,6 @@ from nodalarc.physics.link_delay import LinkEnd, link_delay_range_s, link_distan
 from nodalarc.physics.session import node_link_end, session_node_positions, session_physics
 from nodalarc.platform_config import get_platform_config, init_platform_config
 from nodalarc.resolve_session import resolve_session
-from nodalarc.runtime_support import UnsupportedFeatureError
 
 from tests.catalog_session_fixtures import SHIPPED_ROOT, shipped_read_view
 
@@ -110,12 +109,24 @@ def test_every_candidate_lies_inside_its_distance_range(hours: float) -> None:
         assert nearest <= distance <= farthest, candidate.pair
 
 
-def test_at_the_shipped_bound_every_shipped_earth_luna_link_is_local() -> None:
+def _classes(resolved: ResolvedSession) -> set[tuple[int, str]]:
+    """Each link class found, with the number of bodies its candidates' endpoints sit on."""
+    return {(len(_bodies(resolved, c.pair)), c.delay_class) for c in resolved.link_candidates}
+
+
+def test_at_the_shipped_bound_the_links_between_earth_and_the_moon_are_long_delay() -> None:
     resolved = _resolve()
 
-    assert resolved.long_delay_bound_s == 10.0
-    assert {candidate.delay_class for candidate in resolved.link_candidates} == {"local"}
-    assert any(len(_bodies(resolved, c.pair)) == 2 for c in resolved.link_candidates)
+    assert resolved.long_delay_bound_s == 0.5
+    assert _classes(resolved) == {(1, "local"), (2, "long_delay")}
+
+
+def test_a_higher_bound_makes_every_earth_luna_link_local(bound_s) -> None:
+    """The bound is a platform setting: changing it reclassifies the same session with no other
+    change."""
+    bound_s(10.0)
+
+    assert _classes(_resolve()) == {(1, "local"), (2, "local")}
 
 
 def test_at_the_shipped_bound_the_earth_mars_trunk_is_the_one_long_delay_link() -> None:
@@ -134,31 +145,18 @@ def test_at_the_shipped_bound_the_earth_mars_trunk_is_the_one_long_delay_link() 
     }
 
 
-def test_a_lower_bound_makes_the_links_between_earth_and_the_moon_long_delay(bound_s) -> None:
-    """The bound is a platform setting: changing it reclassifies the same session with no other
-    change. Below the shortest Earth-Moon delay every link between the two bodies is long-delay
-    and every link within one body stays local."""
-    bound_s(0.5)
+def test_a_link_that_can_cross_the_bound_is_long_delay_for_the_whole_session(bound_s) -> None:
+    """Under a 0.25 s bound a link of the geostationary ring can be on either side of it: its
+    delay goes from nothing to 0.27 s. The session resolves, and every such link is long-delay."""
+    bound_s(0.25)
     resolved = _resolve()
 
-    assert resolved.long_delay_bound_s == 0.5
-    classes = {
-        candidate.pair: (len(_bodies(resolved, candidate.pair)), candidate.delay_class)
-        for candidate in resolved.link_candidates
+    for candidate in resolved.link_candidates:
+        expected = "long_delay" if candidate.longest_delay_s > 0.25 else "local"
+        assert candidate.delay_class == expected, candidate.pair
+    assert {c.delay_class for c in resolved.link_candidates if c.rule_id == "geo_isl"} == {
+        "long_delay"
     }
-    assert set(classes.values()) == {(1, "local"), (2, "long_delay")}
-
-
-def test_a_bound_inside_a_links_delay_range_is_refused(bound_s) -> None:
-    bound_s(1.2)
-
-    with pytest.raises(UnsupportedFeatureError) as refusal:
-        _resolve()
-
-    (feature, *_) = refusal.value.features
-    assert (feature.category, feature.value) == ("link_topology", "delay_spans_long_delay_bound")
-    assert "a link's delays must stay on one side of the 1.2 s long-delay bound" in feature.message
-    assert "link rule '" in feature.message
 
 
 def test_a_resolution_under_another_bound_has_another_semantic_digest(bound_s) -> None:
@@ -171,9 +169,9 @@ def test_a_resolution_under_another_bound_has_another_semantic_digest(bound_s) -
         resolved_session_semantic_projection,
     )
 
-    local = _resolve()
-    bound_s(0.5)
     long_delay = _resolve()
+    bound_s(10.0)
+    local = _resolve()
 
     assert resolved_session_semantic_digest(local) != resolved_session_semantic_digest(long_delay)
     projected = resolved_session_semantic_projection(long_delay)["links"]

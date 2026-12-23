@@ -1788,10 +1788,6 @@ runtime execution:
 - one terminal mount drawn on by a rule that fixes its pairs and by a
   `visible_candidates` rule;
 - bodies other than Earth, Luna and Mars;
-- a link candidate whose one-way delay can fall on both sides of the
-  platform's long-delay bound (chart value `network.longDelayBoundSeconds`,
-  10 s by default), bounded from the endpoints' bodies, orbits and sites and
-  the reach of their terminals;
 - workload adapters other than `frr`;
 - SGP4 and analytic propagators mixed under one central body, until they
   share a body-fixed rotation authority;

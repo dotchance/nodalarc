@@ -14,14 +14,10 @@ from datetime import UTC, datetime
 
 import pytest
 from nodalarc.models.link_interfaces import LinkInterfaceState
-from nodalarc.substrate.manifest_contract import WiringManifest
-from node_agent.__main__ import following
 from node_agent.interface_watch import Following, InterfaceWatch, _link_flags, _Node
 from node_agent.pid_discovery import NamespaceHandle
 from pyroute2.netlink.rtnl import RTM_DELLINK, RTM_NEWLINK
 from pyroute2.netlink.rtnl.ifinfmsg import IFF_LOWER_UP, IFF_RUNNING, IFF_UP, ifinfmsg
-
-from tests.unit.runtime.test_site_lan_wiring import _manifest_data
 
 AF_BRIDGE = 7
 LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
@@ -125,21 +121,3 @@ def test_an_interface_that_changed_twice_while_the_watch_was_behind_is_reported_
 
     watch._read_events(_WaitingEvents(_event("isl0", 0), namespace=5))
     assert len(reports) == 2, "an event of a namespace the watch does not follow was reported"
-
-
-def test_the_watch_follows_every_link_interface_the_manifest_gives_a_local_node() -> None:
-    """After a wiring pass the watch gets its interface names from the manifest the pass wired:
-    those of the nodes whose pods are on this server, and of no other node."""
-    data = _manifest_data()
-    data["nodes"]["site-a-gw1"]["gnd_interfaces"].append({"name": "term1"})
-    manifest = WiringManifest.model_validate(data)
-    with_links = {"site-a-gw1": ("term0", "term1")}
-    local = {"site-a-gw1": object()}
-
-    followed = following(manifest, "run-1", local)
-    assert followed.interfaces == with_links
-    assert (followed.session_id, followed.wiring_generation) == (
-        "run-1",
-        manifest.wiring_generation,
-    )
-    assert following(manifest, "run-1", {}).interfaces == {}

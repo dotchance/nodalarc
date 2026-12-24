@@ -9,11 +9,14 @@ the routers and sends the packets again.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from .harness.client import Operator
+from .harness.client import Operator, Terminal
+from .harness.cluster import InterfaceChange, interface_changes
 from .harness.network import (
     Clock,
     Link,
@@ -45,6 +48,89 @@ def test_after_ground_links_change_the_session_still_shows_the_truth(
     print(f"sky moved from {started} to {ended}: {changes}")
     if not changes:
         pytest.skip(f"no ground link of this session changed between {started} and {ended}")
+    assert_session_is_truthful(operator)
+
+
+# How much later than the light a far end may notice. NodalArc tells its kernel over the cluster's
+# network, between other commands to the same server.
+FAR_END_LATE_S = 0.25
+
+
+def _wait_for(
+    changes: list[InterfaceChange], happened: Callable[[InterfaceChange], bool]
+) -> InterfaceChange:
+    deadline = time.monotonic() + 15.0
+    while (seen := next(filter(happened, list(changes)), None)) is None:
+        assert time.monotonic() < deadline, f"not within 15 s; the kernel said {changes}"
+        time.sleep(0.05)
+    return seen
+
+
+def _user_types(
+    router: Terminal,
+    interface: str,
+    command: str,
+    near_end: list[InterfaceChange],
+    far_end: list[InterfaceChange],
+) -> float:
+    """Shut an interface or turn it on in its router. Returns how long after it the far end
+    lost or got carrier."""
+    on = command == "no shutdown"
+    router.run(f"configure terminal\ninterface {interface}\n{command}\nend")
+    left = _wait_for(near_end, lambda change: change.on is on)
+    # Two servers' clocks agree to about a millisecond.
+    return _wait_for(far_end, lambda c: c.at > left.at - 0.01 and c.carrier is on).at - left.at
+
+
+def test_a_shut_interface_stays_shut_and_the_far_end_notices_when_the_light_arrives(
+    operator: Operator,
+) -> None:
+    """A user types `shutdown` in one router, on the longest link of each kind the session shows.
+    The far end loses carrier when the last light the near end sent has arrived: at once on a link
+    NodalArc treats as short. The interface stays as the user left it. After `no shutdown` the far
+    end gets carrier back just as late. Both ends are read from the kernels they run on."""
+    shown = watch(operator, 6.0)
+    longest: dict[str, Link] = {}
+    for link in shown.steady_links().values():
+        if all(shown.nodes[node_id]["routing_instances"] for node_id in link_key(link)):
+            kind = link["link_type"]
+            if link["latency_a_to_b_ms"] >= longest.get(kind, link)["latency_a_to_b_ms"]:
+                longest[kind] = link
+    if not longest:
+        pytest.skip("did not run: the session shows no steady link between two routers")
+    wrong: list[str] = []
+    for kind, link in sorted(longest.items()):
+        near, far = link_key(link)
+        at_near, at_far = link_interface(link, near), link_interface(link, far)
+        with (
+            operator.terminal(near) as router,
+            interface_changes(near, at_near) as near_end,
+            interface_changes(far, at_far) as far_end,
+        ):
+            took = {}
+            try:
+                took["shutdown"] = _user_types(router, at_near, "shutdown", near_end, far_end)
+                # Long enough for NodalArc to hear OME twice more about a link it still wants.
+                time.sleep(12.0)
+                if near_end[-1].on:
+                    wrong.append(f"{near} {at_near} did not stay shut: {near_end}")
+                now = {link_key(link): link for link in operator.state()["links"]}.get((near, far))
+                if now is not None and (
+                    now["end_a"]["interface_on"] or now["end_b"]["has_carrier"]
+                ):
+                    wrong.append(f"{near} is shut and NodalArc shows {now['end_a']} {now['end_b']}")
+            finally:
+                took["no shutdown"] = _user_types(router, at_near, "no shutdown", near_end, far_end)
+        light_s = link["latency_a_to_b_ms"] / 1000 if link["contact_id"] else 0.0
+        for command, seconds in took.items():
+            found = (
+                f"{kind}: `{command}` on {near} {at_near}; {far} {at_far} noticed after "
+                f"{seconds * 1000:.0f} ms, and the light takes {light_s * 1000:.0f} ms"
+            )
+            print(found)
+            if not -0.01 <= seconds - light_s <= FAR_END_LATE_S:
+                wrong.append(found)
+    assert not wrong, "\n".join(wrong)
     assert_session_is_truthful(operator)
 
 

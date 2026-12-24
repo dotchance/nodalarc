@@ -49,10 +49,13 @@ import logging
 import os
 import socket
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections import deque
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from itertools import batched
 from typing import Literal
 
 import nats
@@ -237,6 +240,10 @@ class DispatchIntent:
 # the pod's termination grace period.
 _WORKER_DRAIN_TIMEOUT_S = 10.0
 
+# Links whose delays go out in one step, for each server that runs session pods. A server takes
+# about 60 ms for a step, and a change that comes meanwhile waits that long.
+LATENCY_UPDATES_PER_SERVER = 8
+
 
 class DispatcherSuperseded(Exception):
     """The wiring authority moved to a different session/generation.
@@ -356,6 +363,8 @@ class Dispatcher:
             raise ValueError("clean_kernel_audit_interval_s must be > 0 when set")
         self._clean_kernel_audit_interval_s = clean_kernel_audit_interval_s
         self._last_clean_kernel_audit_at = self._now()
+        # What the audit under way has left to ask (``_run_due_clean_kernel_audit``).
+        self._audits_left: deque[Callable[..., Awaitable[None]]] = deque()
         self._recoverable_state_heartbeat_interval_s = 60.0
         self._last_recoverable_state_heartbeat_at = self._now()
         without_terminals = sorted(set(handover_modes) - set(terminal_capacities))
@@ -2529,13 +2538,8 @@ class Dispatcher:
             )
         return False
 
-    async def _audit_clean_kernel_state(
-        self,
-        *,
-        sim_time: datetime,
-        node_ids: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
-    ) -> dict[str, bool]:
-        """Read-only reconciliation audit for the nodes currently believed clean.
+    async def _audit_clean_node(self, node_id: str, *, sim_time: datetime) -> None:
+        """Read-only reconciliation audit of one node, if it is currently believed clean.
 
         The same non-mutating proof boundary used for dirty recovery audits the
         *clean* claim: every link a node chooses that
@@ -2544,105 +2548,111 @@ class Dispatcher:
         not self-heal and does not clear by inference; it transitions the node to
         kernel_dirty with typed ops details so the operator sees the truth.
         """
-        selected = sorted(node_ids) if node_ids is not None else sorted(self._tracked_nodes)
-        outcomes: dict[str, bool] = {}
-        for node_id in selected:
-            if self._stop_requested.is_set():
-                break
-            state_before = self._node_state(node_id)
-            if state_before.state != ActuationState.CLEAN:
-                continue
+        state_before = self._node_state(node_id)
+        if state_before.state != ActuationState.CLEAN:
+            return
+        expected_up = self._actual_pairs_of(node_id)
+        expected_down = self._kernel_expected_down_of(node_id, expected_up)
+        if not expected_up and not expected_down:
+            return
 
-            expected_up = self._actual_pairs_of(node_id)
-            expected_down = self._kernel_expected_down_of(node_id, expected_up)
-            if not expected_up and not expected_down:
-                outcomes[node_id] = True
-                continue
-
-            result = await self._send_kernel_inventory(
-                node_id=node_id,
-                expected_up=expected_up,
-                expected_down=expected_down,
-                sim_time=sim_time,
-            )
-            await self._record_agent_health(result)
-            if result.transport_only_failure:
-                # The prover was unreachable (typically a node-agent rollout):
-                # the audit observed nothing, so the proven-clean claim stands
-                # and no transition happens. The next periodic audit re-proves.
-                await self._publish_scheduler_ops(
-                    code=SchedulerOpsCode.KERNEL_VERIFY_ATTEMPTED,
-                    message=(
-                        f"Clean-state audit for {node_id} could not reach its "
-                        "Node Agent; keeping proven-clean state"
-                    ),
-                    level="warning",
-                    details=self._actuation_details(
-                        node_id=node_id,
-                        operation="KernelInventoryAudit",
-                        failure_class=ActuationFailureClass.AGENT_UNREACHABLE,
-                        affected_pairs=result.failed_pairs,
-                        result=result,
-                        sim_time=sim_time,
-                        state_before=state_before,
-                        state_after=state_before,
-                        reason="clean-state audit: prover unreachable, nothing observed",
-                        remediation=(
-                            "The Node Agent did not answer the audit - typically "
-                            "a node-agent restart or rollout. The previously "
-                            "proven kernel state is kept and the next periodic "
-                            "audit re-proves it. No operator action is needed "
-                            "unless this persists after the agent is Running."
-                        ),
-                    ),
-                )
-                outcomes[node_id] = True
-                continue
-            details = self._actuation_details(
-                node_id=node_id,
-                operation="KernelInventoryAudit",
-                failure_class=ActuationFailureClass.NONE
-                if not result.has_failures
-                else ActuationFailureClass.KERNEL_DIRTY,
-                affected_pairs=result.failed_pairs,
-                result=result,
-                sim_time=sim_time,
-                state_before=state_before,
-                state_after=state_before,
-                reason="clean-state read-only kernel audit",
-            )
+        result = await self._send_kernel_inventory(
+            node_id=node_id,
+            expected_up=expected_up,
+            expected_down=expected_down,
+            sim_time=sim_time,
+        )
+        await self._record_agent_health(result)
+        if result.transport_only_failure:
+            # The prover was unreachable (typically a node-agent rollout):
+            # the audit observed nothing, so the proven-clean claim stands
+            # and no transition happens. The next periodic audit re-proves.
             await self._publish_scheduler_ops(
                 code=SchedulerOpsCode.KERNEL_VERIFY_ATTEMPTED,
-                message=f"KernelInventory clean-state audit attempted for {node_id}",
-                level="debug" if not result.has_failures else "warning",
-                details=details,
-            )
-            if result.has_failures:
-                await self._set_node_nonclean(
+                message=(
+                    f"Clean-state audit for {node_id} could not reach its "
+                    "Node Agent; keeping proven-clean state"
+                ),
+                level="warning",
+                details=self._actuation_details(
                     node_id=node_id,
-                    state_name=ActuationState.KERNEL_DIRTY,
-                    code=SchedulerOpsCode.KERNEL_DIRTY,
                     operation="KernelInventoryAudit",
-                    failure_class=ActuationFailureClass.KERNEL_DIRTY,
-                    affected_pairs=set(result.failed_pairs),
+                    failure_class=ActuationFailureClass.AGENT_UNREACHABLE,
+                    affected_pairs=result.failed_pairs,
                     result=result,
                     sim_time=sim_time,
-                    reason="clean-state kernel audit mismatch",
-                )
-                outcomes[node_id] = False
-            else:
-                outcomes[node_id] = True
-        return outcomes
+                    state_before=state_before,
+                    state_after=state_before,
+                    reason="clean-state audit: prover unreachable, nothing observed",
+                    remediation=(
+                        "The Node Agent did not answer the audit - typically "
+                        "a node-agent restart or rollout. The previously "
+                        "proven kernel state is kept and the next periodic "
+                        "audit re-proves it. No operator action is needed "
+                        "unless this persists after the agent is Running."
+                    ),
+                ),
+            )
+            return
+        details = self._actuation_details(
+            node_id=node_id,
+            operation="KernelInventoryAudit",
+            failure_class=ActuationFailureClass.NONE
+            if not result.has_failures
+            else ActuationFailureClass.KERNEL_DIRTY,
+            affected_pairs=result.failed_pairs,
+            result=result,
+            sim_time=sim_time,
+            state_before=state_before,
+            state_after=state_before,
+            reason="clean-state read-only kernel audit",
+        )
+        await self._publish_scheduler_ops(
+            code=SchedulerOpsCode.KERNEL_VERIFY_ATTEMPTED,
+            message=f"KernelInventory clean-state audit attempted for {node_id}",
+            level="debug" if not result.has_failures else "warning",
+            details=details,
+        )
+        if result.has_failures:
+            await self._set_node_nonclean(
+                node_id=node_id,
+                state_name=ActuationState.KERNEL_DIRTY,
+                code=SchedulerOpsCode.KERNEL_DIRTY,
+                operation="KernelInventoryAudit",
+                failure_class=ActuationFailureClass.KERNEL_DIRTY,
+                affected_pairs=set(result.failed_pairs),
+                result=result,
+                sim_time=sim_time,
+                reason="clean-state kernel audit mismatch",
+            )
 
     async def _run_due_clean_kernel_audit(self, *, sim_time: datetime) -> None:
+        """Once an interval, ask the Node Agents whether the kernel still has what the Scheduler
+        believes it has: one node at a time, and only while no change waits.
+
+        Rejected alternative: ask about every node in one go. The worker was held for seconds,
+        and a far end got or lost its carrier that much after the light arrived. An audit beside
+        the worker would compare the kernel with a record that is changing. Every pass asks about
+        one node at least, so frequent changes slow an audit down and never stop it.
+        """
         now = self._now()
         interval_s = self._clean_kernel_audit_interval_s
-        if interval_s is not None and (now - self._last_clean_kernel_audit_at) >= timedelta(
-            seconds=interval_s
+        if (
+            not self._audits_left
+            and interval_s is not None
+            and now - self._last_clean_kernel_audit_at >= timedelta(seconds=interval_s)
         ):
             self._last_clean_kernel_audit_at = now
-            await self._audit_clean_kernel_state(sim_time=sim_time)
-            await self._audit_long_delay_ends(sim_time=sim_time)
+            self._audits_left.extend(
+                partial(self._audit_clean_node, node_id) for node_id in sorted(self._tracked_nodes)
+            )
+            self._audits_left.append(self._audit_long_delay_ends)
+        while self._audits_left and not self._stop_requested.is_set():
+            audit = self._audits_left.popleft()
+            async with self._actuation_lock:
+                await audit(sim_time=sim_time)
+            if not self._dispatch_queue.empty():
+                return
 
     async def _audit_long_delay_ends(self, *, sim_time: datetime) -> None:
         """Read-only proof that every long-delay end in the link record is in the stage the
@@ -2670,9 +2680,7 @@ class Dispatcher:
             proven, sim_time=sim_time, operation_context="long_delay_audit"
         )
 
-    async def _run_due_kernel_verifications(
-        self, *, sim_time: datetime, include_clean_audit: bool = True
-    ) -> None:
+    async def _run_due_kernel_verifications(self, *, sim_time: datetime) -> None:
         for node_id, state in list(self._node_actuation.items()):
             if self._stop_requested.is_set():
                 return
@@ -2683,9 +2691,6 @@ class Dispatcher:
                 continue
             if self._now() >= next_time:
                 await self._verify_node_against_record(node_id=node_id, sim_time=sim_time)
-
-        if include_clean_audit:
-            await self._run_due_clean_kernel_audit(sim_time=sim_time)
 
         now = self._now()
         heartbeat_interval_s = self._recoverable_state_heartbeat_interval_s
@@ -2975,6 +2980,7 @@ class Dispatcher:
                         intent.down_reasons,
                         intent.forced_bbm_pairs,
                     )
+                await self._run_due_clean_kernel_audit(sim_time=intent.sim_time)
             except DispatcherSuperseded:
                 # Routine lifecycle end — already logged and published at
                 # info by _stop_if_superseded. A critical here would be a
@@ -3653,7 +3659,7 @@ class Dispatcher:
         actual_before = self._actual_record()
         pending_before = frozenset(self._pending_since)
         try:
-            await self._run_due_kernel_verifications(sim_time=sim_time, include_clean_audit=False)
+            await self._run_due_kernel_verifications(sim_time=sim_time)
 
             # Long-delay contacts follow their own order (stop admission, then close each end
             # when its last packet has arrived); every other link closes and opens as before.
@@ -3721,7 +3727,6 @@ class Dispatcher:
 
             if not (to_remove or to_add or to_update_latency or due) and long_delay.empty:
                 await self._reconcile_carriers(sim_time=sim_time)
-                await self._run_due_clean_kernel_audit(sim_time=sim_time)
                 return
 
             # Publish-before-await: stamp the in_flight->faulted clock for the pairs we are
@@ -3764,16 +3769,10 @@ class Dispatcher:
                 for pair in reassigned:
                     self._leaving_reasons.pop(pair, None)
 
-            if to_update_latency:
-                latency_result = await self._send_authoritative_latency_updates(
-                    to_update_latency, desired, sim_time
-                )
-                await self._handle_actuation_result(
-                    latency_result, sim_time=sim_time, operation_context="latency"
-                )
-
             await self._reconcile_carriers(sim_time=sim_time)
-            await self._run_due_clean_kernel_audit(sim_time=sim_time)
+
+            if to_update_latency:
+                await self._update_latencies(to_update_latency, desired, sim_time)
 
             if to_add or to_remove:
                 added_str = ", ".join(f"{a}<->{b}" for a, b in sorted(to_add)) if to_add else ""
@@ -3963,6 +3962,35 @@ class Dispatcher:
             is not None
         ]
         return min(times, default=None)
+
+    async def _update_latencies(
+        self,
+        pairs: set[tuple[str, str]],
+        desired: dict[tuple[str, str], ActiveLinkInfo],
+        sim_time: datetime,
+    ) -> None:
+        """Bring the delays of links that stay up to what OME says now, a few links at a time and
+        the most wrong first, and give way to a change that waits. The links left differ from
+        OME's statement still, so the next pass goes on with them.
+
+        Rejected alternative: update every link before looking at the queue. Every few seconds
+        a link that came, went or lost its far end's signal then waited for all of them.
+        """
+        # Light that arrives meanwhile is a change that waits.
+        self._arm_wakeup()
+
+        def error_ms(pair: tuple[str, str]) -> float:
+            held, stated = self._actual_links[pair].latencies_ms, desired[pair].latencies_ms
+            return max(abs(held[0] - stated[0]), abs(held[1] - stated[1]))
+
+        at_a_time = LATENCY_UPDATES_PER_SERVER * len(self._loc.all_agent_addrs())
+        for links in batched(sorted(pairs, key=error_ms, reverse=True), at_a_time, strict=False):
+            result = await self._send_authoritative_latency_updates(set(links), desired, sim_time)
+            await self._handle_actuation_result(
+                result, sim_time=sim_time, operation_context="latency"
+            )
+            if not self._dispatch_queue.empty():
+                return
 
     async def _send_authoritative_latency_updates(
         self,

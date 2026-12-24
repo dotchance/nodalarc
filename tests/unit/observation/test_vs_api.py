@@ -3566,6 +3566,7 @@ class TestLongDelayContacts:
                                 node_id="mars-relay", interface="isl0", receives_until=mars_last
                             )
                         ],
+                        carrier=[False, True],
                     )
                 ],
                 emitted_at=self._STOPPED,
@@ -3584,6 +3585,16 @@ class TestLongDelayContacts:
         assert direction.last_arrival_at == mars_last
         # A draining contact carries no new traffic: it is not kernel-actual.
         assert ctx.links_in_kernel() == {}
+        # OME lists the link until its last end closes, and the page shows what each end hears.
+        # A link of the pair on other terminals is a later one, and not there yet.
+        for interface_b, heard in (("isl0", (False, True)), ("isl1", (None, None))):
+            shown = ctx.with_ends(
+                _public_link(
+                    "earth-relay", "mars-relay", interface_a="isl3", interface_b=interface_b
+                ),
+                ctx.links_in_kernel(),
+            )
+            assert (shown.end_a.has_carrier, shown.end_b.has_carrier) == heard
 
     def test_a_contact_that_ended_with_losses_is_listed_with_each_ends_cause(self):
         import asyncio

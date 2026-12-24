@@ -33,7 +33,7 @@ import sqlite3
 import threading
 import time as _time
 from collections import Counter, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -82,6 +82,8 @@ from nodalarc.models.scheduler_ops import (
     ActualLinkSnapshot,
     ActuationOpsDetails,
     ActuationState,
+    CommandedLink,
+    DrainingContact,
     current_actual_links,
     parse_actuation_state,
 )
@@ -168,6 +170,18 @@ class SessionClockPendingError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("The session clock has not reported its sim time yet")
+
+
+def _interfaces_and_carriers(
+    links: Iterable[CommandedLink | DrainingContact],
+) -> dict[tuple[str, str], tuple[tuple[str, str], tuple[bool, bool]]]:
+    """Each link's interfaces, and whether each end hears the far end, by its ordered pair and in
+    that order."""
+    found = {}
+    for link in links:
+        first, second = sorted(zip(link.pair, link.interfaces, link.carrier, strict=True))
+        found[(first[0], second[0])] = ((first[1], second[1]), (first[2], second[2]))
+    return found
 
 
 class SessionContext:
@@ -1323,14 +1337,6 @@ class SessionContext:
         if not instance_id:
             return
         pairs = frozenset(tuple(sorted((link.pair[0], link.pair[1]))) for link in snap.active_links)
-        # Each link's interfaces and carriers, by its ordered pair and in that order.
-        ends = {}
-        for link in snap.active_links:
-            rows = sorted(zip(link.pair, link.interfaces, link.carrier, strict=True))
-            ends[(rows[0][0], rows[1][0])] = (
-                (rows[0][1], rows[1][1]),
-                (rows[0][2], rows[1][2]),
-            )
         pending = {
             tuple(sorted((pp.pair[0], pp.pair[1]))): pp.pending_since
             for pp in snap.pending_pairs
@@ -1364,7 +1370,8 @@ class SessionContext:
             self.actual_links_by_instance[instance_id] = {
                 "generation": snap.wiring_generation,
                 "snapshot": snap,
-                "ends": ends,
+                "ends": _interfaces_and_carriers(snap.active_links),
+                "ending": _interfaces_and_carriers(snap.draining_contacts),
                 "pending": pending,
                 "draining": tuple(snap.draining_contacts),
                 "emitted_at": snap.emitted_at,
@@ -1394,16 +1401,18 @@ class SessionContext:
     def with_ends(
         self, link: LinkState, in_kernel: Mapping[tuple[str, str], tuple[LinkEnd, LinkEnd]]
     ) -> LinkState:
-        """``link`` with what the kernel says of its two ends now. A pair the kernel holds on
-        other terminals than OME names is a link still being moved: its ends have no carrier on
-        these interfaces yet. Caller holds ``state_lock``."""
+        """``link`` with what the kernel says of its two ends now. A long link that ended still
+        brings an end what was sent before. A pair the kernel holds on other terminals than OME
+        names is a link still being moved: its ends have no carrier on these interfaces yet.
+        Caller holds ``state_lock``."""
         in_order = link.node_a < link.node_b
         a, b = (link.node_a, link.interface_a), (link.node_b, link.interface_b)
         first, second = (a, b) if in_order else (b, a)
         pair = (first[0], second[0])
         ends = in_kernel.get(pair)
         if ends is None or not self._kernel_uses(pair, (first[1], second[1])):
-            ends = (self._link_end(*first, None), self._link_end(*second, None))
+            hears = self._ending_carrier(pair, (first[1], second[1]))
+            ends = (self._link_end(*first, hears[0]), self._link_end(*second, hears[1]))
         end_a, end_b = ends if in_order else (ends[1], ends[0])
         return link.model_copy(update={"end_a": end_a, "end_b": end_b})
 
@@ -1412,6 +1421,17 @@ class SessionContext:
             pair in rec["ends"] and rec["ends"][pair][0] == interfaces
             for rec in self.actual_links_by_instance.values()
         )
+
+    def _ending_carrier(
+        self, pair: tuple[str, str], interfaces: tuple[str, str]
+    ) -> tuple[bool, bool] | tuple[None, None]:
+        """Whether each end of a link that ended still hears what was sent before; None for a
+        link the kernel does not have on these interfaces."""
+        for rec in self.actual_links_by_instance.values():
+            held_on, carrier = rec["ending"].get(pair, (None, None))
+            if held_on == interfaces:
+                return carrier
+        return (None, None)
 
     def _link_end(self, node_id: str, interface: str, carrier: bool | None) -> LinkEnd:
         record = self.router_interfaces.get(node_id)

@@ -1641,6 +1641,7 @@ class Dispatcher:
                 continue
             if info.contact is None:
                 raise RuntimeError(f"draining link {pair} has no contact")
+            hears, open_ends = recorded_hearing(pair, info).carrier, remaining_ends(pair, info)
             rows.append(
                 DrainingContact(
                     pair=[pair[0], pair[1]],
@@ -1655,6 +1656,7 @@ class Dispatcher:
                         )
                         for end in info.drain.ends
                     ],
+                    carrier=[hears[end] and pair[end] in open_ends for end in (0, 1)],
                 )
             )
         return rows

@@ -216,6 +216,8 @@ class DrainingContact(BaseModel):
     contact_id: str
     stopped_at: datetime
     ends: list[DrainingLinkEnd] = Field(min_length=1)
+    # Whether each end still hears the far end, in pair order. An end that has closed does not.
+    carrier: list[bool] = Field(min_length=2, max_length=2)
 
 
 class ActualLinkSnapshot(BaseModel):

@@ -48,7 +48,6 @@ from scheduler.node_agent_batches import (
     build_link_down_batch_plan,
     build_link_up_batch_plan,
     link_ends,
-    link_type_of,
     restage_link_up_plan,
     terminal_rates_message,
 )
@@ -351,10 +350,6 @@ def _pass_inventory_entries_for_pair(
     locator: Any,
     interface_rates: Mapping[tuple[str, str], InterfaceRates],
 ) -> tuple[dict[str, list[node_agent_pb2.KernelInventoryEntry]], set[InterfaceAck]]:
-    if not info.assigned_terminals:
-        raise ValueError(
-            f"KernelInventory proves links with assigned terminals; {pair} sits on fixed interfaces"
-        )
     node_a, node_b = pair
     locality = locator.link_locality(node_a, node_b)
     cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
@@ -382,7 +377,6 @@ def _pass_inventory_entries_for_pair(
         entry = node_agent_pb2.KernelInventoryEntry(
             node_id=node_id,
             interface_name=iface,
-            link_type=node_agent_pb2.LINK_TYPE_ASSIGNED,
             peer_node_id=peer_node,
             peer_interface_name=peer_iface,
             locality=locality,
@@ -649,81 +643,6 @@ def stage_only_records(
     )
 
 
-async def survey_long_delay_ends(
-    *,
-    pairs: set[LinkPair],
-    interface_map: Mapping[LinkPair, tuple[str, str]],
-    locator: Any,
-    pool: Any,
-    sim_iso: str,
-    session_id: str,
-    wiring_generation: str,
-    writer_epoch: int,
-) -> ActuationResult:
-    """Read what both ends of every long-delay link carry (KernelInventory with ``survey``): the
-    contact, whether admission is stopped, the receive queue's delay. Changes nothing."""
-    entries_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
-    pair_agent_ifaces: dict[LinkPair, set[InterfaceAck]] = {}
-    requested = sorted(pairs)
-    for pair in requested:
-        node_a, node_b = pair
-        interface_a, interface_b = interface_map[pair]
-        locality = locator.link_locality(node_a, node_b)
-        vni = (
-            compute_vni(node_a, node_b, interface_a, interface_b)
-            if locality == node_agent_pb2.LOCALITY_CROSS_NODE
-            else 0
-        )
-        for nid, ifname, peer_nid, peer_ifname in (
-            (node_a, interface_a, node_b, interface_b),
-            (node_b, interface_b, node_a, interface_a),
-        ):
-            agent = locator.agent_addr(nid)
-            entries_by_agent.setdefault(agent, []).append(
-                node_agent_pb2.KernelInventoryEntry(
-                    node_id=nid,
-                    interface_name=ifname,
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
-                    peer_node_id=peer_nid,
-                    peer_interface_name=peer_ifname,
-                    locality=locality,
-                    vni=vni,
-                    remote_node_ip=(
-                        locator.node_ip(locator.k3s_node(peer_nid))
-                        if locality == node_agent_pb2.LOCALITY_CROSS_NODE
-                        else ""
-                    ),
-                    survey=True,
-                )
-            )
-            pair_agent_ifaces.setdefault(pair, set()).add((agent, nid, ifname))
-    agent_results: list[AgentCommandResult] = []
-    if entries_by_agent:
-        agent_results = list(
-            await asyncio.gather(
-                *[
-                    _send_kernel_inventory_to_agent(
-                        addr=agent_addr,
-                        entries=entries_by_agent[agent_addr],
-                        pool=pool,
-                        sim_iso=sim_iso,
-                        session_id=session_id,
-                        wiring_generation=wiring_generation,
-                        writer_epoch=writer_epoch,
-                        node_id="",
-                    )
-                    for agent_addr in sorted(entries_by_agent)
-                ]
-            )
-        )
-    return build_actuation_result(
-        operation="KernelInventory",
-        requested_pairs=requested,
-        pair_agent_ifaces=pair_agent_ifaces,
-        agent_results=agent_results,
-    )
-
-
 async def survey_assigned_terminals(
     *,
     terminals: list[tuple[str, str]],
@@ -734,9 +653,9 @@ async def survey_assigned_terminals(
     wiring_generation: str,
     writer_epoch: int,
 ) -> ActuationResult:
-    """Read what each assigned terminal of a node with long-delay peers carries
+    """Read what each terminal of a node with long-delay peers carries
     (KernelInventory with ``survey``): the contact, its peer end, whether admission is stopped,
-    the receive queue's delay. The peer of a pass is what the survey finds, so each entry names
+    the receive queue's delay. The peer of a link is what the survey finds, so each entry names
     its terminal only. Results are keyed by (node id, interface). Changes nothing."""
     entries_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
     keys: dict[tuple[str, str], set[InterfaceAck]] = {}
@@ -746,7 +665,6 @@ async def survey_assigned_terminals(
             node_agent_pb2.KernelInventoryEntry(
                 node_id=node_id,
                 interface_name=interface,
-                link_type=node_agent_pb2.LINK_TYPE_ASSIGNED,
                 locality=node_agent_pb2.LOCALITY_LOCAL,
                 survey=True,
             )
@@ -833,7 +751,6 @@ def long_delay_inventory_entries(
         entry = node_agent_pb2.KernelInventoryEntry(
             node_id=nid,
             interface_name=ifname,
-            link_type=link_type_of(info),
             peer_node_id=peer_nid,
             peer_interface_name=peer_ifname,
             locality=locality,
@@ -1287,7 +1204,6 @@ async def send_authoritative_latency_updates(
                 interface_name=ifname,
                 latency_ms=egress_ms(pair, nid, netem),
                 rates=terminal_rates_message(interface_rates, nid, ifname),
-                link_type=link_type_of(info),
                 peer_node_id=peer_nid,
             )
             if info.contact is not None:

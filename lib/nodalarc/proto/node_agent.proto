@@ -45,16 +45,6 @@ enum NodeAgentErrorCode {
   NODE_AGENT_STALE_WRITER = 19;
 }
 
-// How a link's two terminal interfaces are joined. A FIXED link runs between two interfaces
-// the session binds to each other for its whole life. An ASSIGNED link runs between two
-// terminal interfaces OME assigns to each other for one pass; either interface serves another
-// peer on its next pass.
-enum LinkType {
-  LINK_TYPE_UNSPECIFIED = 0;
-  LINK_TYPE_FIXED = 1;
-  LINK_TYPE_ASSIGNED = 2;
-}
-
 // Per-interface locality — carried in each InterfaceUp/InterfaceDown entry,
 // not on the batch request. The Node Agent decides per-interface whether to
 // use local veth or VXLAN.
@@ -123,16 +113,15 @@ message InterfaceDown {
   string node_id = 1;
   string interface_name = 2;
   // field 3 reserved — PID looked up by Node Agent internally
-  LinkType link_type = 4;
-  // fields 5-6 reserved — the link's ends are node_id and peer_node_id
-  reserved 5, 6;
+  // fields 4-6 reserved — every link is made one way; its ends are node_id and peer_node_id
+  reserved 4, 5, 6;
   // fields 7-8 reserved — PID looked up by Node Agent internally
   // CROSS_NODE VXLAN parameters (empty/zero for LOCAL)
   string remote_node_ip = 9;
   int32 vni = 10;
   // Per-interface locality
   Locality locality = 11;
-  // The other end of the link. A LOCAL ASSIGNED entry of a local pass closes both ends.
+  // The other end of the link. A LOCAL entry of a link that is not long-delay closes both ends.
   string peer_node_id = 12;
   string peer_interface_name = 13;
   LinkDownStage stage = 14;
@@ -189,7 +178,8 @@ message InterfaceUp {
   string node_id = 1;
   string interface_name = 2;
   // field 3 reserved — PID looked up by Node Agent internally
-  LinkType link_type = 4;
+  // field 4 reserved — every link is made one way
+  reserved 4;
   // Egress delay of (node_id, interface_name): the light time of the direction it transmits.
   double latency_ms = 5;
   // field 6 reserved — one symmetric pair rate, replaced by per-terminal rates
@@ -205,17 +195,17 @@ message InterfaceUp {
   int32 vni = 13;
   // Per-interface locality
   Locality locality = 14;
-  // The other end of the link. A LOCAL ASSIGNED entry of a local pass wires both ends.
+  // The other end of the link. A LOCAL entry of a link that is not long-delay wires both ends.
   string peer_node_id = 15;
   string peer_interface_name = 16;
   // Rates of the terminal behind (node_id, interface_name).
   TerminalRates rates = 17;
   // Rates of the terminal behind (peer_node_id, peer_interface_name): on LOCAL
-  // ASSIGNED entries, where one entry wires both ends, and on long-delay ends,
-  // whose receive-side queue is sized from the peer's transmit rate.
+  // entries that wire both ends, and on long-delay ends, whose receive-side
+  // queue is sized from the peer's transmit rate.
   TerminalRates peer_rates = 18;
-  // LOCAL ASSIGNED entries describe both ends: the peer end's egress delay (the direction the
-  // peer transmits). Unused on entries that name one end.
+  // LOCAL entries that wire both ends: the peer end's egress delay (the direction the peer
+  // transmits). Unused on entries that act on one end.
   double peer_latency_ms = 19;
   // Long-delay ends: the contact this LinkUp opens (OME names contacts), and the delay of the
   // direction this end receives, which its receive-side queue applies.
@@ -248,9 +238,8 @@ message LatencyEntry {
   string interface_name = 2;
   // field 3 reserved — PID looked up by Node Agent internally
   double latency_ms = 4;
-  LinkType link_type = 5;
-  // fields 6-7 reserved — the link's ends are node_id and peer_node_id
-  reserved 6, 7;
+  // fields 5-7 reserved — every link is made one way; its ends are node_id and peer_node_id
+  reserved 5, 6, 7;
   // fields 8-9 reserved — PID looked up by Node Agent internally
   // field 10 reserved — a bare transmit rate, replaced by the terminal's rates
   reserved 10;
@@ -264,8 +253,7 @@ message LatencyEntry {
   // Long-delay ends: the rates of the peer terminal, whose transmit rate sizes this end's
   // receive-side queue together with receive_latency_ms. Unset on every other entry.
   TerminalRates peer_rates = 14;
-  // ASSIGNED entries: the node at the other end of the pass. Whether the end is long-delay is a
-  // fact of the pass's peer.
+  // The node at the other end of the link. Whether this end is long-delay is a fact of the peer.
   string peer_node_id = 15;
 }
 
@@ -300,9 +288,8 @@ message SetLatencyResponse {
 message KernelInventoryEntry {
   string node_id = 1;
   string interface_name = 2;
-  LinkType link_type = 3;
-  // fields 4-5 reserved — the link's ends are node_id and peer_node_id
-  reserved 4, 5;
+  // fields 3-5 reserved — every link is made one way; its ends are node_id and peer_node_id
+  reserved 3, 4, 5;
   string peer_node_id = 6;
   string peer_interface_name = 7;
   Locality locality = 8;
@@ -335,8 +322,8 @@ message KernelInventoryRequest {
   // field 3 reserved — replaced by node_id
   reserved 3;
   repeated KernelInventoryEntry entries = 4;
-  // The node whose local passes the request proves: every entry is an ASSIGNED link with this
-  // node at one end. Empty: the request proves or surveys long-delay ends.
+  // The node whose links the request proves: every entry is a link with this node at one end.
+  // Empty: the request proves or surveys long-delay ends.
   string node_id = 5;
 }
 

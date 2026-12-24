@@ -54,7 +54,6 @@ def test_cross_node_isl_link_up_plan_builds_two_remote_interfaces():
             interface_b="isl1",
             latency_a_to_b_ms=10.0,
             latency_b_to_a_ms=10.0,
-            assigned_terminals=False,
             range_km=2997.9,
         )
     }
@@ -104,7 +103,6 @@ def test_cross_node_link_up_missing_remote_ip_fails_loudly():
             interface_b="isl1",
             latency_a_to_b_ms=10.0,
             latency_b_to_a_ms=10.0,
-            assigned_terminals=False,
             range_km=2997.9,
         )
     }
@@ -134,7 +132,6 @@ def test_a_local_pass_closes_with_one_entry_that_names_both_ends():
             interface_b="gnd0",
             latency_a_to_b_ms=5.0,
             latency_b_to_a_ms=5.0,
-            assigned_terminals=True,
             range_km=1500.0,
         )
     }
@@ -154,7 +151,6 @@ def test_a_local_pass_closes_with_one_entry_that_names_both_ends():
     assert iface.interface_name == "term0"
     assert iface.peer_node_id == "sat-a"
     assert iface.peer_interface_name == "gnd0"
-    assert iface.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED
 
 
 def test_link_up_without_terminal_rates_for_an_interface_fails_loudly():
@@ -165,7 +161,6 @@ def test_link_up_without_terminal_rates_for_an_interface_fails_loudly():
             interface_b="isl1",
             latency_a_to_b_ms=10.0,
             latency_b_to_a_ms=10.0,
-            assigned_terminals=False,
             range_km=2997.9,
         )
     }
@@ -199,19 +194,13 @@ def test_every_end_carries_the_delay_of_the_direction_it_transmits(locality):
     """Every link kind the plan builds: an ISL, a ground link with the station first and one
     with the satellite first. pair[0] transmits a_to_b and pair[1] transmits b_to_a; each end's
     netem delay is that direction's delay less the 1 ms substrate share. Every message carries
-    the delay of the end it names (and, on a LOCAL ground message, of its peer); every end is
+    the delay of the end it names (and, on a LOCAL message, of its peer); every end is
     described; every delay in the plan is distinct, so a swap between the ends of a link or
     between links fails."""
     desired = {
-        ("sat-a", "sat-b"): ActiveLinkInfo(
-            "isl0", "isl1", 10.0, 12.0, assigned_terminals=False, range_km=3000.0
-        ),
-        ("gs-den", "sat-c"): ActiveLinkInfo(
-            "term0", "gnd0", 5.0, 7.0, assigned_terminals=True, range_km=1500.0
-        ),
-        ("earth-sat-d", "gs-hou"): ActiveLinkInfo(
-            "gnd0", "term0", 6.0, 8.0, assigned_terminals=True, range_km=1800.0
-        ),
+        ("sat-a", "sat-b"): ActiveLinkInfo("isl0", "isl1", 10.0, 12.0, range_km=3000.0),
+        ("gs-den", "sat-c"): ActiveLinkInfo("term0", "gnd0", 5.0, 7.0, range_km=1500.0),
+        ("earth-sat-d", "gs-hou"): ActiveLinkInfo("gnd0", "term0", 6.0, 8.0, range_km=1800.0),
     }
     transmits: dict[str, float] = {}
     interface_rates: dict[tuple[str, str], InterfaceRates] = {}
@@ -240,10 +229,7 @@ def test_every_end_carries_the_delay_of_the_direction_it_transmits(locality):
     for message in _messages(plan):
         assert message.latency_ms == transmits[message.node_id], message
         described.add(message.node_id)
-        if (
-            message.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED
-            and message.locality == node_agent_pb2.LOCALITY_LOCAL
-        ):
+        if message.locality == node_agent_pb2.LOCALITY_LOCAL:
             assert message.peer_latency_ms == transmits[message.peer_node_id], message
             described.add(message.peer_node_id)
         else:
@@ -269,7 +255,6 @@ def _trunk(*, contact_epoch: int = 0) -> ActiveLinkInfo:
         interface_b="isl0",
         latency_a_to_b_ms=TRUNK_DELAYS_MS[0],
         latency_b_to_a_ms=TRUNK_DELAYS_MS[1],
-        assigned_terminals=False,
         range_km=3.338e8,
         contact=Contact(epoch_id=contact_epoch, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
     )
@@ -346,7 +331,6 @@ def test_a_local_link_has_no_admission_stage():
         interface_b="isl1",
         latency_a_to_b_ms=10.0,
         latency_b_to_a_ms=10.0,
-        assigned_terminals=False,
         range_km=2997.9,
     )
     with pytest.raises(ValueError, match="closes at once"):
@@ -422,7 +406,6 @@ def test_a_local_link_has_no_prepare():
         interface_b="isl1",
         latency_a_to_b_ms=10.0,
         latency_b_to_a_ms=10.0,
-        assigned_terminals=False,
         range_km=2997.9,
     )
     with pytest.raises(ValueError, match="opens at once"):
@@ -451,7 +434,6 @@ def test_a_long_delay_ground_pass_stages_each_end_with_its_own_contact():
         interface_b="gnd2",
         latency_a_to_b_ms=338_346.0,
         latency_b_to_a_ms=338_350.0,
-        assigned_terminals=True,
         range_km=1.0e8,
         contact=Contact(epoch_id=1, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
     )

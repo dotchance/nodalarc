@@ -24,7 +24,6 @@ REQUIRED_WIRING_PHASES: tuple[str, ...] = (
     "host_path_mtu",
     "managed_interface_cleanup",
     "sysctls",
-    "isl_interfaces",
     "mpls",
     "ground_infrastructure",
     "terrestrial_interfaces",
@@ -132,44 +131,6 @@ class InterfaceName(_StrictModel):
         return value
 
 
-class IslInterface(_StrictModel):
-    name: str
-    peer_node: str
-    peer_iface: str
-    # The peer addresses the Node Agent pins to the peer's link address on this
-    # interface: on a long-delay link, address resolution takes seconds and
-    # cannot complete across a light-minute delay. Empty on a local link.
-    static_neighbors: list[str]
-    # The link's class (the resolver's delay class): a long-delay interface gets the
-    # admission hook at wiring, and its contacts drain at their end.
-    long_delay: bool
-
-    @field_validator("name", "peer_node", "peer_iface")
-    @classmethod
-    def _nonempty(cls, value: str) -> str:
-        if not value:
-            raise ValueError("ISL interface fields must be non-empty")
-        return value
-
-    @field_validator("static_neighbors")
-    @classmethod
-    def _addresses(cls, value: list[str]) -> list[str]:
-        for address in value:
-            ipaddress.ip_address(address)
-        if len(set(value)) != len(value):
-            raise ValueError("static neighbor addresses must be distinct")
-        return value
-
-    @model_validator(mode="after")
-    def _neighbors_follow_the_class(self) -> IslInterface:
-        if self.long_delay != bool(self.static_neighbors):
-            raise ValueError(
-                f"interface {self.name!r}: a long-delay interface pins static neighbors and a "
-                "local one pins none"
-            )
-        return self
-
-
 class SiteLanMember(_StrictModel):
     """One environment attached to an Ethernet segment: its in-pod interface
     name, its allocated addresses, its host default-route gateways (substrate
@@ -252,7 +213,6 @@ class NodeSpec(_StrictModel):
     # must never define expectation.
     host: str
     sysctls: dict[str, str]
-    isl_interfaces: list[IslInterface]
     gnd_interfaces: list[InterfaceName]
     # By peer node id: the peer addresses the Node Agent pins to the peer's link address on
     # this node's access interface while it is linked to that peer, for each peer it can reach
@@ -275,10 +235,8 @@ class NodeSpec(_StrictModel):
 
     @model_validator(mode="after")
     def _host_attachment_rules(self) -> NodeSpec:
-        if self.node_type == "host" and (
-            self.isl_interfaces or self.gnd_interfaces or self.long_delay_access_peers
-        ):
-            raise ValueError("host nodes carry no ISL or ground interfaces")
+        if self.node_type == "host" and (self.gnd_interfaces or self.long_delay_access_peers):
+            raise ValueError("host nodes carry no link interfaces")
         if self.long_delay_access_peers and not self.gnd_interfaces:
             raise ValueError("a node without access interfaces has no long-delay access peers")
         return self
@@ -301,14 +259,6 @@ class NodeSpec(_StrictModel):
         names = [iface.name for iface in value]
         if len(set(names)) != len(names):
             raise ValueError("gnd_interfaces must not contain duplicate names")
-        return value
-
-    @field_validator("isl_interfaces")
-    @classmethod
-    def _isl_interfaces_unique(cls, value: list[IslInterface]) -> list[IslInterface]:
-        names = [iface.name for iface in value]
-        if len(set(names)) != len(names):
-            raise ValueError("isl_interfaces must not contain duplicate names")
         return value
 
     @model_validator(mode="after")

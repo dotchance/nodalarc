@@ -18,6 +18,7 @@ from scheduler.desired_state import (
 
 SIM = datetime(2026, 1, 1, tzinfo=UTC)
 PAIR = ("sat-a", "sat-b")
+ISL_NAMES = {PAIR[0]: {0: "isl0"}, PAIR[1]: {1: "isl1"}}
 
 
 def _geometry(range_km, a_to_b, b_to_a):
@@ -54,10 +55,9 @@ def test_require_ome_geometry_returns_range_and_each_direction():
     assert _geometry(2222.25, 7.412, 7.415) == (2222.25, 7.412, 7.415)
 
 
-def _from_event(event, *, interface_map=None, terminal_interface_names=None):
+def _from_event(event, *, terminal_interface_names=None):
     return desired_link(
         event,
-        interface_map=interface_map or {},
         terminal_interface_names=terminal_interface_names or {},
         long_delay_pairs=frozenset(),
         epoch_id=0,
@@ -66,10 +66,9 @@ def _from_event(event, *, interface_map=None, terminal_interface_names=None):
     )
 
 
-def _from_row(link, *, snapshot_seq, interface_map=None, terminal_interface_names=None):
+def _from_row(link, *, snapshot_seq, terminal_interface_names=None):
     return desired_link(
         link,
-        interface_map=interface_map or {},
         terminal_interface_names=terminal_interface_names or {},
         long_delay_pairs=frozenset(),
         epoch_id=0,
@@ -110,11 +109,13 @@ def test_visibility_event_builds_desired_link_without_recomputing_geometry():
         latency_b_to_a_ms=7.415,
         elevation_deg=None,
         terminal_type="optical",
+        terminal_index_a=0,
+        terminal_index_b=1,
         visibility_reject_reason="ok",
         unscheduled_reason=None,
     )
 
-    pair, info = _from_event(event, interface_map={PAIR: ("isl0", "isl1")})
+    pair, info = _from_event(event, terminal_interface_names=ISL_NAMES)
 
     assert pair == PAIR
     assert info.interface_a == "isl0"
@@ -142,7 +143,6 @@ def test_a_terminal_index_names_the_interface_the_resolved_session_gives_that_no
     assert pair == ("gs-a", "sat-a")
     assert info.interface_a == "uplink7"
     assert info.interface_b == "feeder4"
-    assert info.assigned_terminals
 
 
 def test_each_end_takes_its_own_nodes_interface_whichever_node_sorts_first():
@@ -186,14 +186,14 @@ def test_a_terminal_the_resolved_session_does_not_give_the_node_fails_loudly():
             terminal_interface_names={"sat-a": {0: "gnd0"}},
         )
 
-    with pytest.raises(ValueError, match="a terminal at one end only"):
+    with pytest.raises(ValueError, match="does not name a terminal at both ends"):
         _from_event(
             _terminal_event("sat-a", "sat-b", terminal_index_a=0, terminal_index_b=None),
             terminal_interface_names=names,
         )
 
 
-def test_a_link_with_no_terminals_and_no_fixed_interfaces_fails_loudly():
+def test_a_link_ome_names_no_terminals_for_fails_loudly():
     event = VisibilityEvent(
         sim_time=SIM,
         node_a=PAIR[0],
@@ -209,7 +209,7 @@ def test_a_link_with_no_terminals_and_no_fixed_interfaces_fails_loudly():
         unscheduled_reason=None,
     )
 
-    with pytest.raises(ValueError, match="fixes no interfaces for the pair"):
+    with pytest.raises(ValueError, match="does not name a terminal at both ends"):
         _from_event(event)
 
 
@@ -236,10 +236,12 @@ def test_snapshot_row_builds_desired_link_and_a_down_row_is_not_up():
             "range_km": 3333.0,
             "latency_a_to_b_ms": 11.118,
             "latency_b_to_a_ms": 11.121,
+            "terminal_index_a": 0,
+            "terminal_index_b": 1,
         }
     )
     assert snapshot_row_is_up(up, snapshot_sim_time=SIM)
-    pair, info = _from_row(up, snapshot_seq=42, interface_map={PAIR: ("isl0", "isl1")})
+    pair, info = _from_row(up, snapshot_seq=42, terminal_interface_names=ISL_NAMES)
     assert pair == PAIR
     assert info.range_km == 3333.0
     assert info.latencies_ms == (11.118, 11.121)

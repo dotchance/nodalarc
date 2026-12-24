@@ -73,7 +73,6 @@ class TestBatchLinkDown:
                 node_agent_pb2.InterfaceDown(
                     node_id="sat-P00S00",
                     interface_name="isl0",
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
                     locality=node_agent_pb2.LOCALITY_LOCAL,
                     peer_node_id="sat-P00S01",
                     peer_interface_name="isl1",
@@ -97,7 +96,6 @@ class TestBatchLinkDown:
                 node_agent_pb2.InterfaceDown(
                     node_id="sat-P00S00",
                     interface_name="isl0",
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
                     locality=node_agent_pb2.LOCALITY_LOCAL,
                     peer_node_id="sat-P00S01",
                     peer_interface_name="isl1",
@@ -105,7 +103,6 @@ class TestBatchLinkDown:
                 node_agent_pb2.InterfaceDown(
                     node_id="sat-P00S01",
                     interface_name="isl1",
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
                     locality=node_agent_pb2.LOCALITY_LOCAL,
                     peer_node_id="sat-P00S00",
                     peer_interface_name="isl0",
@@ -139,7 +136,6 @@ class TestBatchLinkUp:
                 node_agent_pb2.InterfaceUp(
                     node_id="sat-P00S00",
                     interface_name="isl0",
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
                     locality=node_agent_pb2.LOCALITY_LOCAL,
                     latency_ms=3.0,
                     rates=node_agent_pb2.TerminalRates(transmit_mbps=1000.0, receive_mbps=1000.0),
@@ -173,7 +169,6 @@ class TestSetLatency:
                     interface_name="isl0",
                     latency_ms=5.0,
                     rates=node_agent_pb2.TerminalRates(transmit_mbps=2000.0, receive_mbps=2000.0),
-                    link_type=node_agent_pb2.LINK_TYPE_FIXED,
                 ),
             ],
         )
@@ -211,7 +206,6 @@ class TestPassEnds:
             interface_name=ifname,
             peer_node_id=peer_node_id,
             peer_interface_name=peer_ifname,
-            link_type=node_agent_pb2.LINK_TYPE_ASSIGNED,
             locality=node_agent_pb2.LOCALITY_LOCAL,
         )
 
@@ -227,7 +221,6 @@ class TestPassEnds:
         message = node_agent_pb2.InterfaceUp(
             node_id="earth-gs-a",
             interface_name="term0",
-            link_type=node_agent_pb2.LINK_TYPE_ASSIGNED,
         )
         with pytest.raises(ValueError, match="names no peer end"):
             _pass_ends(message)
@@ -237,7 +230,6 @@ def _isl_down(**fields) -> node_agent_pb2.InterfaceDown:
     base = {
         "node_id": "mars-relays-mto",
         "interface_name": "isl3",
-        "link_type": node_agent_pb2.LINK_TYPE_FIXED,
         "locality": node_agent_pb2.LOCALITY_LOCAL,
         "peer_node_id": "earth-relay-geo",
         "peer_interface_name": "isl2",
@@ -246,7 +238,7 @@ def _isl_down(**fields) -> node_agent_pb2.InterfaceDown:
     return node_agent_pb2.InterfaceDown(**base)
 
 
-def _handle(*, long_delay: frozenset[str]):
+def _handle(*, long_delay: bool):
     from node_agent.pid_discovery import NamespaceHandle
 
     return {
@@ -258,9 +250,7 @@ def _handle(*, long_delay: frozenset[str]):
             pid=1,
             netns_id="1",
             mpls_enable=False,
-            static_neighbors=(),
-            long_delay_interfaces=long_delay,
-            long_delay_access_peers=(),
+            long_delay_access_peers=(("earth-relay-geo", ("10.0.0.1",)),) if long_delay else (),
             terminal_admin_follows_link=True,
         )
     }
@@ -274,9 +264,7 @@ class TestLinkDownStages:
         req = node_agent_pb2.BatchLinkDownRequest(
             envelope=_env("BatchLinkDown", "no-stage"), interfaces=[_isl_down()]
         )
-        resp = handle_batch_link_down(
-            req, handles=_handle(long_delay=frozenset({"isl3"})), fence=FENCE
-        )
+        resp = handle_batch_link_down(req, handles=_handle(long_delay=True), fence=FENCE)
         assert resp.success is False
         assert resp.error_code == node_agent_pb2.NODE_AGENT_INVALID_FIELD
         assert "states no stage" in resp.error_message
@@ -287,7 +275,7 @@ class TestLinkDownStages:
             envelope=_env("BatchLinkDown", "local-stop"),
             interfaces=[_isl_down(stage=node_agent_pb2.LINK_DOWN_STAGE_STOP_ADMISSION)],
         )
-        resp = handle_batch_link_down(req, handles=_handle(long_delay=frozenset()), fence=FENCE)
+        resp = handle_batch_link_down(req, handles=_handle(long_delay=False), fence=FENCE)
         (result,) = resp.interface_results
         assert result.success is False
         assert result.error_code == node_agent_pb2.NODE_AGENT_INVALID_FIELD
@@ -302,9 +290,7 @@ class TestLinkDownStages:
         req = node_agent_pb2.BatchLinkDownRequest(
             envelope=_env("BatchLinkDown", "no-contact"), interfaces=[_isl_down(stage=stage)]
         )
-        resp = handle_batch_link_down(
-            req, handles=_handle(long_delay=frozenset({"isl3"})), fence=FENCE
-        )
+        resp = handle_batch_link_down(req, handles=_handle(long_delay=True), fence=FENCE)
         (result,) = resp.interface_results
         assert result.success is False
         assert result.error_code == node_agent_pb2.NODE_AGENT_INVALID_FIELD

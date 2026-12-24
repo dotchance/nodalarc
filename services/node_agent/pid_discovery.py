@@ -75,35 +75,18 @@ class StaticNeighbors:
 @dataclass(frozen=True, slots=True)
 class NodeManifestFacts:
     """What the wiring manifest requires of one local node's kernel state: its MPLS requirement,
-    per long-delay link interface the static neighbors it carries, and whether the admin state
-    of its terminal interfaces follows their links."""
+    the peers it can reach over a long-delay link with the addresses pinned for each, and whether
+    the admin state of its terminal interfaces follows their links."""
 
     mpls_enable: bool
-    static_neighbors: tuple[tuple[str, StaticNeighbors], ...]
-    long_delay_interfaces: frozenset[str]
     long_delay_access_peers: tuple[tuple[str, tuple[str, ...]], ...]
     terminal_admin_follows_link: bool
 
 
 def manifest_facts(node: NodeSpec) -> NodeManifestFacts:
-    """A local node's manifest facts. The far end's link address is derived from its node and
-    interface name, as the far host derives it (``runtime_naming.link_interface_mac``)."""
+    """A local node's manifest facts."""
     return NodeManifestFacts(
         mpls_enable=node.mpls_enable,
-        static_neighbors=tuple(
-            (
-                iface.name,
-                StaticNeighbors(
-                    lladdr=link_interface_mac(iface.peer_node, iface.peer_iface),
-                    addresses=tuple(iface.static_neighbors),
-                ),
-            )
-            for iface in node.isl_interfaces
-            if iface.static_neighbors
-        ),
-        long_delay_interfaces=frozenset(
-            iface.name for iface in node.isl_interfaces if iface.long_delay
-        ),
         long_delay_access_peers=tuple(
             (peer, tuple(addresses))
             for peer, addresses in sorted(node.long_delay_access_peers.items())
@@ -126,7 +109,7 @@ class NamespaceHandle:
     before kernel mutations: a sandbox recreation invalidates the handle
     even though the pod UID is unchanged.
 
-    ``mpls_enable`` and ``static_neighbors`` are the wiring manifest's
+    ``mpls_enable`` and ``long_delay_access_peers`` are the wiring manifest's
     requirements for this node, bound when the handle is built so every
     consumer of a published handle reads the manifest's value and never a
     default.
@@ -139,14 +122,8 @@ class NamespaceHandle:
     pid: int
     netns_id: str
     mpls_enable: bool
-    static_neighbors: tuple[tuple[str, StaticNeighbors], ...]
-    long_delay_interfaces: frozenset[str]
     long_delay_access_peers: tuple[tuple[str, tuple[str, ...]], ...]
     terminal_admin_follows_link: bool
-
-    def static_neighbors_on(self, ifname: str) -> StaticNeighbors | None:
-        """The static neighbors the manifest gives ``ifname``; None on a local link."""
-        return dict(self.static_neighbors).get(ifname)
 
     def long_delay_access_peer(self, peer_node_id: str) -> bool:
         """Whether the manifest classes this node's access link to ``peer_node_id`` long-delay."""
@@ -168,10 +145,6 @@ class NamespaceHandle:
         return StaticNeighbors(
             lladdr=link_interface_mac(peer_node_id, peer_ifname), addresses=addresses
         )
-
-    def is_long_delay(self, ifname: str) -> bool:
-        """Whether the manifest classes ``ifname``'s link as long-delay."""
-        return ifname in self.long_delay_interfaces
 
 
 def netns_identity(pid: int) -> str | None:
@@ -322,8 +295,6 @@ def _validated_sandbox_handle(
         pid=pid,
         netns_id=netns,
         mpls_enable=facts.mpls_enable,
-        static_neighbors=facts.static_neighbors,
-        long_delay_interfaces=facts.long_delay_interfaces,
         long_delay_access_peers=facts.long_delay_access_peers,
         terminal_admin_follows_link=facts.terminal_admin_follows_link,
     )
@@ -346,7 +317,7 @@ def discover_local_pod_handles(
 
     ``requirements`` maps every node the manifest places on this host to its
     manifest facts. It is the only source of a handle's ``mpls_enable`` and
-    ``static_neighbors``; a current-run pod whose node is not in it is not
+    ``long_delay_access_peers``; a current-run pod whose node is not in it is not
     expected here and gets no handle.
     """
     import kubernetes

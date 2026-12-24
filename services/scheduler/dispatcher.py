@@ -144,7 +144,6 @@ from scheduler.dispatch_actuator import (
     send_batch_up,
     stage_only_records,
     survey_assigned_terminals,
-    survey_long_delay_ends,
     verify_long_delay_ends,
     verify_pass_kernel_inventory,
 )
@@ -200,8 +199,8 @@ class DispatchIntent:
             enqueue time. A removal OME caused carries OME's own reason, which the
             Dispatcher keeps per pair (``_link_down_reason``).
         forced_bbm_pairs: pairs that must use BBM regardless of spare
-            capacity. For ground links, forces the entire GS segment to
-            BBM if any pair in the segment is forced. For ISLs, per-pair.
+            capacity. A node that chooses a forced pair breaks first for every
+            change it makes in the pass.
         sim_time: captured at enqueue time for LinkUp/LinkDown timestamps.
         source: origin for logging only — does not drive actuator behavior.
         rebaseline_counts: True for snapshot-sourced intents. The dispatch
@@ -257,7 +256,6 @@ class Dispatcher:
 
     def __init__(
         self,
-        interface_map: dict[tuple[str, str], tuple[str, str]],
         terminal_interface_names: Mapping[str, Mapping[int, str]],
         interface_rates: Mapping[tuple[str, str], InterfaceRates],
         pod_locator: PodLocationMap,
@@ -299,15 +297,11 @@ class Dispatcher:
         unmapped = sorted(
             pair
             for pair in long_delay_bounds_s
-            if pair not in interface_map
-            and not all(node_id in terminal_capacities for node_id in pair)
+            if not all(node_id in terminal_capacities for node_id in pair)
         )
         if unmapped:
-            raise ValueError(
-                f"long-delay links with neither fixed interfaces nor terminals at both nodes: "
-                f"{unmapped}"
-            )
-        # The fixed links the resolver classes long-delay, with the longest one-way delay it
+            raise ValueError(f"long-delay links without terminals at both nodes: {unmapped}")
+        # The links the resolver classes long-delay, with the longest one-way delay it
         # bounded for each: their contacts drain at their end, and a restarted Scheduler drains
         # a contact it recovers for that long.
         self._long_delay_bounds_s = dict(long_delay_bounds_s)
@@ -320,10 +314,9 @@ class Dispatcher:
         # classify fatal actuation failures; None (not wired) keeps every
         # fatal failure fatal.
         self._read_lifecycle_identity = read_lifecycle_identity
-        self._interface_map = interface_map
         # Each node's terminal interfaces by the terminal index OME assigns
-        # (ResolvedSession.terminal_interface_names). Static for the session, like the
-        # interface map: it names what can exist, and OME says what does.
+        # (ResolvedSession.terminal_interface_names). Static for the session: it names what can
+        # exist, and OME says what does.
         self._terminal_interface_names = terminal_interface_names
         # Each WAN interface's own terminal rates; link shaping applies them
         # per interface, independent of the terminal at the other end.
@@ -612,14 +605,8 @@ class Dispatcher:
         self._active_count.clear()
         held = [*self._actual_links, *(key[0] for key in self._overlapping)]
         for pair in held:
-            if self._holds_assigned_terminals(pair):
-                for node_id in pair:
-                    self._active_count[node_id] = self._active_count.get(node_id, 0) + 1
-
-    def _holds_assigned_terminals(self, pair: tuple[str, str]) -> bool:
-        """Whether a link occupies terminals OME assigns per association. A link whose
-        interfaces the resolver fixed does not: it takes no terminal another link could use."""
-        return pair not in self._interface_map
+            for node_id in pair:
+                self._active_count[node_id] = self._active_count.get(node_id, 0) + 1
 
     def _note_ome_statement(
         self, pair: tuple[str, str], *, linked: bool, reason: str | None, keep_existing: bool
@@ -648,16 +635,14 @@ class Dispatcher:
         return self._leaving_reasons.get(pair, "not_in_ome_snapshot")
 
     def _choosing_nodes(self, pair: tuple[str, str]) -> tuple[str, ...]:
-        return choosing_nodes(
-            pair, fixed_pairs=self._interface_map, stating_nodes=self._handover_modes
-        )
+        return choosing_nodes(pair, stating_nodes=self._handover_modes)
 
     def _spare_terminals(self, node_id: str) -> int:
         return self._terminal_capacities[node_id] - self._active_count.get(node_id, 0)
 
     def _increment_active_counts(self, pair: tuple[str, str]) -> None:
         """O(1) increment after a successful LinkUp ACK."""
-        if pair not in self._actual_links or not self._holds_assigned_terminals(pair):
+        if pair not in self._actual_links:
             return
         for node_id in pair:
             self._active_count[node_id] = self._active_count.get(node_id, 0) + 1
@@ -668,7 +653,7 @@ class Dispatcher:
         """O(1) decrement after a successful LinkDown ACK."""
         if info is None:
             info = self._actual_links.get(pair)
-        if not info or not self._holds_assigned_terminals(pair):
+        if not info:
             return
         for node_id in pair:
             self._active_count[node_id] = max(0, self._active_count.get(node_id, 0) - 1)
@@ -1873,7 +1858,6 @@ class Dispatcher:
         rewired = rewired_nodes(snapshot, self._wired_sandboxes)
         links, halves = inherited_actual_links(
             snapshot,
-            interface_map=self._interface_map,
             terminal_capacities=self._terminal_capacities,
             long_delay_pairs=frozenset(self._long_delay_bounds_s),
             rewired=rewired,
@@ -2218,51 +2202,34 @@ class Dispatcher:
             for pair in result.failed_pairs
             if result.pair_results[pair].failure_class != ActuationFailureClass.AGENT_UNREACHABLE
         }
-        # An observed failure on a link no node chooses (its interfaces are fixed) cannot be
-        # held at a node and proven again: it stops dispatch.
-        fatal_pairs = {
-            pair
-            for pair, pair_result in result.pair_results.items()
-            if pair in observed
-            and (
-                pair_result.failure_class == ActuationFailureClass.FENCE
-                or not self._choosing_nodes(pair)
-            )
-        }
         if result.writer_fenced:
             await self._stop_as_fenced_writer(operation=result.operation)
-        if result.fence_failure or fatal_pairs:
-            # A fatal actuation failure has two distinct causes that demand
-            # opposite responses: the world authoritatively moved past this
-            # instance (routine session switch — fence rejections after the
-            # manifest flips, missing-node ISL failures while old pods are
-            # torn down — end quietly), or the failure happened while this
-            # instance IS the current world (a real fault — halt fatally).
+        if result.fence_failure:
+            # A Node Agent refused this Scheduler's session or generation. That
+            # has two distinct causes that demand opposite responses: the world
+            # authoritatively moved past this instance (a routine session switch
+            # after the manifest flips — end quietly), or the refusal came while
+            # this instance IS the current world (a real fault — halt fatally).
             # Consult the authority once to tell them apart; raises
             # DispatcherSuperseded when this instance is the stale party.
             await self._stop_if_superseded(operation=result.operation)
-            failed = fatal_pairs or result.failed_pairs
             details = self._actuation_details(
                 node_id=None,
                 operation=result.operation,
-                failure_class=ActuationFailureClass.FENCE
-                if result.fence_failure
-                else result.pair_results[min(failed)].failure_class,
-                affected_pairs=failed,
+                failure_class=ActuationFailureClass.FENCE,
+                affected_pairs=result.failed_pairs,
                 result=result,
                 sim_time=sim_time,
-                reason=(
-                    "a fence refusal, or a failure on a link no node chooses, cannot be held "
-                    "at one node"
-                ),
+                reason="a refused fence cannot be held at one node",
             )
             await self._halt_dispatcher(
-                reason=f"Fatal actuation failure during {result.operation}: {sorted(fatal_pairs or result.failed_pairs)}",
+                reason=f"Fatal actuation failure during {result.operation}: {sorted(result.failed_pairs)}",
                 code=SchedulerOpsCode.ACTUATION_HALTED,
                 details=details,
             )
 
-        # An observed failure on a link marks every node that chooses it.
+        # Any other observed failure is held at every node that chooses the link, and proven
+        # again there. Dispatch goes on for every other node.
         by_node: dict[str, set[tuple[str, str]]] = {}
         for pair in observed:
             for node_id in self._choosing_nodes(pair):
@@ -2634,7 +2601,7 @@ class Dispatcher:
     async def _audit_long_delay_ends(self, *, sim_time: datetime) -> None:
         """Read-only proof that every long-delay end in the link record is in the stage the
         Scheduler holds it in: its contact, admission open or stopped, its receive queue. A
-        mismatch is fatal, as every unproven ISL is."""
+        mismatch is held at the nodes that choose the link."""
         ends = {
             pair: remaining_ends(pair, info)
             for pair, info in self._actual_links.items()
@@ -2755,7 +2722,6 @@ class Dispatcher:
                 if pair not in self._desired_links:
                     _pair, info = desired_link(
                         vis,
-                        interface_map=self._interface_map,
                         terminal_interface_names=self._terminal_interface_names,
                         long_delay_pairs=self._long_delay_pairs,
                         # Events of a new epoch reach the Scheduler only after the seek that
@@ -2839,7 +2805,6 @@ class Dispatcher:
                 continue
             pair, info = desired_link(
                 link,
-                interface_map=self._interface_map,
                 terminal_interface_names=self._terminal_interface_names,
                 long_delay_pairs=self._long_delay_pairs,
                 epoch_id=snapshot.epoch_id,
@@ -2864,13 +2829,7 @@ class Dispatcher:
             if pair in self._actual_links
         }
 
-        assigned = sum(1 for info in desired.values() if info.assigned_terminals)
-        log.debug(
-            "LinkStateSnapshot seq=%d: %d links (%d on assigned terminals)",
-            snapshot.snapshot_seq,
-            len(desired),
-            assigned,
-        )
+        log.debug("LinkStateSnapshot seq=%d: %d links", snapshot.snapshot_seq, len(desired))
         return desired
 
     def stop(self) -> None:
@@ -2996,7 +2955,6 @@ class Dispatcher:
         """
         nodes: set[str] = set(self._terminal_capacities)
         for maps in (
-            self._interface_map,
             self._desired_links,
             self._actual_links,
             self._ome_view,
@@ -4042,10 +4000,10 @@ class Dispatcher:
         down_reasons: Mapping[tuple[str, str], str],
     ) -> None:
         """Move each long-delay contact one step: forced closes, stops, relocations, due closes,
-        opens and delay changes, in that order. A failure of any stage is fatal, as for every
-        ISL.
+        opens and delay changes, in that order. A failure of any stage is held at the nodes that
+        choose the link.
 
-        A pair holds its current contact in ``_actual_links``. A ground pair whose new pass uses
+        A pair holds its current contact in ``_actual_links``. A pair whose new contact uses
         other terminals keeps its earlier contact draining on its own terminals as an
         overlapping record (``_overlapping``, by pair and contact); each closes on its own."""
         stop_stage = node_agent_pb2.LINK_DOWN_STAGE_STOP_ADMISSION
@@ -4440,50 +4398,17 @@ class Dispatcher:
 
     async def _adopt_long_delay_state(self) -> None:
         """Adopt the long-delay contacts the kernel carries (``scheduler.long_delay_adoption``):
-        survey both ends of every fixed long-delay link and every access terminal of a node with
-        long-delay ground peers, keep each consistently open contact, and stop and drain every
-        other carried contact. A ground pair's older passes still draining become overlapping
+        survey every terminal of a node with long-delay peers, keep each consistently open
+        contact, and stop and drain every
+        other carried contact. A pair's older passes still draining become overlapping
         records. A survey or stop that fails refuses the start: a Scheduler that cannot see the
         kernel's contacts cannot command them."""
         when = self._current_sim_time if self._current_sim_time is not None else self._now()
         sim_iso = when.isoformat()
         adopted: list[tuple[object, tuple[str, str], ActiveLinkInfo, object]] = []
 
-        fixed = {pair for pair in self._long_delay_bounds_s if pair in self._interface_map}
-        if fixed:
-            surveyed = await survey_long_delay_ends(
-                pairs=fixed,
-                interface_map=self._interface_map,
-                locator=self._loc,
-                pool=self._pool,
-                sim_iso=sim_iso,
-                session_id=self._session_id,
-                wiring_generation=self._wiring_generation,
-                writer_epoch=self._writer_epoch,
-            )
-            unproven = sorted(fixed - set(surveyed.succeeded_pairs))
-            if unproven:
-                log.error(
-                    "Long-delay survey failed for %s: %s", unproven, surveyed.node_agent_details()
-                )
-                raise RuntimeError(f"long-delay survey failed for {unproven}; refusing to start")
-            reports = surveyed.surveys
-            for pair in sorted(fixed):
-                interfaces = self._interface_map[pair]
-                found = classify_surveyed_pair(
-                    pair,
-                    {
-                        pair[0]: reports[(pair[0], interfaces[0])],
-                        pair[1]: reports[(pair[1], interfaces[1])],
-                    },
-                )
-                if found is not None:
-                    info = adopted_link_info(pair, interfaces, found, assigned_terminals=False)
-                    adopted.append((pair, pair, info, found))
-
-        ground = {pair for pair in self._long_delay_bounds_s if pair not in self._interface_map}
-        if ground:
-            nodes = {node_id for pair in ground for node_id in pair}
+        if self._long_delay_pairs:
+            nodes = {node_id for pair in self._long_delay_pairs for node_id in pair}
             terminals = sorted(
                 (node_id, interface)
                 for node_id in nodes
@@ -4501,12 +4426,12 @@ class Dispatcher:
             unproven = sorted(set(terminals) - set(surveyed.succeeded_pairs))
             if unproven:
                 log.error(
-                    "Ground terminal survey failed for %s: %s",
+                    "Long-delay terminal survey failed for %s: %s",
                     unproven,
                     surveyed.node_agent_details(),
                 )
                 raise RuntimeError(
-                    f"ground terminal survey failed for {unproven}; refusing to start"
+                    f"long-delay terminal survey failed for {unproven}; refusing to start"
                 )
             empty = EndSurvey(
                 carried_contact_id="",
@@ -4516,7 +4441,7 @@ class Dispatcher:
             )
             by_pair: dict[tuple[str, str], list[tuple[ActiveLinkInfo, object]]] = {}
             for (pair, name), (interfaces, surveys) in ground_contacts(surveyed.surveys).items():
-                if pair not in ground:
+                if pair not in self._long_delay_pairs:
                     raise RuntimeError(
                         f"a terminal carries contact {name} of {pair}, which the session does not "
                         "class long-delay"
@@ -4524,12 +4449,7 @@ class Dispatcher:
                 found = classify_surveyed_pair(
                     pair, {node_id: surveys.get(node_id, empty) for node_id in pair}
                 )
-                info = adopted_link_info(
-                    pair,
-                    (interfaces[pair[0]], interfaces[pair[1]]),
-                    found,
-                    assigned_terminals=True,
-                )
+                info = adopted_link_info(pair, (interfaces[pair[0]], interfaces[pair[1]]), found)
                 by_pair.setdefault(pair, []).append((info, found))
             for pair, passes in sorted(by_pair.items()):
                 passes.sort(key=lambda item: (item[1].contact.epoch_id, item[1].contact.opened_at))

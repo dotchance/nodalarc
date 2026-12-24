@@ -13,9 +13,8 @@ IMPORTANT — node identity contract:
   derive node IDs from pod names. The canonical ID flows unchanged from
   the label into NATS request/reply message fields.
 
-The Scheduler uses this to:
-  1. Route BatchLinkDown/Up to the correct Node Agent (by K3s node)
-  2. Build interface_map keys using canonical node IDs
+The Scheduler uses this to route each command to the correct Node Agent (by
+K3s node).
 """
 
 from __future__ import annotations

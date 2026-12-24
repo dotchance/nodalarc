@@ -27,21 +27,10 @@ class ReconcileDiff:
         return bool(self.to_remove or self.to_add or self.to_update_latency)
 
 
-def choosing_nodes(
-    pair: tuple[str, str],
-    *,
-    fixed_pairs: Container[tuple[str, str]],
-    stating_nodes: Container[str],
-) -> tuple[str, ...]:
-    """The nodes that choose a link.
-
-    A link whose interfaces the resolver fixed has none: its topology mode fixed the pair,
-    and nothing is chosen for it. Otherwise they are the pair's nodes that state scheduling.
-    When neither states it, NodalArc chooses the link for both nodes, and both are its
-    choosing nodes.
+def choosing_nodes(pair: tuple[str, str], *, stating_nodes: Container[str]) -> tuple[str, ...]:
+    """The nodes that choose a link: the pair's nodes that state scheduling. When neither states
+    it, NodalArc chooses the link for both nodes, and both are its choosing nodes.
     """
-    if pair in fixed_pairs:
-        return ()
     stating = tuple(node_id for node_id in pair if node_id in stating_nodes)
     return stating or pair
 
@@ -55,7 +44,7 @@ class StagedChanges:
     choosing node with no new link in the pass is in neither: it has no say in the order.
     """
 
-    # Every changed pair's choosing nodes; none for a link nothing is chosen for.
+    # Every changed pair's choosing nodes.
     choosers: Mapping[tuple[str, str], tuple[str, ...]]
     # Each choosing node's new links in this pass.
     ups_of: Mapping[str, frozenset[tuple[str, str]]]

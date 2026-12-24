@@ -60,12 +60,11 @@ LONG_DELAY = ("earth-relay", "mars-relay")
 STATION = "earth-us-va-ashburn-gw1"
 OLD_PASS = (STATION, "leo-sat-p00s19")
 NEW_PASS = (STATION, "leo-sat-p00s18")
-INTERFACE_MAP = {ISL: ("isl0", "isl1"), LONG_DELAY: ("isl3", "isl0")}
 STATIONS = {STATION: 1}
 OTHER_STATION = "earth-de-frankfurt-gw1"
-# Every node with terminals OME may assign: the stations and the satellites they link to.
-TERMINALS = {STATION: 1, OTHER_STATION: 1, OLD_PASS[1]: 1, NEW_PASS[1]: 1}
 NODES = (*ISL, *LONG_DELAY, STATION, OTHER_STATION, OLD_PASS[1], NEW_PASS[1])
+# Every node of this session has terminals OME may assign.
+TERMINALS = dict.fromkeys(NODES, 2)
 # The pod sandbox each node's wiring proof names; a replaced pod gets a new one.
 SANDBOXES = {node_id: f"sandbox-{node_id}" for node_id in NODES}
 
@@ -92,9 +91,7 @@ def _snapshot(instance: str, epoch: int, links, *, generation: str = GENERATION)
 
 
 def _proven(interface_a: str, interface_b: str, netem: tuple[float, float]) -> ActiveLinkInfo:
-    info = ActiveLinkInfo(
-        interface_a, interface_b, 9.0, 9.0, assigned_terminals=False, range_km=2700.0
-    )
+    info = ActiveLinkInfo(interface_a, interface_b, 9.0, 9.0, range_km=2700.0)
     info.commanded_netem_ms = netem
     return info
 
@@ -138,7 +135,6 @@ def test_a_successor_holds_the_links_its_predecessor_proved_and_retimes_them() -
 
     taken, halves = inherited_actual_links(
         snapshot,
-        interface_map=INTERFACE_MAP,
         terminal_capacities=TERMINALS,
         long_delay_pairs=frozenset({LONG_DELAY}),
         rewired=rewired_nodes(snapshot, SANDBOXES),
@@ -151,14 +147,11 @@ def test_a_successor_holds_the_links_its_predecessor_proved_and_retimes_them() -
             proven[pair].interface_b,
         )
         assert taken[pair].commanded_netem_ms == proven[pair].commanded_netem_ms
-    assert not taken[ISL].assigned_terminals and taken[OLD_PASS].assigned_terminals
 
     # OME now wants the ISL and the station's next pass on the same terminal.
     desired = {
-        ISL: ActiveLinkInfo("isl0", "isl1", 1.25, 1.25, assigned_terminals=False, range_km=375.0),
-        NEW_PASS: ActiveLinkInfo(
-            "term0", "gnd0", 3.0, 3.0, assigned_terminals=True, range_km=900.0
-        ),
+        ISL: ActiveLinkInfo("isl0", "isl1", 1.25, 1.25, range_km=375.0),
+        NEW_PASS: ActiveLinkInfo("term0", "gnd0", 3.0, 3.0, range_km=900.0),
     }
     diff = diff_link_state(taken, desired)
     assert diff.to_remove == {OLD_PASS}
@@ -170,25 +163,13 @@ def test_a_successor_holds_the_links_its_predecessor_proved_and_retimes_them() -
 
 
 def test_a_link_record_that_is_not_this_sessions_refuses_the_start() -> None:
-    moved = _snapshot(
-        "sched-b", 5, commanded_rows({ISL: _proven("isl2", "isl1", (1.0, 1.0))}, {ISL})
-    )
-    with pytest.raises(RuntimeError, match="the session wires it on"):
-        inherited_actual_links(
-            moved,
-            interface_map=INTERFACE_MAP,
-            terminal_capacities=TERMINALS,
-            long_delay_pairs=frozenset(),
-            rewired=frozenset(),
-        )
     stranger = ("leo-sat-p00s00", "leo-sat-p07s07")
     unknown = _snapshot(
         "sched-b", 5, commanded_rows({stranger: _proven("isl2", "isl3", (1.0, 1.0))}, {stranger})
     )
-    with pytest.raises(RuntimeError, match="neither a fixed link of this session nor a link"):
+    with pytest.raises(RuntimeError, match="not a link between two nodes of this session"):
         inherited_actual_links(
             unknown,
-            interface_map=INTERFACE_MAP,
             terminal_capacities=TERMINALS,
             long_delay_pairs=frozenset(),
             rewired=frozenset(),
@@ -323,7 +304,6 @@ def test_a_station_its_predecessor_left_no_record_for_starts_unproven() -> None:
         }
     )
     scheduler = Dispatcher(
-        interface_map=INTERFACE_MAP,
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
         pod_locator=PodLocationMap(),
@@ -366,7 +346,6 @@ def test_a_station_its_predecessor_left_no_record_for_starts_unproven() -> None:
 def test_a_successor_takes_over_the_delays_its_predecessor_last_commanded() -> None:
     stream = _RetainedLinkStream({})
     predecessor = Dispatcher(
-        interface_map=INTERFACE_MAP,
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
         pod_locator=PodLocationMap(),
@@ -402,7 +381,6 @@ def test_a_successor_takes_over_the_delays_its_predecessor_last_commanded() -> N
     assert snapshot is not None
     taken, _halves = inherited_actual_links(
         snapshot,
-        interface_map=INTERFACE_MAP,
         terminal_capacities=TERMINALS,
         long_delay_pairs=frozenset(),
         rewired=frozenset(),
@@ -415,8 +393,8 @@ def test_a_successor_takes_over_the_delays_its_predecessor_last_commanded() -> N
 def test_a_link_on_a_pod_wired_anew_is_not_taken_over() -> None:
     """A pod replaced under the same wiring generation (a make upgrade that rolls the session
     images replaces every one) is wired anew from nothing, so no link the predecessor proved on it
-    is in the kernel. When only one end was replaced, an access link's other half stays where it
-    was and has to be proven down."""
+    is in the kernel. When only one end was replaced, the link's other half stays where it was and
+    has to be proven down."""
     both_replaced = (OTHER_STATION, NEW_PASS[1])
     proven = {
         ISL: _proven("isl0", "isl1", (1.2, 1.3)),
@@ -429,15 +407,15 @@ def test_a_link_on_a_pod_wired_anew_is_not_taken_over() -> None:
 
     taken, halves = inherited_actual_links(
         snapshot,
-        interface_map=INTERFACE_MAP,
         terminal_capacities=TERMINALS,
         long_delay_pairs=frozenset(),
         rewired=rewired,
     )
     assert taken == {}, "a link on a replaced pod would be retimed on interfaces that are gone"
     assert {pair: (info.interface_a, info.interface_b) for pair, info in halves.items()} == {
-        OLD_PASS: ("term0", "gnd0")
-    }, "the satellite's half of the station's pass is still in its pod"
+        ISL: ("isl0", "isl1"),
+        OLD_PASS: ("term0", "gnd0"),
+    }, "the half at the end that was not replaced is still in the kernel"
 
     footprint = {
         OLD_PASS: _proven("term0", "gnd0", (0.0, 0.0)),
@@ -448,7 +426,6 @@ def test_a_link_on_a_pod_wired_anew_is_not_taken_over() -> None:
 
 def _successor(stream: _RetainedLinkStream, wired_sandboxes: dict[str, str]) -> Dispatcher:
     scheduler = Dispatcher(
-        interface_map=INTERFACE_MAP,
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
         pod_locator=PodLocationMap(),
@@ -458,7 +435,7 @@ def _successor(stream: _RetainedLinkStream, wired_sandboxes: dict[str, str]) -> 
         writer_epoch=6,
         wired_sandboxes=wired_sandboxes,
         max_latency_age_s=1.0,
-        terminal_capacities={STATION: 1, OTHER_STATION: 1, OLD_PASS[1]: 1, NEW_PASS[1]: 1},
+        terminal_capacities=TERMINALS,
         handover_modes={STATION: "bbm", OTHER_STATION: "bbm"},
         tracked_nodes=frozenset({STATION: "bbm", OTHER_STATION: "bbm"}),
         long_delay_bounds_s={},

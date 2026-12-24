@@ -58,13 +58,15 @@ def _rates(transmit: float, receive: float) -> node_agent_pb2.TerminalRates:
 
 
 def _isl_up(**fields) -> node_agent_pb2.InterfaceUp:
+    """One end of a link between two servers."""
     base = {
         "node_id": "leo-sat-0-0",
         "interface_name": "isl0",
         "peer_node_id": "leo-sat-0-1",
         "peer_interface_name": "isl1",
-        "link_type": node_agent_pb2.LINK_TYPE_FIXED,
-        "locality": node_agent_pb2.LOCALITY_LOCAL,
+        "locality": node_agent_pb2.LOCALITY_CROSS_NODE,
+        "remote_node_ip": "10.0.0.2",
+        "vni": 4242,
         "latency_ms": 4.0,
         "rates": _rates(2000.0, 2000.0),
         "stage": node_agent_pb2.LINK_UP_STAGE_OPEN,
@@ -79,7 +81,6 @@ def _local_ground_up(**fields) -> node_agent_pb2.InterfaceUp:
         "interface_name": "term0",
         "peer_node_id": "geo-tdrs-0",
         "peer_interface_name": "gnd0",
-        "link_type": node_agent_pb2.LINK_TYPE_ASSIGNED,
         "locality": node_agent_pb2.LOCALITY_LOCAL,
         "latency_ms": 120.0,
         "rates": _rates(600.0, 50.0),
@@ -150,8 +151,8 @@ def test_a_long_delay_delay_update_carries_its_peers_rates() -> None:
         node_id="earth-relay-geo",
         interface_name="isl0",
         latency_ms=846_096.0,
-        link_type=node_agent_pb2.LINK_TYPE_FIXED,
         rates=_rates(15.0, 15.0),
+        peer_node_id="mars-relays-mto",
         contact_id="1@2027-07-19T10:50:00.000000Z",
         receive_latency_ms=846_212.0,
     )
@@ -169,8 +170,8 @@ def test_a_long_delay_delay_update_carries_its_peers_rates() -> None:
                 node_id="leo-sat-p00s01",
                 interface_name="isl0",
                 latency_ms=4.0,
-                link_type=node_agent_pb2.LINK_TYPE_FIXED,
                 rates=_rates(15.0, 15.0),
+                peer_node_id="leo-sat-p00s02",
                 peer_rates=_rates(15.0, 15.0),
             )
         ],
@@ -194,7 +195,6 @@ def _inventory_entry(**fields) -> node_agent_pb2.KernelInventoryEntry:
         "interface_name": "term0",
         "peer_node_id": "geo-tdrs-0",
         "peer_interface_name": "gnd0",
-        "link_type": node_agent_pb2.LINK_TYPE_ASSIGNED,
         "locality": node_agent_pb2.LOCALITY_LOCAL,
     }
     base.update(fields)
@@ -233,7 +233,7 @@ def _set_latency_request(rates: node_agent_pb2.TerminalRates | None):
         node_id="leo-sat-0-0",
         interface_name="isl0",
         latency_ms=4.0,
-        link_type=node_agent_pb2.LINK_TYPE_FIXED,
+        peer_node_id="leo-sat-0-1",
     )
     if rates is not None:
         entry.rates.CopyFrom(rates)
@@ -379,12 +379,6 @@ def test_no_command_is_admitted_before_the_lease_was_observed() -> None:
 # peer_latency_ms (>= 0); every other entry wires one end and must leave it at zero.
 
 
-def _isl_cross_node_up(**fields) -> node_agent_pb2.InterfaceUp:
-    return _isl_up(
-        locality=node_agent_pb2.LOCALITY_CROSS_NODE, remote_node_ip="10.0.0.2", vni=4242, **fields
-    )
-
-
 def _cross_node_ground_up(**fields) -> node_agent_pb2.InterfaceUp:
     entry = _local_ground_up(
         locality=node_agent_pb2.LOCALITY_CROSS_NODE, remote_node_ip="10.0.0.2", vni=4242, **fields
@@ -431,11 +425,10 @@ def _check_peer_delay(validate, request, *, local_ground: bool, peer_latency_ms:
     ("make_entry", "local_ground"),
     [
         (_isl_up, False),
-        (_isl_cross_node_up, False),
         (_local_ground_up, True),
         (_cross_node_ground_up, False),
     ],
-    ids=["isl-local", "isl-cross-node", "ground-local", "ground-cross-node"],
+    ids=["isl-cross-node", "ground-local", "ground-cross-node"],
 )
 def test_link_up_admits_a_peer_delay_only_on_a_local_ground_entry(
     make_entry, local_ground, peer_latency_ms

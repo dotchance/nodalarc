@@ -68,13 +68,18 @@ def _in_namespace(pid: int, fn: Callable):
 
 ### BatchLinkUp (LOCAL)
 
-1. Bring host-side veth admin UP -> carrier arrives on pod-side interface
-2. Shape the pod-side interface's egress: an HTB class at the terminal's
+Every link is made the same way, whatever nodes it joins. The wiring pass
+creates each terminal's pod interface and its host-side veth once; a LinkUp
+joins two of them.
+
+1. Bring both host-side veths admin UP -> carrier arrives on each pod-side
+   interface
+2. Join the two host-side veths with tc mirred redirects, one per direction
+3. Shape each pod-side interface's egress: an HTB class at the terminal's
    transmit rate with a netem child carrying the link delay
-3. Shape the host-side veth that feeds the pod-side interface at the
+4. Shape the host-side veth that feeds each pod-side interface at the
    terminal's receive rate (HTB class, no delay)
-4. For ground links: attach to ground bridge via tc mirred redirect
-5. For a long-delay link (an `isl_interfaces` entry with `static_neighbors`):
+5. For a long-delay link (a peer in the node's `long_delay_access_peers`):
    install a permanent neighbor entry for each listed peer address at the
    peer interface's MAC address, and prove both those entries and this end's
    own MAC address. Address resolution cannot complete across a light-minute
@@ -86,7 +91,7 @@ def _in_namespace(pid: int, fn: Callable):
 Each end of a link is shaped from its own terminal. A terminal that transmits
 at 2 Mbit/s and receives at 100 Mbit/s keeps those two rates regardless of the
 terminal at the other end. The `rates` field of each `InterfaceUp` entry
-carries them; a LOCAL ground entry wires both ends and also carries
+carries them; a LOCAL entry wires both ends and also carries
 `peer_rates`. A long-delay end's receive queue delays what its peer sends, so
 every long-delay `InterfaceUp`, `LatencyEntry` and `KernelInventoryEntry` also
 carries the peer terminal's `peer_rates`, and the queue's packet limit follows
@@ -107,24 +112,20 @@ ports for the same reason.
 
 ### BatchLinkUp (CROSS_NODE)
 
-ISL and ground links use different CROSS_NODE paths:
-
-- **ISL:** create a VXLAN interface, create a host/pod veth pair, redirect VXLAN
-  to the veth host end with tc mirred, move the pod end into the target
-  namespace, give it its link MAC address, bring it UP, then apply shaping
-  (and, on a long-delay link, its static neighbors).
-- **Ground:** attach a VXLAN interface to the already-wired local host-side
-  ground interface with tc mirred, shape the local terminal endpoint (transmit
-  on the pod interface, receive on its host-side veth), and verify VXLAN,
-  mirred, and qdisc state before ACK.
+Each server makes its own end: attach a VXLAN interface to the terminal's
+already-wired host-side veth with tc mirred, shape the terminal (transmit on
+the pod interface, receive on its host-side veth), and verify VXLAN, mirred,
+and qdisc state before ACK.
 
 ### BatchLinkDown
 
-1. Bring host-side veth admin DOWN -> carrier drops on pod-side
-2. For VXLAN links: remove VXLAN interface and host-side veth
-3. For ground links: remove tc mirred redirect rules and bring the satellite
-   pod-side `gndX` DOWN; the ground-node pod interface remains
-   carrier-driven by the host-side veth
+1. Remove the tc mirred redirects
+2. Bring a satellite's pod-side interface DOWN; a ground node's stays as its
+   router left it
+3. Bring each host-side veth admin DOWN -> carrier drops on the pod side
+4. For a link between two servers: remove the VXLAN interface
+
+The pod interfaces and the host-side veths stay; the next LinkUp uses them.
 
 ### SetLatency
 

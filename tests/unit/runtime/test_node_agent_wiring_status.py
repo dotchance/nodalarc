@@ -21,7 +21,6 @@ def _manifest() -> WiringManifest:
                     "plane": 0,
                     "slot": 0,
                     "sysctls": {"net.ipv6.conf.all.forwarding": "1"},
-                    "isl_interfaces": [],
                     "gnd_interfaces": [],
                     "long_delay_access_peers": {},
                     "mpls_enable": True,
@@ -89,8 +88,6 @@ def _handle(node_id: str, *, pod_uid: str):
         pid=4242,
         netns_id="4026532100",
         mpls_enable=False,
-        static_neighbors=(),
-        long_delay_interfaces=frozenset(),
         long_delay_access_peers=(),
         terminal_admin_follows_link=True,
     )

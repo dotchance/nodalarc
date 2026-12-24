@@ -135,14 +135,6 @@ def _require_nonempty(value: str, field: str) -> None:
         )
 
 
-def _validate_link_type(value: int) -> None:
-    if value == node_agent_pb2.LINK_TYPE_UNSPECIFIED:
-        raise CommandContractError(
-            node_agent_pb2.NODE_AGENT_INVALID_FIELD,
-            "link_type must not be LINK_TYPE_UNSPECIFIED",
-        )
-
-
 def _validate_locality(value: int) -> None:
     if value == node_agent_pb2.LOCALITY_UNSPECIFIED:
         raise CommandContractError(
@@ -154,7 +146,6 @@ def _validate_locality(value: int) -> None:
 def _validate_common_interface(iface, *, operation: str) -> None:
     _require_nonempty(iface.node_id, "node_id")
     _require_nonempty(iface.interface_name, "interface_name")
-    _validate_link_type(iface.link_type)
     _validate_locality(iface.locality)
 
     # Every entry names both ends of its link: its own and its peer's.
@@ -187,17 +178,13 @@ def _validate_rates_field(entry, field: str, *, operation: str) -> None:
 
 
 def _wires_both_ends(entry) -> bool:
-    """A LOCAL ASSIGNED entry of a local pass wires both ends in one operation. An entry naming a
-    contact is one end of a long-delay pass, whose ends stage on their own in both localities."""
-    return (
-        entry.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED
-        and entry.locality == node_agent_pb2.LOCALITY_LOCAL
-        and not getattr(entry, "contact_id", "")
-    )
+    """A LOCAL entry wires both ends in one operation. An entry naming a contact is one end of a
+    long-delay link, whose ends stage on their own in both localities."""
+    return entry.locality == node_agent_pb2.LOCALITY_LOCAL and not getattr(entry, "contact_id", "")
 
 
 def _validate_peer_rates(entry, *, operation: str, wires_both_ends: bool) -> None:
-    """A LOCAL ASSIGNED entry of a local pass wires both ends in one operation
+    """A LOCAL entry of a link that is not long-delay wires both ends in one operation
     (``wires_both_ends``). A long-delay end (an entry naming a contact) sizes its receive-side
     queue from the peer terminal's transmit rate. Both carry the peer terminal's ``peer_rates``;
     every other entry carries none."""
@@ -219,7 +206,7 @@ def _validate_terminal_rates(entry, *, operation: str) -> None:
 
 
 def _validate_peer_latency(entry, *, operation: str) -> None:
-    """A LOCAL ASSIGNED entry of a local pass wires both ends and carries the peer end's egress
+    """A LOCAL entry of a link that is not long-delay wires both ends and carries the peer end's egress
     delay; every other entry wires one end and carries none."""
     local_pass = _wires_both_ends(entry)
     if local_pass and entry.peer_latency_ms < 0:
@@ -278,7 +265,6 @@ def validate_set_latency_request(request, *, fence: RuntimeFence) -> None:
     for entry in request.entries:
         _require_nonempty(entry.node_id, "node_id")
         _require_nonempty(entry.interface_name, "interface_name")
-        _validate_link_type(entry.link_type)
         if entry.latency_ms < 0:
             raise CommandContractError(
                 node_agent_pb2.NODE_AGENT_INVALID_FIELD,
@@ -286,22 +272,20 @@ def validate_set_latency_request(request, *, fence: RuntimeFence) -> None:
             )
         _validate_rates_field(entry, "rates", operation=KIND_SET_LATENCY)
         _validate_peer_rates(entry, operation=KIND_SET_LATENCY, wires_both_ends=False)
-        if entry.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED:
-            # Whether an assigned terminal's end is long-delay is a fact of the pass's peer.
-            _require_nonempty(entry.peer_node_id, "peer_node_id")
+        # Whether an end is long-delay is a fact of its peer.
+        _require_nonempty(entry.peer_node_id, "peer_node_id")
 
 
 def _validate_long_delay_inventory(request) -> None:
-    """A KernelInventory request naming no node audits long-delay ends, fixed or assigned: each
+    """A KernelInventory request naming no node audits long-delay ends: each
     entry names one end, the contact it must carry, and when up the received delay, its rates
     and whether its admission must be stopped."""
     for entry in request.entries:
         _require_nonempty(entry.node_id, "node_id")
         _require_nonempty(entry.interface_name, "interface_name")
         _validate_locality(entry.locality)
-        if entry.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED and not entry.survey:
-            # A long-delay pass end, audited like a fixed long-delay end. A survey of an
-            # assigned terminal names the end only: the peer is what the survey reports.
+        if not entry.survey:
+            # A survey names the end only: the peer is what the survey reports.
             _require_nonempty(entry.peer_node_id, "peer_node_id")
             _require_nonempty(entry.peer_interface_name, "peer_interface_name")
         if entry.locality == node_agent_pb2.LOCALITY_CROSS_NODE and entry.vni <= 0:
@@ -330,13 +314,7 @@ def validate_kernel_inventory_request(request, *, fence: RuntimeFence) -> None:
     for entry in request.entries:
         _require_nonempty(entry.node_id, "node_id")
         _require_nonempty(entry.interface_name, "interface_name")
-        _validate_link_type(entry.link_type)
         _validate_locality(entry.locality)
-        if entry.link_type != node_agent_pb2.LINK_TYPE_ASSIGNED:
-            raise CommandContractError(
-                node_agent_pb2.NODE_AGENT_INVALID_FIELD,
-                "KernelInventory of a node's passes supports ASSIGNED entries only",
-            )
         _require_nonempty(entry.peer_node_id, "peer_node_id")
         _require_nonempty(entry.peer_interface_name, "peer_interface_name")
         if request.node_id not in (entry.node_id, entry.peer_node_id):

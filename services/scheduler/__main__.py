@@ -131,7 +131,7 @@ def _scheduler_terminal_maps(
     tracked_nodes = frozenset(
         node_id
         for candidate in resolved.link_candidates
-        for node_id in choosing_nodes(candidate.pair, fixed_pairs=(), stating_nodes=handover_modes)
+        for node_id in choosing_nodes(candidate.pair, stating_nodes=handover_modes)
     )
     return terminal_capacities, handover_modes, tracked_nodes
 
@@ -530,10 +530,8 @@ def _run_scheduler() -> None:
     # A loaded Scheduler is not ready until it holds the writer lease: a
     # standby dispatches nothing.
     runtime_health.mark_loaded(runtime_config, waiting_for=f"the session writer lease {LEASE_NAME}")
-    interface_map: dict[tuple[str, str], tuple[str, str]] = {}
     terminal_interface_names = resolved.terminal_interface_names()
     interface_rates = resolved.interface_terminal_rates()
-    log.debug("Interface map: %d link pairs", len(interface_map))
     session_id = require_resolved_session_run_id(resolved)
     expected_nodes = set(resolved.node_ids())
 
@@ -592,10 +590,9 @@ def _run_scheduler() -> None:
 
     set_session(session_id)
     log.info(
-        "Scheduler starting [build=%s, session_id=%s, link_pairs=%d, nodes=%d]",
+        "Scheduler starting [build=%s, session_id=%s, nodes=%d]",
         os.environ.get("NODAL_BUILD", "dev"),
         session_id,
-        len(interface_map),
         len(loc.node_ids),
     )
 
@@ -608,7 +605,6 @@ def _run_scheduler() -> None:
 
     def _build_dispatcher(writer_epoch: int) -> Dispatcher:
         return Dispatcher(
-            interface_map=interface_map,
             terminal_interface_names=terminal_interface_names,
             interface_rates=interface_rates,
             pod_locator=loc,

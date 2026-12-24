@@ -5,10 +5,9 @@
 
 import pytest
 from nodalarc.runtime_naming import (
-    isl_host_name,
     terminal_host_name,
     validate_runtime_node_id,
-    vxlan_host_ifnames,
+    vxlan_tunnel_name,
 )
 from nodalarc.vxlan import VNI_MAX, VNI_MIN
 
@@ -16,8 +15,8 @@ from nodalarc.vxlan import VNI_MAX, VNI_MIN
 def test_host_interface_names_are_bounded_and_terminal_distinct():
     node_id = "space-sat-p00s00"
     names = {
-        isl_host_name(node_id, 0),
-        isl_host_name(node_id, 1),
+        terminal_host_name(node_id, "isl0"),
+        terminal_host_name(node_id, "isl1"),
         terminal_host_name(node_id, "gnd0"),
         terminal_host_name(node_id, "gnd1"),
         terminal_host_name("ground-gs-denver", "term0"),
@@ -34,18 +33,16 @@ def test_runtime_node_id_rejects_kubernetes_unsafe_values():
         validate_runtime_node_id("n" * 64)
 
 
-def test_vxlan_host_names_are_distinct_over_the_whole_vni_space():
-    low = vxlan_host_ifnames(1)
-    folded = vxlan_host_ifnames(100000)  # shared names with VNI 1 under the retired rule
-    top = vxlan_host_ifnames(VNI_MAX)
+def test_vxlan_tunnel_names_are_distinct_over_the_whole_vni_space():
+    # VNI 100000 shared a name with VNI 1 under the retired rule.
+    names = [vxlan_tunnel_name(vni) for vni in (1, 100000, VNI_MAX)]
 
-    assert low == ("vx000001", "vh000001", "vp000001")
-    assert len({*low, *folded, *top}) == 9
-    assert all(len(name) <= 15 for name in (*low, *folded, *top))
-    assert low.tunnel == "vx000001" and low.host_veth == "vh000001" and low.pod_veth == "vp000001"
+    assert names[0] == "vx000001"
+    assert len(set(names)) == 3
+    assert all(len(name) <= 15 for name in names)
 
 
 @pytest.mark.parametrize("vni", [0, VNI_MIN - 1, VNI_MAX + 1, True, "7", 1.0])
-def test_vxlan_host_names_refuse_values_outside_the_vni_space(vni):
+def test_vxlan_tunnel_names_refuse_values_outside_the_vni_space(vni):
     with pytest.raises((ValueError, TypeError)):
-        vxlan_host_ifnames(vni)
+        vxlan_tunnel_name(vni)

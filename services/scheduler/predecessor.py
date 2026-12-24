@@ -17,10 +17,9 @@ then was wired from nothing, under the same session and wiring generation. That 
 server of one replaced pod, because a pass rewires its whole server: those pods keep their
 sandboxes and lose their links. What the record says about such a pod is not in the kernel, so
 the successor takes over only what its own wiring gate still proves. A link with both ends on
-rewired pods is gone. A link with one end on a rewired pod left its other half where it was: the
-half of a link a node chooses becomes that node's stale footprint and the node starts unproven; a
-fixed link is left out, and the first reconcile brings it up as a Scheduler with no predecessor
-does.
+rewired pods is gone. A link with one end on a rewired pod left its other half where it was: that
+half becomes the stale footprint of each node that chooses the link, and those nodes start
+unproven.
 
 Rejected alternative: survey the kernel with KernelInventory and build ``_actual_links`` from what
 it finds. KernelInventory is the referee that compares the kernel with the Scheduler's record. A
@@ -192,24 +191,21 @@ def predecessor_node_records(
 def inherited_actual_links(
     snapshot: ActualLinkSnapshot,
     *,
-    interface_map: Mapping[LinkPair, tuple[str, str]],
     terminal_capacities: Mapping[str, int],
     long_delay_pairs: frozenset[LinkPair],
     rewired: frozenset[str],
 ) -> tuple[dict[LinkPair, ActiveLinkInfo], dict[LinkPair, ActiveLinkInfo]]:
     """The predecessor's proven links as this Scheduler's record of them, and the halves of
-    links with assigned terminals that a rewired pod left at the other end.
+    links that a rewired pod left at the other end.
 
     Each record holds the delays the kernel was commanded and no OME range: OME's geometry for
     the link is unknown until its next snapshot, so the first reconcile retimes every inherited
-    link it still wants, as it retimes an adopted long-delay contact. A fixed link sits on the
-    interfaces the session's map gives it, every other link on terminals OME assigned at two
-    nodes that have such terminals; a link that fits neither is not this session's and refuses
+    link it still wants, as it retimes an adopted long-delay contact. A link sits on terminals
+    OME assigned at two nodes that have terminals; any other is not this session's and refuses
     the start. Long-delay links are left out:
     their contacts live in the kernel, and the long-delay adoption surveys them there. A link
     with an end on a rewired pod is not in the kernel (see the module docstring); when only one
-    end of a link with assigned terminals was rewired, the other half comes back as a stale
-    footprint row.
+    end was rewired, the other half comes back as a stale footprint row.
     """
     links: dict[LinkPair, ActiveLinkInfo] = {}
     stale: dict[LinkPair, ActiveLinkInfo] = {}
@@ -218,26 +214,14 @@ def inherited_actual_links(
         if pair in long_delay_pairs:
             continue
         interfaces = (row.interfaces[0], row.interfaces[1])
-        if pair in interface_map:
-            if interface_map[pair] != interfaces:
-                raise RuntimeError(
-                    f"Scheduler {snapshot.scheduler_instance_id} proved {pair} up on {interfaces}; "
-                    f"the session wires it on {interface_map[pair]}"
-                )
-            assigned_terminals = False
-        elif all(node_id in terminal_capacities for node_id in pair):
-            assigned_terminals = True
-        else:
+        if not all(node_id in terminal_capacities for node_id in pair):
             raise RuntimeError(
-                f"Scheduler {snapshot.scheduler_instance_id} proved {pair} up; it is neither a "
-                "fixed link of this session nor a link between two nodes with terminals OME "
-                "assigns"
+                f"Scheduler {snapshot.scheduler_instance_id} proved {pair} up; it is not a link "
+                "between two nodes of this session that have terminals"
             )
         ends_rewired = len(set(pair) & rewired)
-        if ends_rewired == 1 and assigned_terminals:
-            stale[pair] = ActiveLinkInfo(
-                interfaces[0], interfaces[1], 0.0, 0.0, assigned_terminals=True
-            )
+        if ends_rewired == 1:
+            stale[pair] = ActiveLinkInfo(interfaces[0], interfaces[1], 0.0, 0.0)
         if ends_rewired:
             continue
         netem = (row.netem_ms[0], row.netem_ms[1])
@@ -246,7 +230,6 @@ def inherited_actual_links(
             interfaces[1],
             netem[0],
             netem[1],
-            assigned_terminals=assigned_terminals,
             commanded_netem_ms=netem,
         )
     return links, stale
@@ -269,9 +252,7 @@ def inherited_node_state(
     if state == ActuationState.CLEAN:
         return NodeActuationState(node_id=node_id), {}
     stale = {
-        (row.pair[0], row.pair[1]): ActiveLinkInfo(
-            row.interfaces[0], row.interfaces[1], 0.0, 0.0, assigned_terminals=True
-        )
+        (row.pair[0], row.pair[1]): ActiveLinkInfo(row.interfaces[0], row.interfaces[1], 0.0, 0.0)
         for row in details.stale_links
     }
     return (

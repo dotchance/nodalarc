@@ -35,7 +35,6 @@ def _manifest_dict() -> dict:
                 "node_type": "satellite",
                 "host": "node02",
                 "sysctls": {"net.ipv4.ip_forward": "1"},
-                "isl_interfaces": [],
                 "gnd_interfaces": [],
                 "long_delay_access_peers": {},
                 "mpls_enable": True,

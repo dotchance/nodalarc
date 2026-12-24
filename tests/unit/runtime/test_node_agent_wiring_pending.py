@@ -28,7 +28,6 @@ def _manifest(hosts: dict[str, str], mpls: frozenset[str] = frozenset()) -> Wiri
             "node_type": "satellite",
             "host": host,
             "sysctls": {"net.ipv4.ip_forward": "1"},
-            "isl_interfaces": [],
             "gnd_interfaces": [],
             "long_delay_access_peers": {},
             "mpls_enable": node_id in mpls,

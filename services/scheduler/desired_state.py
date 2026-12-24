@@ -22,7 +22,7 @@ from nodalarc.models.link_state import AdminState, CarrierState, LinkState, cont
 
 @dataclass(frozen=True, slots=True)
 class Contact:
-    """One contact of a fixed long-delay link, as OME names it: the epoch of the authority that
+    """One contact of a long-delay link, as OME names it: the epoch of the authority that
     opened it and the sim time it opened."""
 
     epoch_id: int
@@ -114,7 +114,6 @@ class ActiveLinkInfo:
         "latency_a_to_b_ms",
         "latency_b_to_a_ms",
         "commanded_netem_ms",
-        "assigned_terminals",
         "range_km",
         "authority_sim_time",
         "authority_source",
@@ -135,7 +134,6 @@ class ActiveLinkInfo:
         latency_a_to_b_ms: float,
         latency_b_to_a_ms: float,
         *,
-        assigned_terminals: bool,
         range_km: float | None = None,
         authority_sim_time: datetime | None = None,
         authority_source: str | None = None,
@@ -154,15 +152,11 @@ class ActiveLinkInfo:
         # against a live recomputation - compensation inputs drift between
         # dispatch and proof, and that drift is not kernel divergence.
         self.commanded_netem_ms = commanded_netem_ms
-        # Whether OME assigned the link's terminals when it scheduled the link. False for a
-        # link on interfaces the resolver fixed. The Node Agent has one actuation path for
-        # each kind.
-        self.assigned_terminals = assigned_terminals
         self.range_km = range_km
         self.authority_sim_time = authority_sim_time
         self.authority_source = authority_source
         self.authority_sequence = authority_sequence
-        # The contact on a fixed long-delay link (OME names it); None on a local link.
+        # The contact of a long-delay link (OME names it); None on any other link.
         self.contact = contact
         # Set on an actual long-delay link once both transmitters proved admission stopped;
         # cleared when the link record goes (last end closed) or the pair reopens.
@@ -225,7 +219,7 @@ def _contact(
     epoch_id: int,
     source: str,
 ) -> Contact | None:
-    """The contact of an up link: OME names one on every fixed long-delay link and on no other.
+    """The contact of an up link: OME names one on every long-delay link and on no other.
     A disagreement between OME and the resolver's class stops dispatch."""
     if pair in long_delay_pairs:
         if opened_at is None:
@@ -252,32 +246,23 @@ def link_interfaces(
     *,
     terminal_index_a: int | None,
     terminal_index_b: int | None,
-    interface_map: Mapping[tuple[str, str], tuple[str, str]],
     terminal_interface_names: Mapping[str, Mapping[int, str]],
     source: str,
 ) -> tuple[str, str]:
     """The pod interface at each end of an up link, in pair order.
 
     OME names the terminal it assigned a link at each node by index, and the interface is
-    the one the resolved session gives that node's index. A link whose interfaces the
-    resolver fixed carries no index and takes them from the resolved session's fixed map.
+    the one the resolved session gives that node's index.
     No name is built from a pattern here: the resolver owns interface names. Rejected
     alternative: build ``term{n}`` and ``gnd{n}`` from the index and a ground-station test,
     which tied the Scheduler to one ground station and one satellite per link.
     """
-    if (terminal_index_a is None) != (terminal_index_b is None):
-        raise ValueError(
-            f"{source} for {pair} names a terminal at one end only: "
-            f"terminal_index_a={terminal_index_a!r}, terminal_index_b={terminal_index_b!r}"
-        )
     if terminal_index_a is None or terminal_index_b is None:
-        fixed = interface_map.get(pair)
-        if fixed is None:
-            raise ValueError(
-                f"{source} for {pair} names no terminals and the resolved session fixes no "
-                "interfaces for the pair; refusing to dispatch an unmapped link"
-            )
-        return fixed
+        raise ValueError(
+            f"{source} for {pair} does not name a terminal at both ends: "
+            f"terminal_index_a={terminal_index_a!r}, terminal_index_b={terminal_index_b!r}; "
+            "refusing to dispatch an unmapped link"
+        )
     names: list[str] = []
     for node_id, index in zip(pair, (terminal_index_a, terminal_index_b), strict=True):
         name = terminal_interface_names.get(node_id, {}).get(index)
@@ -307,7 +292,6 @@ def snapshot_row_is_up(link: LinkState, *, snapshot_sim_time: datetime) -> bool:
 def desired_link(
     source: VisibilityEvent | LinkState,
     *,
-    interface_map: Mapping[tuple[str, str], tuple[str, str]],
     terminal_interface_names: Mapping[str, Mapping[int, str]],
     long_delay_pairs: frozenset[tuple[str, str]],
     epoch_id: int,
@@ -335,7 +319,6 @@ def desired_link(
         pair,
         terminal_index_a=source.terminal_index_a,
         terminal_index_b=source.terminal_index_b,
-        interface_map=interface_map,
         terminal_interface_names=terminal_interface_names,
         source=label,
     )
@@ -344,7 +327,6 @@ def desired_link(
         interface_b=interface_b,
         latency_a_to_b_ms=a_to_b,
         latency_b_to_a_ms=b_to_a,
-        assigned_terminals=source.terminal_index_a is not None,
         range_km=range_km,
         authority_sim_time=authority_sim_time,
         authority_source=authority_source,

@@ -60,16 +60,6 @@ def _ack_key(agent_addr: str, iface_msg) -> InterfaceAck:
     return (agent_addr, iface_msg.node_id, iface_msg.interface_name)
 
 
-def link_type_of(info: ActiveLinkInfo) -> int:
-    """The Node Agent mechanism a link runs on: terminal interfaces OME assigned for one pass,
-    or interfaces the session fixed to each other."""
-    return (
-        node_agent_pb2.LINK_TYPE_ASSIGNED
-        if info.assigned_terminals
-        else node_agent_pb2.LINK_TYPE_FIXED
-    )
-
-
 def link_ends(pair: LinkPair, info: ActiveLinkInfo) -> tuple[tuple[str, str, str, str], ...]:
     """Each end of a link as (node, interface, peer node, peer interface), in pair order."""
     node_a, node_b = pair
@@ -80,14 +70,10 @@ def link_ends(pair: LinkPair, info: ActiveLinkInfo) -> tuple[tuple[str, str, str
 
 
 def wires_both_ends(info: ActiveLinkInfo, locality: int) -> bool:
-    """Whether one Node Agent entry acts on both ends of a link: a local pass between two
-    assigned terminals on one server. The one agent that hosts both pods joins the two host
-    ports in one operation. Every other link is commanded end by end."""
-    return (
-        info.assigned_terminals
-        and info.contact is None
-        and locality == node_agent_pb2.LOCALITY_LOCAL
-    )
+    """Whether one Node Agent entry acts on both ends of a link: both pods on one server and no
+    long delay. The one agent that hosts both pods joins the two host ports in one operation.
+    Every other link is commanded end by end."""
+    return info.contact is None and locality == node_agent_pb2.LOCALITY_LOCAL
 
 
 def build_link_down_batch_plan(
@@ -144,7 +130,6 @@ def build_link_down_batch_plan(
             iface_msg = node_agent_pb2.InterfaceDown(
                 node_id=nid,
                 interface_name=ifname,
-                link_type=link_type_of(info),
                 locality=locality,
                 vni=vni,
                 remote_node_ip=locator.node_ip(locator.k3s_node(peer_nid)) if cross else "",
@@ -242,7 +227,6 @@ def build_link_up_batch_plan(
             iface_msg = node_agent_pb2.InterfaceUp(
                 node_id=nid,
                 interface_name=ifname,
-                link_type=link_type_of(info),
                 latency_ms=egress_ms(pair, nid, netem),
                 rates=terminal_rates_message(interface_rates, nid, ifname),
                 locality=locality,
@@ -253,7 +237,7 @@ def build_link_up_batch_plan(
                 stage=stage,
             )
             if info.contact is not None:
-                # A long-delay end, fixed or assigned, stages on its own in both localities. It
+                # A long-delay end stages on its own in both localities. It
                 # holds the delay queue of the direction it receives: the one its peer
                 # transmits. The peer's transmit rate sizes that queue.
                 iface_msg.contact_id = info.contact.contact_id

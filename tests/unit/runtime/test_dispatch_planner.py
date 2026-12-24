@@ -22,7 +22,6 @@ def _info(
         "isl1",
         latency,
         latency if b_to_a is None else b_to_a,
-        assigned_terminals=False,
         range_km=range_km,
     )
 
@@ -46,9 +45,7 @@ def test_diff_link_state_classifies_add_remove_and_latency_update():
 
 
 def _on(interface_a: str, interface_b: str, latency: float = 3.0) -> ActiveLinkInfo:
-    return ActiveLinkInfo(
-        interface_a, interface_b, latency, latency, assigned_terminals=True, range_km=1000.0
-    )
+    return ActiveLinkInfo(interface_a, interface_b, latency, latency, range_km=1000.0)
 
 
 def test_a_link_ome_keeps_on_other_terminals_goes_down_and_comes_up() -> None:
@@ -124,15 +121,12 @@ def test_jitter_within_tolerance_in_one_direction_alone_is_no_change(direction, 
     assert not diff.has_changes
 
 
-def _stage(to_remove, to_add, *, capacities, active, stating=("gs-a",), fixed=(), forced=()):
-    """Stage one pass. ``stating`` are the nodes that state scheduling and ``fixed`` the links
-    whose interfaces the resolver fixed."""
+def _stage(to_remove, to_add, *, capacities, active, stating=("gs-a",), forced=()):
+    """Stage one pass. ``stating`` are the nodes that state scheduling."""
     return stage_changes(
         to_remove=set(to_remove),
         to_add=set(to_add),
-        choosers=lambda pair: choosing_nodes(
-            pair, fixed_pairs=frozenset(fixed), stating_nodes=frozenset(stating)
-        ),
+        choosers=lambda pair: choosing_nodes(pair, stating_nodes=frozenset(stating)),
         terminal_capacities=capacities,
         active_count=active,
         forced_break_pairs=frozenset(forced),
@@ -199,17 +193,6 @@ def test_one_forced_pair_makes_its_choosing_node_break_first():
     assert plan.breaking == {"gs-a"}
     assert plan.down_goes_first(OLD)
     assert plan.up_follows_downs(NEW)
-
-
-def test_a_link_nothing_is_chosen_for_goes_down_first_and_up_with_the_ups():
-    down = ("sat-a", "sat-b")
-    up = ("sat-c", "sat-d")
-    plan = _stage({down}, {up}, capacities={"gs-a": 1}, active={}, fixed={down, up})
-
-    assert plan.choosers == {down: (), up: ()}
-    assert plan.making == set() and plan.breaking == set()
-    assert plan.down_goes_first(down)
-    assert not plan.up_follows_downs(up)
 
 
 def test_a_node_nodalarc_chooses_for_makes_before_it_breaks_when_it_has_a_spare_terminal():

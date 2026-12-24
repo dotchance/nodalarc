@@ -48,8 +48,6 @@ def _handles(pids):
             pid=pid,
             netns_id=netns_identity(pid) or "0",
             mpls_enable=False,
-            static_neighbors=(),
-            long_delay_interfaces=frozenset(),
             long_delay_access_peers=(),
             terminal_admin_follows_link=True,
         )
@@ -104,7 +102,6 @@ def test_unspecified_enum_is_rejected_through_full_dispatch_path() -> None:
             node_agent_pb2.InterfaceUp(
                 node_id="sat-a",
                 interface_name="isl0",
-                locality=node_agent_pb2.LOCALITY_LOCAL,
                 latency_ms=1.0,
                 rates=node_agent_pb2.TerminalRates(transmit_mbps=1000.0, receive_mbps=1000.0),
                 peer_node_id="sat-b",
@@ -121,7 +118,7 @@ def test_unspecified_enum_is_rejected_through_full_dispatch_path() -> None:
 
     assert response.success is False
     assert response.error_code == node_agent_pb2.NODE_AGENT_INVALID_FIELD
-    assert "LINK_TYPE_UNSPECIFIED" in response.error_message
+    assert "LOCALITY_UNSPECIFIED" in response.error_message
 
 
 def test_valid_set_latency_request_dispatches_to_handler() -> None:

@@ -359,9 +359,8 @@ def _static_neighbors(peer: ResolvedNode) -> list[str]:
 
 
 def _long_delay_access_peers_by_node(resolved: ResolvedSession) -> dict[str, dict[str, list[str]]]:
-    """For each node, the peers it can reach over a long-delay link on terminals assigned per
-    pass and the addresses to pin for each: the same loopbacks a fixed long-delay link pins, at
-    each LinkUp."""
+    """For each node, the peers it can reach over a long-delay link and the peer loopbacks it
+    pins at each LinkUp to that peer."""
     nodes = {node.node_id: node for node in resolved.nodes}
     by_node: dict[str, dict[str, list[str]]] = {}
     for candidate in resolved.link_candidates:
@@ -875,7 +874,6 @@ def write_wiring_manifest(
             nodes[node.node_id] = {
                 "node_type": "host",
                 "sysctls": {**base_sysctls, **address_family_sysctls(node)},
-                "isl_interfaces": [],
                 "gnd_interfaces": [],
                 "long_delay_access_peers": {},
                 "mpls_enable": False,
@@ -903,7 +901,6 @@ def write_wiring_manifest(
                     else {}
                 ),
                 "sysctls": dict(node_sysctls),
-                "isl_interfaces": [],
                 "gnd_interfaces": [{"name": name} for name in assigned_interfaces[node.node_id]],
                 "long_delay_access_peers": access_peers.get(node.node_id, {}),
                 "mpls_enable": requirements.mpls_enable,
@@ -916,7 +913,6 @@ def write_wiring_manifest(
                 "gs_name": node.local_node_id,
                 "gs_index": ground_indices[node.node_id],
                 "sysctls": dict(node_sysctls),
-                "isl_interfaces": [],
                 "gnd_interfaces": [{"name": name} for name in assigned_interfaces[node.node_id]],
                 "long_delay_access_peers": access_peers.get(node.node_id, {}),
                 "mpls_enable": requirements.mpls_enable,
@@ -934,7 +930,7 @@ def write_wiring_manifest(
     duplicates = duplicate_link_macs(
         (node_id, iface["name"])
         for node_id, spec in nodes.items()
-        for iface in (*spec["isl_interfaces"], *spec["gnd_interfaces"])
+        for iface in spec["gnd_interfaces"]
     )
     if duplicates:
         raise ValueError(

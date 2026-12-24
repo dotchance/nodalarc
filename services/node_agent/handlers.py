@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from nodalarc.proto import node_agent_pb2
-from nodalarc.runtime_naming import link_interface_mac, terminal_host_name, vxlan_host_ifnames
+from nodalarc.runtime_naming import link_interface_mac, terminal_host_name, vxlan_tunnel_name
 from nodalarc.substrate.queue_sizing import queue_limit_packets
 
 from node_agent import (
@@ -50,7 +50,6 @@ from node_agent.command_contract import (
     validate_set_latency_request,
     worst_error_code,
 )
-from node_agent.mpls import configure_mpls_input
 from node_agent.operation_executor import execute_plan
 from node_agent.operation_plan import OperationPlan, OperationStep
 from node_agent.pid_discovery import NamespaceHandle, verify_handle
@@ -117,11 +116,6 @@ def _requires_mpls(node_id: str, handles: dict[str, NamespaceHandle]) -> bool:
     return handles[node_id].mpls_enable
 
 
-def _assigned(entry) -> bool:
-    """Whether an entry's link runs between terminal interfaces OME assigned for one pass."""
-    return entry.link_type == node_agent_pb2.LINK_TYPE_ASSIGNED
-
-
 class _End(NamedTuple):
     """One end of a pass: the node, its pod interface and the host port behind it."""
 
@@ -131,8 +125,9 @@ class _End(NamedTuple):
 
 
 def _pass_ends(entry) -> tuple[_End, _End]:
-    """Both ends of an ASSIGNED entry: the entry's own end, then its peer's. A LOCAL entry of a
-    local pass acts on both; every other entry acts on its own end and names its peer."""
+    """Both ends of an entry's link: the entry's own end, then its peer's. A LOCAL entry of a
+    link that is not long-delay acts on both; every other entry acts on its own end and names its
+    peer."""
     if not entry.peer_node_id or not entry.peer_interface_name:
         raise ValueError(
             f"link entry {entry.node_id}/{entry.interface_name} names no peer end: the "
@@ -427,79 +422,17 @@ def _set_latency_failure(
 # ---------------------------------------------------------------------------
 
 
-def _isl_link_down(
-    iface: node_agent_pb2.InterfaceDown, handles: dict[str, NamespaceHandle] | None = None
-) -> EntryOutcome:
-    """Deactivate an ISL link.
-
-    LOCAL ISLs: detaches host-side veths (brings host-side DOWN → carrier
-    drops on pod-side). Pod-side interface remains admin UP in LOWERLAYERDOWN
-    state. Pod-side tc qdiscs are left in place — apply_transmit_shaping uses
-    replace semantics on the next LinkUp, so orphaned qdiscs are harmless.
-
-    CROSS_NODE ISLs: destroys the VXLAN tunnel (handled separately in the
-    batch handler's pre-mutation teardown).
-    """
-    try:
-        if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
-            ground_bridge.detach_isl(
-                iface.node_id,
-                iface.interface_name,
-                iface.peer_node_id,
-                iface.peer_interface_name,
-            )
-            host_a = ground_bridge._isl_host_name(
-                iface.node_id, ground_bridge._isl_idx_from_ifname(iface.interface_name)
-            )
-            host_b = ground_bridge._isl_host_name(
-                iface.peer_node_id, ground_bridge._isl_idx_from_ifname(iface.peer_interface_name)
-            )
-            return _combine_proofs(
-                "LOCAL ISL LinkDown verified",
-                [
-                    kernel_verifier.verify_host_interface_state(host_a, admin_up=False),
-                    kernel_verifier.verify_host_interface_state(host_b, admin_up=False),
-                ],
-            )
-        if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE and iface.vni:
-            return _ok(kernel_verifier.verify_vxlan_absent(iface.vni))
-        return _ok()
-    except Exception as exc:
-        msg = f"ISL down failed {iface.node_id}/{iface.interface_name}: {exc}"
-        log.warning(msg)
-        return _fail(node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED, msg, dirty_kernel=True)
-
-
 def _end_host_ifname(entry) -> str:
-    """The host-side veth through which a pod link interface receives, for any entry naming one
-    end. A fixed end's is its mediated veth (local) or its VXLAN veth (cross-node). An assigned
-    terminal's is its host port from wiring, in both localities (a cross-node pass joins that
-    port to its tunnel)."""
-    if _assigned(entry):
-        return terminal_host_name(entry.node_id, entry.interface_name)
-    if entry.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
-        return vxlan_host_ifnames(entry.vni).host_veth
-    return ground_bridge._isl_host_name(
-        entry.node_id, ground_bridge._isl_idx_from_ifname(entry.interface_name)
-    )
-
-
-def _host_ifname_down(iface: node_agent_pb2.InterfaceDown) -> str:
-    """The host-side veth that feeds a pod link interface, for a LinkDown entry."""
-    return _end_host_ifname(iface)
+    """The host-side veth through which an entry's own pod interface receives: its terminal's
+    host port from wiring, whichever server the peer is on."""
+    return terminal_host_name(entry.node_id, entry.interface_name)
 
 
 def _long_delay_entry(entry, handles: dict[str, NamespaceHandle]) -> bool:
-    """Whether an entry names one end of a long-delay link: a fixed link the manifest classes
-    long-delay, or a pass to a peer the manifest lists as a long-delay peer of the node's
-    assigned terminals. A fixed interface's class is the session's; an assigned terminal's is
-    its peer's, per pass."""
+    """Whether an entry names one end of a long-delay link: the manifest lists its peer among
+    the node's long-delay peers. The class is the peer's, link by link."""
     handle = handles.get(entry.node_id)
-    if handle is None:
-        return False
-    if _assigned(entry):
-        return handle.long_delay_access_peer(entry.peer_node_id)
-    return handle.is_long_delay(entry.interface_name)
+    return handle is not None and handle.long_delay_access_peer(entry.peer_node_id)
 
 
 def _set_host_down(host_ifname: str) -> None:
@@ -554,7 +487,7 @@ def _stop_long_delay_admission(
     arriving. The acknowledgement proves admission stopped and the transmit queue empty."""
     try:
         pid = _require_pid(iface.node_id, handles)
-        host_ifname = _host_ifname_down(iface)
+        host_ifname = _end_host_ifname(iface)
         superseded = _superseded(iface, host_ifname)
         if superseded is not None:
             return superseded
@@ -601,7 +534,7 @@ def _close_long_delay_end(
     since its contact's last report, from the counts its contact tag records."""
     try:
         pid = _require_pid(iface.node_id, handles)
-        host_ifname = _host_ifname_down(iface)
+        host_ifname = _end_host_ifname(iface)
         superseded = _superseded(iface, host_ifname)
         if superseded is not None:
             return superseded
@@ -621,15 +554,9 @@ def _close_long_delay_end(
         device = loss.QueueDevice(host_ifname, None)
         before = device.counts()
         (discarded,) = loss.counted_reset([device], lambda: _set_host_down(host_ifname))
-        if _assigned(iface):
-            proofs = _close_assigned_end(iface, handles, host_ifname)
-        elif iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
-            vxlan.destroy_vxlan_link(pid, iface.interface_name, iface.vni)
-            proofs = [kernel_verifier.verify_vxlan_absent(iface.vni)]
-        else:
-            namespace_ops.tag_contact(host_ifname, None)
-            proofs = [kernel_verifier.verify_host_interface_state(host_ifname, admin_up=False)]
-        outcome = _combine_proofs("long-delay end closed", proofs)
+        outcome = _combine_proofs(
+            "long-delay end closed", _close_assigned_end(iface, handles, host_ifname)
+        )
         return replace(
             outcome,
             loss=node_agent_pb2.LinkEndLoss(
@@ -654,8 +581,7 @@ def _pin_access_neighbors(
     handles: dict[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
     """On a long-delay pass, pin the peer's addresses to the peer terminal interface's link
-    address on this end, as a fixed long-delay link does: address resolution cannot complete
-    across it. The peer is chosen per pass, so the pin is made at each LinkUp. Returns the
+    address on this end: address resolution cannot complete across it. The peer is chosen per pass, so the pin is made at each LinkUp. Returns the
     proofs of this end's own link address and the pins; none on a local pass."""
     neighbors = handles[node_id].access_neighbors_for(peer_node_id, peer_ifname)
     if neighbors is None:
@@ -724,8 +650,8 @@ def _assigned_long_delay_stage(
     handles: dict[str, NamespaceHandle],
     fence: RuntimeFence,
 ) -> EntryOutcome:
-    """PREPARE or OPEN of one end of a long-delay pass: the stages a long-delay fixed link's end
-    runs, on the terminal's pod interface and host port. PREPARE stops admission before the
+    """PREPARE or OPEN of one end of a long-delay pass, on the terminal's pod interface and host
+    port. PREPARE stops admission before the
     path can forward, joins the path (this end's direction of the redirect on one host, the
     tunnel across hosts), builds the end's transmit shaping, receive queue and pins, and
     records the contact. OPEN admits."""
@@ -767,7 +693,7 @@ def _assigned_long_delay_stage(
                     local_ifname=iface.interface_name,
                 )
             )
-            tunnel = vxlan_host_ifnames(iface.vni).tunnel
+            tunnel = vxlan_tunnel_name(iface.vni)
             path = [
                 kernel_verifier.verify_vxlan(
                     iface.vni, local_ip=local_ip, remote_ip=iface.remote_node_ip
@@ -884,7 +810,7 @@ def _cross_end_up_proofs(
     return it."""
     own, _peer = _pass_ends(entry)
     pid = _require_pid(own.node_id, handles)
-    tunnel = vxlan_host_ifnames(entry.vni).tunnel
+    tunnel = vxlan_tunnel_name(entry.vni)
     return [
         kernel_verifier.verify_host_interface_state(own.host_ifname, admin_up=True),
         kernel_verifier.verify_vxlan(entry.vni, local_ip=local_ip, remote_ip=entry.remote_node_ip),
@@ -999,11 +925,6 @@ def _cross_node_pass_down(
         return _fail(node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED, msg, dirty_kernel=True)
 
 
-def _isl_host_ifname(iface: node_agent_pb2.InterfaceUp) -> str:
-    """The host-side veth that feeds a pod ISL interface."""
-    return _end_host_ifname(iface)
-
-
 def _local_pass_up(
     iface: node_agent_pb2.InterfaceUp, handles: dict[str, NamespaceHandle] | None = None
 ) -> EntryOutcome:
@@ -1037,7 +958,7 @@ def _local_pass_up(
             namespace_ops.apply_transmit_shaping(
                 _require_pid(end.node_id, handles), end.ifname, delay_ms, rates.transmit_mbps
             )
-            namespace_ops.apply_receive_shaping(end.host_ifname, rates.receive_mbps, access=True)
+            namespace_ops.apply_receive_shaping(end.host_ifname, rates.receive_mbps)
         proofs = [
             *_local_pass_up_proofs(iface, handles),
             *_pin_access_neighbors(own.node_id, own.ifname, peer.node_id, peer.ifname, handles),
@@ -1232,29 +1153,15 @@ def handle_batch_link_down(
             continue
         if sample is not None:
             samples[_iface_key(iface)] = sample
-        if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE and iface.vni:
-            if _assigned(iface):
-                # CROSS_NODE pass: detach the tunnel from the terminal's host port. A node
-                # with no handle has its pod on another host; a present handle is verified
-                # before its namespace is changed (``_pod_end``).
-                fut = _BATCH_POOL.submit(_cross_node_pass_down, iface, pm)
-            else:
-                # CROSS_NODE fixed link: destroy full VXLAN + veth pair
-                try:
-                    pid = _require_pid(iface.node_id, pm)
-                except Exception as exc:
-                    outcomes[_iface_key(iface)] = _fail(
-                        node_agent_pb2.NODE_AGENT_PID_NOT_FOUND, str(exc)
-                    )
-                    continue
-                fut = _BATCH_POOL.submit(
-                    vxlan.destroy_vxlan_link, pid, iface.interface_name, iface.vni
-                )
-        elif _assigned(iface):
-            fut = _BATCH_POOL.submit(_local_pass_down, iface, pm)
-        else:
-            fut = _BATCH_POOL.submit(_isl_link_down, iface, pm)
-        futures[fut] = iface
+        # A cross-node close detaches the tunnel from the terminal's host port. A node with no
+        # handle has its pod on another host; a present handle is verified before its namespace
+        # is changed (``_pod_end``).
+        close = (
+            _cross_node_pass_down
+            if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE
+            else _local_pass_down
+        )
+        futures[_BATCH_POOL.submit(close, iface, pm)] = iface
 
     # Collect results — wait for ALL before returning ACK
     from node_agent import substrate_monitor
@@ -1262,16 +1169,7 @@ def handle_batch_link_down(
     for fut in as_completed(futures):
         iface = futures[fut]
         try:
-            raw_result = fut.result(timeout=10)
-            if isinstance(raw_result, EntryOutcome):
-                outcome = raw_result
-            else:
-                proof = (
-                    kernel_verifier.verify_vxlan_absent(iface.vni)
-                    if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE and iface.vni
-                    else kernel_verifier.Proof.ok("cleanup operation completed")
-                )
-                outcome = _ok(proof)
+            outcome = fut.result(timeout=10)
             if outcome.success and _iface_key(iface) in samples:
                 outcome = replace(outcome, loss=samples[_iface_key(iface)])
             if outcome.success and outcome.superseded:
@@ -1356,10 +1254,7 @@ def _local_queue_sample(
     leaving between this read and the reset; the result says so (``discarded_exact`` false).
     The queues are the transmit queues on the pod interfaces the entry closes; an end on another
     host is not sampled here."""
-    if _assigned(iface):
-        ends = [(end.node_id, end.ifname) for end in _pass_ends(iface)]
-    else:
-        ends = [(iface.node_id, iface.interface_name)]
+    ends = [(end.node_id, end.ifname) for end in _pass_ends(iface)]
     held = 0
     dropped = 0
     sampled = False
@@ -1422,7 +1317,6 @@ def _prepare_long_delay_contact(
         pid,
         iface.interface_name,
         iface.rates.transmit_mbps,
-        access=_assigned(iface),
     )
     transmit_dropped = loss.QueueDevice(iface.interface_name, pid).counts().dropped
     ended: node_agent_pb2.LinkEndLoss | None = None
@@ -1516,110 +1410,6 @@ def _open_prepared_contact(
     )
 
 
-def _isl_link_up_carrier_stage(
-    iface: node_agent_pb2.InterfaceUp, handles: dict[str, NamespaceHandle] | None = None
-) -> EntryOutcome:
-    """ISL link-up carrier stage: attach host-side + shaping. No NDP yet.
-
-    The pod interface's egress carries its terminal's transmit rate and the
-    link delay; the host-side veth that feeds it carries the terminal's
-    receive rate.
-
-    LOCAL ISLs: pod-side interface is already admin UP (from wiring). Attaches
-    host-side veths (UP + tc mirred) → carrier appears on pod-side.
-
-    CROSS_NODE ISLs: VXLAN tunnel + veth already created in the preparation stage and
-    interface is UP. Only tc shaping needs to be applied.
-
-    Returns error string or None.
-    """
-    try:
-        if handles is None:
-            raise ValueError("handles is None — wiring not complete?")
-        pid = _require_pid(iface.node_id, handles)
-        long_delay = handles[iface.node_id].is_long_delay(iface.interface_name)
-        if long_delay and iface.stage == node_agent_pb2.LINK_UP_STAGE_OPEN:
-            return _open_prepared_contact(pid, _isl_host_ifname(iface), iface)
-        if long_delay:
-            # Admission stops before the host side can forward: nothing crosses until OPEN.
-            admission.stop_admission(pid, iface.interface_name)
-        if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
-            ground_bridge.attach_isl(
-                iface.node_id,
-                iface.interface_name,
-                iface.peer_node_id,
-                iface.peer_interface_name,
-            )
-        host_ifname = _isl_host_ifname(iface)
-        ended: node_agent_pb2.LinkEndLoss | None = None
-        if long_delay:
-            proofs, ended = _prepare_long_delay_contact(pid, host_ifname, iface)
-        else:
-            namespace_ops.apply_transmit_shaping(
-                pid, iface.interface_name, iface.latency_ms, iface.rates.transmit_mbps
-            )
-            namespace_ops.apply_receive_shaping(host_ifname, iface.rates.receive_mbps)
-            proofs = [
-                kernel_verifier.verify_pod_interface_exists(pid, iface.interface_name),
-                kernel_verifier.verify_qdisc(
-                    pid,
-                    iface.interface_name,
-                    delay_ms=iface.latency_ms,
-                    transmit_mbps=iface.rates.transmit_mbps,
-                ),
-                kernel_verifier.verify_receive_shaping(
-                    host_ifname, receive_mbps=iface.rates.receive_mbps
-                ),
-            ]
-        # A long-delay link carries static neighbors: address resolution cannot complete across
-        # it. Installed at every LinkUp, since a cross-host link's pod end is new each time.
-        neighbors = handles[iface.node_id].static_neighbors_on(iface.interface_name)
-        if neighbors is not None:
-            namespace_ops.install_static_neighbors(
-                pid, iface.interface_name, neighbors.lladdr, neighbors.addresses
-            )
-        if _requires_mpls(iface.node_id, handles):
-            proofs.append(kernel_verifier.verify_mpls_input(pid, iface.interface_name))
-        if neighbors is not None:
-            proofs.extend(
-                [
-                    # This end's own address, the one the far end pinned; the far end proves
-                    # its own the same way.
-                    kernel_verifier.verify_link_mac(
-                        pid,
-                        iface.interface_name,
-                        link_interface_mac(iface.node_id, iface.interface_name),
-                    ),
-                    kernel_verifier.verify_static_neighbors(
-                        pid, iface.interface_name, neighbors.lladdr, neighbors.addresses
-                    ),
-                ]
-            )
-        if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
-            host_a = ground_bridge._isl_host_name(
-                iface.node_id, ground_bridge._isl_idx_from_ifname(iface.interface_name)
-            )
-            host_b = ground_bridge._isl_host_name(
-                iface.peer_node_id, ground_bridge._isl_idx_from_ifname(iface.peer_interface_name)
-            )
-            proofs.extend(
-                [
-                    kernel_verifier.verify_host_interface_state(host_a, admin_up=True),
-                    kernel_verifier.verify_host_interface_state(host_b, admin_up=True),
-                ]
-            )
-        outcome = _combine_proofs("ISL LinkUp verified", proofs)
-        if ended is not None:
-            # The end reopened: what the contact that ended lost here (its queue carries on
-            # into this one, nothing discarded).
-            outcome = replace(outcome, loss=ended)
-        return outcome
-    except Exception as exc:
-        msg = f"ISL up carrier stage failed {iface.node_id}/{iface.interface_name}: {exc}"
-        log.warning(msg)
-        return _fail(node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED, msg, dirty_kernel=True)
-
-
 def handle_batch_link_up(
     request: node_agent_pb2.BatchLinkUpRequest,
     context=None,
@@ -1648,7 +1438,6 @@ def handle_batch_link_up(
     """
     start = _time.monotonic()
     outcomes: dict[tuple[str, str], EntryOutcome] = {}
-    upped = 0
 
     if fence is None:
         raise ValueError("RuntimeFence is required")
@@ -1678,7 +1467,7 @@ def handle_batch_link_up(
     for iface in request.interfaces:
         try:
             _require_pid(iface.node_id, pm)
-            if _assigned(iface) and iface.locality == node_agent_pb2.LOCALITY_LOCAL:
+            if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
                 _require_pid(iface.peer_node_id, pm)
         except Exception as exc:
             return _batch_up_failure(
@@ -1702,11 +1491,9 @@ def handle_batch_link_up(
     # Preparation stage: Create VXLAN tunnels for CROSS_NODE interfaces.
     # Each interface carries its own locality — only CROSS_NODE interfaces
     # need VXLAN. LOCAL interfaces in the same batch are unaffected. A long-delay end's tunnel
-    # is created at PREPARE; its OPEN finds the prepared one.
-    #
-    # Fixed link, CROSS_NODE: create VXLAN + veth pair, move veth into pod namespace
-    # Pass, CROSS_NODE: create VXLAN in host ns, tc mirred to the terminal's host port. The
-    #   pod interface exists from wiring. Same carrier model as a LOCAL pass.
+    # is created at PREPARE; its OPEN finds the prepared one. The tunnel is made in the host
+    # namespace and joined to the terminal's host port by tc mirred. The pod interface exists
+    # from wiring: the same carrier model as a LOCAL link.
     local_ip: str | None = None
     preparation_failed: set[tuple[str, str]] = set(stage_refused)
     for iface in request.interfaces:
@@ -1714,13 +1501,7 @@ def handle_batch_link_up(
             stage_refused
         ):
             continue
-        if (
-            not _assigned(iface)
-            and iface.stage == node_agent_pb2.LINK_UP_STAGE_OPEN
-            and pm[iface.node_id].is_long_delay(iface.interface_name)
-        ):
-            continue
-        if _assigned(iface) and _long_delay_entry(iface, pm):
+        if _long_delay_entry(iface, pm):
             # A long-delay pass end joins its tunnel in its own PREPARE (carrier stage).
             continue
         try:
@@ -1745,124 +1526,69 @@ def handle_batch_link_up(
             preparation_failed.add(_iface_key(iface))
             continue
 
-        if _assigned(iface):
-            try:
-                host_ifname = _end_host_ifname(iface)
-                local_pid = _require_pid(iface.node_id, pm)
-                _admit_local_pass(iface.node_id, iface.interface_name, pm)
-                vxlan.attach_cross_node_terminal(
-                    local_host_ifname=host_ifname,
-                    local_ip=local_ip,
+        try:
+            host_ifname = _end_host_ifname(iface)
+            local_pid = _require_pid(iface.node_id, pm)
+            _admit_local_pass(iface.node_id, iface.interface_name, pm)
+            vxlan.attach_cross_node_terminal(
+                local_host_ifname=host_ifname,
+                local_ip=local_ip,
+                remote_ip=iface.remote_node_ip,
+                vni=iface.vni,
+                pod_end=_pod_end(iface.node_id, iface.interface_name, pm),
+            )
+            namespace_ops.apply_transmit_shaping(
+                local_pid,
+                iface.interface_name,
+                iface.latency_ms,
+                iface.rates.transmit_mbps,
+            )
+            namespace_ops.apply_receive_shaping(host_ifname, iface.rates.receive_mbps)
+            substrate_monitor.add_peer_ref(
+                substrate_monitor.PeerRef(
+                    session_id=fence.session_id,
+                    wiring_generation=fence.wiring_generation,
                     remote_ip=iface.remote_node_ip,
                     vni=iface.vni,
-                    pod_end=_pod_end(iface.node_id, iface.interface_name, pm),
+                    local_ifname=iface.interface_name,
                 )
-                namespace_ops.apply_transmit_shaping(
-                    local_pid,
-                    iface.interface_name,
-                    iface.latency_ms,
-                    iface.rates.transmit_mbps,
-                )
-                namespace_ops.apply_receive_shaping(
-                    host_ifname, iface.rates.receive_mbps, access=True
-                )
-                substrate_monitor.add_peer_ref(
-                    substrate_monitor.PeerRef(
-                        session_id=fence.session_id,
-                        wiring_generation=fence.wiring_generation,
-                        remote_ip=iface.remote_node_ip,
-                        vni=iface.vni,
-                        local_ifname=iface.interface_name,
-                    )
-                )
-                outcomes[_iface_key(iface)] = _combine_proofs(
-                    "CROSS_NODE pass LinkUp verified",
-                    [
-                        *_cross_end_up_proofs(iface, pm, local_ip),
-                        *_pin_access_neighbors(
-                            iface.node_id,
-                            iface.interface_name,
-                            iface.peer_node_id,
-                            iface.peer_interface_name,
-                            pm,
-                        ),
-                    ],
-                )
-            except Exception as exc:
-                msg = f"VXLAN pass attach failed {iface.node_id}/{iface.interface_name}: {exc}"
-                outcomes[_iface_key(iface)] = _fail(
-                    node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED,
-                    msg,
-                    dirty_kernel=True,
-                )
-                preparation_failed.add(_iface_key(iface))
-        else:
-            # Fixed link: create full VXLAN + veth pair into pod namespace
-            try:
-                pid = _require_pid(iface.node_id, pm)
-                created = vxlan.create_vxlan_link(
-                    pid=pid,
-                    node_id=iface.node_id,
-                    ifname=iface.interface_name,
-                    local_ip=local_ip,
-                    remote_ip=iface.remote_node_ip,
-                    vni=iface.vni,
-                    long_delay=pm[iface.node_id].is_long_delay(iface.interface_name),
-                )
-                substrate_monitor.add_peer_ref(
-                    substrate_monitor.PeerRef(
-                        session_id=fence.session_id,
-                        wiring_generation=fence.wiring_generation,
-                        remote_ip=iface.remote_node_ip,
-                        vni=iface.vni,
-                        local_ifname=iface.interface_name,
-                    )
-                )
-                if _requires_mpls(iface.node_id, pm):
-                    # The creating operation configures what it created and
-                    # only verifies what it reused; a mismatch on reuse is a
-                    # refusal. The read-back reaches the reply in the carrier
-                    # stage's proofs.
-                    configure_mpls_input(
-                        pid,
+            )
+            outcomes[_iface_key(iface)] = _combine_proofs(
+                "CROSS_NODE pass LinkUp verified",
+                [
+                    *_cross_end_up_proofs(iface, pm, local_ip),
+                    *_pin_access_neighbors(
+                        iface.node_id,
                         iface.interface_name,
-                        created=created,
-                        subject=f"VNI {iface.vni} {iface.node_id}/{iface.interface_name}",
-                    )
-                proof = kernel_verifier.verify_vxlan(
-                    iface.vni, local_ip=local_ip, remote_ip=iface.remote_node_ip
-                )
-                if not proof.verified:
-                    outcomes[_iface_key(iface)] = _ok(proof)
-                    preparation_failed.add(_iface_key(iface))
-            except Exception as exc:
-                msg = f"VXLAN create failed {iface.node_id}/{iface.interface_name}: {exc}"
-                outcomes[_iface_key(iface)] = _fail(
-                    node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED,
-                    msg,
-                    dirty_kernel=True,
-                )
-                preparation_failed.add(_iface_key(iface))
+                        iface.peer_node_id,
+                        iface.peer_interface_name,
+                        pm,
+                    ),
+                ],
+            )
+        except Exception as exc:
+            msg = f"VXLAN pass attach failed {iface.node_id}/{iface.interface_name}: {exc}"
+            outcomes[_iface_key(iface)] = _fail(
+                node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED,
+                msg,
+                dirty_kernel=True,
+            )
+            preparation_failed.add(_iface_key(iface))
 
-    # Carrier stage: Bring interfaces UP + apply shaping.
-    # - LOCAL pass: host ports up + mirred attach (_local_pass_up)
-    # - CROSS_NODE pass: VXLAN attach + local endpoint shaping handled above
-    # - LOCAL/CROSS_NODE fixed link: UP + shaping (_isl_link_up_carrier_stage)
+    # Carrier stage: host ports up, redirect, shaping.
+    # - long-delay end: its stage (_assigned_long_delay_stage)
+    # - LOCAL link: both ends at once (_local_pass_up)
+    # - CROSS_NODE link: attached and shaped above
     carrier_futures = {}
     for iface in request.interfaces:
         if _iface_key(iface) in preparation_failed:
             continue
-        if _assigned(iface) and _long_delay_entry(iface, pm):
+        if _long_delay_entry(iface, pm):
             carrier_futures[_BATCH_POOL.submit(_assigned_long_delay_stage, iface, pm, fence)] = (
                 iface
             )
-            continue
-        if _assigned(iface) and iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
-            continue
-        if _assigned(iface):
+        elif iface.locality == node_agent_pb2.LOCALITY_LOCAL:
             carrier_futures[_BATCH_POOL.submit(_local_pass_up, iface, pm)] = iface
-        else:
-            carrier_futures[_BATCH_POOL.submit(_isl_link_up_carrier_stage, iface, pm)] = iface
 
     # Wait for all carrier-stage work to complete. ACK on completion — Layer 3
     # neighbor resolution happens asynchronously in FRR / kernel NDP
@@ -1870,10 +1596,7 @@ def handle_batch_link_up(
     for fut in as_completed(carrier_futures):
         iface = carrier_futures[fut]
         try:
-            outcome = fut.result(timeout=10)
-            if outcome.success:
-                upped += 1
-            outcomes[_iface_key(iface)] = outcome
+            outcomes[_iface_key(iface)] = fut.result(timeout=10)
         except Exception as exc:
             msg = f"Carrier-stage error for {iface.node_id}/{iface.interface_name}: {exc}"
             outcomes[_iface_key(iface)] = _fail(
@@ -1881,16 +1604,6 @@ def handle_batch_link_up(
                 msg,
                 dirty_kernel=True,
             )
-
-    upped += sum(
-        1
-        for iface in request.interfaces
-        if _assigned(iface)
-        and iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE
-        and outcomes.get(
-            _iface_key(iface), EntryOutcome(error_code=node_agent_pb2.NODE_AGENT_INTERNAL_ERROR)
-        ).success
-    )
 
     elapsed = (_time.monotonic() - start) * 1000
     ordered_outcomes = [
@@ -1904,6 +1617,7 @@ def handle_batch_link_up(
     errors = [outcome.error_message for outcome in ordered_outcomes if not outcome.success]
     error_msg = "; ".join(errors)
     success = all(outcome.success for outcome in ordered_outcomes)
+    upped = sum(outcome.success for outcome in ordered_outcomes)
     if not success:
         ifaces = ", ".join(f"{i.node_id}/{i.interface_name}" for i in request.interfaces)
         log.warning(
@@ -1968,14 +1682,9 @@ def _survey_long_delay_end(
         if handles is None:
             raise ValueError("handles is None — wiring not complete?")
         pid = _require_pid(entry.node_id, handles)
-        # An assigned terminal is surveyed for whatever pass it carries: its node must have a
-        # long-delay peer, whichever peer the pass links it to.
-        surveyable = (
-            handles[entry.node_id].carries_long_delay_access
-            if _assigned(entry)
-            else _long_delay_entry(entry, handles)
-        )
-        if not surveyable:
+        # A terminal is surveyed for whatever link it carries: its node must have a long-delay
+        # peer, whichever peer the link reaches.
+        if not handles[entry.node_id].carries_long_delay_access:
             return _fail(
                 node_agent_pb2.NODE_AGENT_INVALID_FIELD,
                 f"{entry.node_id}/{entry.interface_name} is not a long-delay end",
@@ -2009,7 +1718,7 @@ def _verify_long_delay_inventory_entry(
     entry: node_agent_pb2.KernelInventoryEntry,
     handles: dict[str, NamespaceHandle] | None = None,
 ) -> EntryOutcome:
-    """Read-only proof of a long-delay end, fixed or assigned, in the stage its contact is in: open
+    """Read-only proof of a long-delay end, in the stage its contact is in: open
     or draining (the contact on the host-side veth, admission open or stopped, the rate shaper,
     the received direction's delay queue), or closed (the end carries no contact)."""
     try:
@@ -2132,10 +1841,9 @@ def handle_kernel_inventory(
     if handles is None:
         raise ValueError("handles is None — wiring not complete?")
 
-    # A request naming no node proves long-delay ends, fixed or assigned, as the contract reads
-    # it (``validate_kernel_inventory_request``); a request naming a node proves that node's
-    # local passes. Rejected alternative: choosing the proof by link type, which proved a
-    # long-delay pass end against the local pass layout and found no pod-interface queue.
+    # A request naming no node proves long-delay ends, as the contract reads it
+    # (``validate_kernel_inventory_request``); a request naming a node proves that node's links
+    # that are not long-delay.
     def prover(entry: node_agent_pb2.KernelInventoryEntry):
         if entry.survey:
             return _survey_long_delay_end

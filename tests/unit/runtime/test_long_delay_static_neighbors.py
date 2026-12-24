@@ -71,7 +71,6 @@ def test_each_end_pins_the_address_the_far_host_gives_the_far_interface(resolved
                 "node_type": "satellite",
                 "host": "node01",
                 "sysctls": {"net.ipv4.conf.all.rp_filter": "0"},
-                "isl_interfaces": [],
                 "gnd_interfaces": [
                     {"name": name} for name in resolved.assigned_interfaces_by_node()[mars]
                 ],
@@ -89,8 +88,6 @@ def test_each_end_pins_the_address_the_far_host_gives_the_far_interface(resolved
         pid=1,
         netns_id="1",
         mpls_enable=facts.mpls_enable,
-        static_neighbors=facts.static_neighbors,
-        long_delay_interfaces=facts.long_delay_interfaces,
         long_delay_access_peers=facts.long_delay_access_peers,
         terminal_admin_follows_link=facts.terminal_admin_follows_link,
     )

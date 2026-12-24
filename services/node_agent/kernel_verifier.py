@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from nodalarc.platform_config import get_platform_config
-from nodalarc.runtime_naming import vxlan_host_ifnames
+from nodalarc.runtime_naming import vxlan_tunnel_name
 from nodalarc.substrate.queue_sizing import queue_limit_packets
 from pyroute2.netlink.rtnl import TC_H_INGRESS, TC_H_ROOT
 
@@ -1036,25 +1036,19 @@ def prove_mirred_redirect(ipr, src_ifname: str, dst_ifname: str) -> Proof:
 
 
 def verify_vxlan(vni: int, *, local_ip: str, remote_ip: str) -> Proof:
-    names = vxlan_host_ifnames(vni)
     return in_host_namespace(
         lambda ipr: prove_vxlan_device(
-            ipr, names.tunnel, vni=vni, local_ip=local_ip, remote_ip=remote_ip
+            ipr, vxlan_tunnel_name(vni), vni=vni, local_ip=local_ip, remote_ip=remote_ip
         )
     )
 
 
 def verify_vxlan_absent(vni: int) -> Proof:
-    names = vxlan_host_ifnames(vni)
-    proofs = [
-        verify_host_interface_absent(names.tunnel),
-        verify_host_interface_absent(names.host_veth),
-    ]
-    failures = [p for p in proofs if not p.verified]
-    if failures:
-        evidence = tuple(item for proof in proofs for item in proof.evidence)
-        return Proof.fail("VXLAN cleanup proof failed", *evidence)
-    return Proof.ok(f"VXLAN VNI {vni} cleaned", names.tunnel, names.host_veth)
+    tunnel = vxlan_tunnel_name(vni)
+    proof = verify_host_interface_absent(tunnel)
+    if not proof.verified:
+        return Proof.fail("VXLAN cleanup proof failed", *proof.evidence)
+    return Proof.ok(f"VXLAN VNI {vni} cleaned", tunnel)
 
 
 def verify_mirred(src_ifname: str, dst_ifname: str) -> Proof:

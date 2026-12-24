@@ -36,7 +36,7 @@ from pyroute2 import IPRoute
 from pyroute2.netlink.exceptions import NetlinkError
 
 from node_agent import admission, cni0_lockdown
-from node_agent.ground_bridge import create_mediated_isl, create_terminal_veth
+from node_agent.ground_bridge import create_terminal_veth
 from node_agent.mpls import configure_mpls_input, ensure_mpls_kernel_support
 from node_agent.namespace_ops import (
     _in_namespace,
@@ -430,8 +430,8 @@ def execute_wiring(
     # MPLS kernel support, established before its first use. Once per host per
     # wiring attempt that needs it; the kernel's current state decides, nothing
     # is cached. A refused node keeps this diagnostic as its failure and gets
-    # no MPLS sysctl write anywhere below (the sysctl loop, the ISL enable, the
-    # ground-interface enable); its other wiring is unchanged.
+    # no MPLS sysctl write anywhere below (the sysctl loop, the link-interface
+    # enable); its other wiring is unchanged.
     requires_mpls = any(bool(node_spec.get("mpls_enable")) for node_spec in nodes.values())
     mpls_refused: set[str] = set()
     if requires_mpls:
@@ -469,148 +469,22 @@ def execute_wiring(
         )
     else:
         log.info("Sysctls applied to all %d nodes", sysctl_ok)
-    _write_progress(f"Sysctls configured for {total_nodes} nodes. Creating ISL interfaces...")
+    _write_progress(f"Sysctls configured for {total_nodes} nodes. Creating link interfaces...")
 
-    # Create ISL veth pairs (deduplicate A→B and B→A, parallelized).
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    isl_tasks: list[tuple[int, int, str, str, str, str]] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for node_id, node_spec in nodes.items():
-        pid_a = pid_map.get(node_id, 0)
-        if pid_a == 0:
-            continue
-        for iface in node_spec.get("isl_interfaces", []):
-            peer_node = iface["peer_node"]
-            pair = (min(node_id, peer_node), max(node_id, peer_node))
-            if pair in seen_pairs:
-                continue
-            pid_b = pid_map.get(peer_node, 0)
-            if pid_b == 0:
-                log.warning(
-                    "No PID for peer %s, skipping ISL %s<->%s",
-                    peer_node,
-                    node_id,
-                    peer_node,
-                )
-                continue
-            peer_iface = iface.get("peer_iface", "")
-            if not peer_iface:
-                log.warning(
-                    "No peer_iface for %s:%s<->%s",
-                    node_id,
-                    iface["name"],
-                    peer_node,
-                )
-                continue
-            isl_tasks.append((pid_a, pid_b, iface["name"], peer_iface, node_id, peer_node))
-            seen_pairs.add(pair)
-
-    created_links: set[tuple[str, str]] = set()
-    # Every ISL endpoint this attempt created or reused, with the creator's
-    # decision, for the MPLS step below. Entries whose peer lives on another
-    # host are not here: their interfaces are created at LinkUp.
-    isl_endpoints: list[tuple[str, int, str, bool]] = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {}
-        for pid_a, pid_b, ifname_a, ifname_b, nid_a, nid_b in isl_tasks:
-            fut = pool.submit(
-                create_mediated_isl,
-                pid_a,
-                pid_b,
-                ifname_a,
-                ifname_b,
-                node_id_a=nid_a,
-                node_id_b=nid_b,
-            )
-            futures[fut] = (nid_a, nid_b, pid_a, pid_b, ifname_a, ifname_b)
-        total_isls = len(futures)
-        for fut in as_completed(futures):
-            nid_a, nid_b, pid_a, pid_b, ifname_a, ifname_b = futures[fut]
-            try:
-                isl = fut.result()
-                isl_endpoints.append((nid_a, pid_a, ifname_a, isl.created_a))
-                isl_endpoints.append((nid_b, pid_b, ifname_b, isl.created_b))
-                created_links.add((min(nid_a, nid_b), max(nid_a, nid_b)))
-                if len(created_links) % 25 == 0 or len(created_links) == total_isls:
-                    _write_progress(
-                        f"Creating ISL interfaces: {len(created_links)}/{total_isls} pairs"
-                    )
-            except Exception as exc:
-                _record_failure(nid_a, "isl_interfaces", f"mediated ISL to {nid_b}: {exc}")
-                _record_failure(nid_b, "isl_interfaces", f"mediated ISL to {nid_a}: {exc}")
-    log.info("Created %d host-mediated ISL pairs", len(created_links))
-
-    # Admission hooks on the long-delay ISL endpoints, now, before the links carry traffic, with
-    # admission stopped: a contact admits packets only at its OPEN, and a stop at its end changes
-    # only a filter. A hook the interface already carries is reused and stopped. Local links get
-    # none. Endpoints on another host get theirs when their pod end is created.
-    long_delay = {
-        (node_id, iface["name"])
-        for node_id, node_spec in nodes.items()
-        for iface in node_spec.get("isl_interfaces", [])
-        if iface.get("long_delay")
-    }
-    for nid, pid, ifname, _created in isl_endpoints:
-        if (nid, ifname) not in long_delay:
-            continue
-        try:
-            admission.install_stopped_hook(pid, ifname)
-        except Exception as exc:
-            _record_failure(nid, "isl_interfaces", f"admission hook on {ifname}: {exc}")
-    if requires_mpls:
-        _write_progress(f"Created {len(created_links)} ISL pairs. Enabling MPLS...")
-    else:
-        _write_progress(f"Created {len(created_links)} ISL pairs. MPLS not requested.")
-
-    # MPLS input on the ISL endpoints this attempt created or reused, for the
-    # nodes that require it (parallelized); a created endpoint is written and
-    # read back, a reused one is read and a mismatch refused; never on a
-    # refused node, never on an interface that does not exist yet.
-    mpls_endpoints = [
-        (nid, pid, ifname, created)
-        for nid, pid, ifname, created in isl_endpoints
-        if nodes[nid].get("mpls_enable") and nid not in mpls_refused
-    ]
-    mpls_verified = 0
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {
-            pool.submit(
-                configure_mpls_input, pid, ifname, created=created, subject=f"ISL {nid}/{ifname}"
-            ): (nid, ifname)
-            for nid, pid, ifname, created in mpls_endpoints
-        }
-        for fut in as_completed(futures):
-            nid, ifname = futures[fut]
-            try:
-                fut.result()
-                mpls_verified += 1
-            except Exception as exc:
-                _record_failure(nid, "mpls", str(exc))
-    log.info(
-        "MPLS input configured and read back on %d of %d ISL endpoints",
-        mpls_verified,
-        len(mpls_endpoints),
-    )
-    if requires_mpls:
-        _write_progress(
-            f"MPLS input verified on {mpls_verified} ISL endpoints. Creating terminal interfaces..."
-        )
-    else:
-        _write_progress("Creating terminal interfaces...")
-
-    # Create the terminal interfaces OME assigns per pass (parallelized). Each is a veth
-    # pair with its host port and its pod interface both admin DOWN and no redirect: it has
-    # no peer until its first pass. A workload that manages its own interfaces brings the pod
+    # Create every link interface (parallelized): one for each installed terminal that can carry
+    # a link. Each is a veth pair with its host port and its pod interface both admin DOWN and
+    # no redirect: it has no peer until its first link. A workload that manages its own interfaces brings the pod
     # interface admin UP (FRR zebra does, with no `shutdown` in its config); with the host
     # port down the pod interface then shows LOWERLAYERDOWN (admin UP, no carrier).
 
     class _MplsStepFailed(Exception):
         """The terminal interface exists; its MPLS input step failed. Recorded under ``mpls``."""
 
-    # A terminal interface of a node with a long-delay peer may carry a long-delay pass: like
-    # a long-delay fixed end, it gets its admission hook stopped before it can forward, so
-    # nothing crosses until that pass opens. A local pass on it opens the hook at its LinkUp.
+    # A terminal interface of a node with a long-delay peer may carry a long-delay link: it gets
+    # its admission hook stopped before it can forward, so nothing crosses until that link
+    # opens. A link that is not long-delay opens the hook at its LinkUp.
     def _create_terminals_task(
         node_id: str, pid: int, ifaces: list, mpls: bool, hooked: bool
     ) -> None:

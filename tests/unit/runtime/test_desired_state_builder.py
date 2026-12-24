@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from nodalarc.models.events import VisibilityEvent
-from nodalarc.models.link_state import AdminState, CarrierState, LinkState, RoutingState
+from nodalarc.models.link_state import CarrierState, LinkState, RoutingState
 from scheduler.desired_state import (
     desired_link,
     require_ome_geometry,
@@ -219,7 +219,6 @@ def test_snapshot_row_builds_desired_link_and_a_down_row_is_not_up():
         node_b=PAIR[1],
         interface_a="isl0",
         interface_b="isl1",
-        admin=AdminState.DOWN,
         carrier=CarrierState.DOWN,
         routing=RoutingState.UNKNOWN,
         range_km=None,
@@ -231,7 +230,6 @@ def test_snapshot_row_builds_desired_link_and_a_down_row_is_not_up():
 
     up = down.model_copy(
         update={
-            "admin": AdminState.UP,
             "carrier": CarrierState.UP,
             "range_km": 3333.0,
             "latency_a_to_b_ms": 11.118,
@@ -257,7 +255,6 @@ def test_snapshot_row_with_terminals_takes_each_nodes_interface():
         node_b=pair[1],
         interface_a="gnd3",
         interface_b="term0",
-        admin=AdminState.UP,
         carrier=CarrierState.UP,
         routing=RoutingState.UNKNOWN,
         range_km=1800.0,
@@ -286,7 +283,6 @@ def test_snapshot_row_sim_time_mismatch_fails_loudly():
         node_b=PAIR[1],
         interface_a="isl0",
         interface_b="isl1",
-        admin=AdminState.UP,
         carrier=CarrierState.UP,
         routing=RoutingState.UNKNOWN,
         range_km=3333.0,

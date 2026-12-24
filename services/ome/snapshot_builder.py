@@ -37,7 +37,6 @@ from nodalarc.models.link_decisions import (
     UnscheduledPair,
 )
 from nodalarc.models.link_state import (
-    AdminState,
     CarrierState,
     LinkState,
     LinkStateSnapshot,
@@ -240,7 +239,6 @@ def build_link_state_snapshot(
                 node_b=pair[1],
                 interface_a=interface_a,
                 interface_b=interface_b,
-                admin=AdminState.UP,
                 carrier=carrier,
                 routing=RoutingState.UNKNOWN,
                 range_km=range_km,
@@ -271,7 +269,6 @@ def build_link_state_snapshot(
                 node_b=pair[1],
                 interface_a=_terminal_interface(pair[0], ends[0]) if ends[0] is not None else "",
                 interface_b=_terminal_interface(pair[1], ends[1]) if ends[1] is not None else "",
-                admin=AdminState.UP,
                 carrier=CarrierState.DOWN,
                 routing=RoutingState.UNKNOWN,
                 range_km=None,

@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from nodalarc.models.events import VisibilityEvent
 from nodalarc.models.link_state import (
-    AdminState,
     CarrierState,
     LinkState,
     LinkStateSnapshot,
@@ -186,7 +185,6 @@ def _link(**overrides) -> dict:
         "node_b": TRUNK[1],
         "interface_a": "isl0",
         "interface_b": "isl0",
-        "admin": AdminState.UP,
         "carrier": CarrierState.UP,
         "routing": RoutingState.UNKNOWN,
         "range_km": 1.0e8,

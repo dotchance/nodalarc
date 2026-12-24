@@ -898,7 +898,7 @@ class SessionContext:
         return self.tick_wall_time
 
     async def _on_link_state_snapshot(self, msg) -> None:
-        from nodalarc.models.link_state import AdminState, CarrierState, LinkStateSnapshot
+        from nodalarc.models.link_state import CarrierState, LinkStateSnapshot
 
         self.last_link_event_wall_time = _time.monotonic()
         try:
@@ -917,7 +917,7 @@ class SessionContext:
         new_links: dict[str, LinkState] = {}
         new_traces: dict[str, LinkDecisionTrace] = {}
         for link in snapshot.links:
-            if link.admin == AdminState.UP and link.carrier == CarrierState.UP:
+            if link.carrier == CarrierState.UP:
                 missing = [
                     field
                     for field in (

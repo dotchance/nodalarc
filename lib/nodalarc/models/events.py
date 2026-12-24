@@ -169,9 +169,8 @@ class VisibilityEvent(BaseModel):
     latency_b_to_a_ms: float | None = None
     elevation_deg: float | None  # None for ISLs, float for ground links
     terminal_type: str  # "optical" or "rf"
-    # The terminal OME assigned the link at node_a and at node_b, on a scheduled link whose
-    # terminals are chosen per association. None on a link with fixed interfaces and on a pair
-    # that is not scheduled.
+    # The terminal OME assigned the link at node_a and at node_b. None on a pair that is not
+    # scheduled.
     terminal_index_a: int | None = None
     terminal_index_b: int | None = None
     scheduling_state: SchedulingState = "active"

@@ -12,7 +12,7 @@ publishes events to NATS JetStream.
 - **HeartbeatTick** - wall-clock liveness signal
 
 **NODALARC_LINKS stream:**
-- **LinkStateSnapshot** - complete admin/carrier/latency state with epoch_id, replace-not-merge (every 5 sim-seconds)
+- **LinkStateSnapshot** - complete carrier and latency state with epoch_id, replace-not-merge (every 5 sim-seconds)
 
 **NODALARC_SESSION stream (MaxMsgsPerSubject=1):**
 - **SessionEphemeris** - orbital elements for all satellites + fixed positions for ground stations, published once per epoch (session start and seek). Edges propagate locally.

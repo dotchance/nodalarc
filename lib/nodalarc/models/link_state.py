@@ -1,12 +1,14 @@
 # Copyright 2024-2026 .chance (dotchance)
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
-"""Three-layer link state model.
+"""OME's link state model.
 
-Every link has three causally dependent layers:
-  1. Admin state — is the interface administratively enabled?
-  2. Carrier state — does the physical signal exist? (only if admin UP)
-  3. Routing adjacency — has the routing protocol formed a neighbor? (only if carrier UP)
+A link has two layers here:
+  1. Carrier state — does the physical signal exist?
+  2. Routing adjacency — has the routing protocol formed a neighbor? (only if carrier UP)
+
+OME says nothing of a router's interface. Whether it is on is the router's own affair, and only
+its kernel knows (``nodalarc.models.link_interfaces``).
 
 LinkStateSnapshot is the complete authoritative state of all links at a point
 in time. Subscribers apply it as replace-not-merge — discard all prior state
@@ -36,19 +38,12 @@ type SchedulingState = Literal["active", "teardown"]
 type SignalState = Literal["opening", "open", "draining", "closed"]
 
 
-class AdminState(StrEnum):
-    """Interface administrative state. Lowest layer."""
-
-    UP = "UP"
-    DOWN = "DOWN"
-
-
 class CarrierState(StrEnum):
-    """Physical signal state. Only meaningful when admin is UP."""
+    """Physical signal state."""
 
     UP = "UP"
-    LOWERLAYERDOWN = "LOWERLAYERDOWN"  # admin UP, no carrier (GS idle state)
-    DOWN = "DOWN"  # admin DOWN — carrier question is moot
+    LOWERLAYERDOWN = "LOWERLAYERDOWN"  # the pair is in sight and holds no terminals
+    DOWN = "DOWN"  # no signal between the pair
 
 
 class RoutingState(StrEnum):
@@ -61,11 +56,7 @@ class RoutingState(StrEnum):
 
 
 class LinkState(BaseModel):
-    """Complete state of a single link at a point in time.
-
-    Admin DOWN short-circuits everything — a subscriber reading this
-    reconstructs the complete state without history.
-    """
+    """What OME says of a single link at a point in time, complete without history."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -73,7 +64,6 @@ class LinkState(BaseModel):
     node_b: str
     interface_a: str
     interface_b: str
-    admin: AdminState
     carrier: CarrierState
     routing: RoutingState
     range_km: float | None = None  # None when carrier is not UP
@@ -84,9 +74,8 @@ class LinkState(BaseModel):
     link_rule_id: str | None = None
     topology_mode: TopologyMode | None = None
     endpoint_segments: tuple[str, str] | None = None
-    # The terminal OME assigned the link at node_a and at node_b, on a link whose terminals are
-    # chosen per association. None on a link with fixed interfaces and on a pair that holds no
-    # association.
+    # The terminal OME assigned the link at node_a and at node_b. None on a pair that holds no
+    # terminals.
     terminal_index_a: int | None = None
     terminal_index_b: int | None = None
     scheduling_state: SchedulingState = "active"

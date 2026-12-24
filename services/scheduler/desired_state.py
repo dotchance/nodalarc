@@ -17,7 +17,7 @@ from typing import Literal
 
 from nodalarc.models.events import VisibilityEvent
 from nodalarc.models.link_events import LinkEndLoss
-from nodalarc.models.link_state import AdminState, CarrierState, LinkState, contact_id
+from nodalarc.models.link_state import CarrierState, LinkState, contact_id
 
 from scheduler.hearing import LinkHearing
 
@@ -324,7 +324,7 @@ def link_interfaces(
 def snapshot_row_is_up(link: LinkState, *, snapshot_sim_time: datetime) -> bool:
     """Whether a row of a LinkStateSnapshot states its link up. An up row timed apart from
     its snapshot is a corrupt snapshot and stops dispatch."""
-    if link.admin != AdminState.UP or link.carrier != CarrierState.UP:
+    if link.carrier != CarrierState.UP:
         return False
     if link.sim_time != snapshot_sim_time:
         raise ValueError(

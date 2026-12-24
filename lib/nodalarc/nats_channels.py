@@ -241,6 +241,22 @@ def actual_links_subscribe_subject(session_id: str) -> str:
     return f"{ROOT_LINKS}.{session_id}.actual.>"
 
 
+def link_interfaces_subject(session_id: str, node_id: str) -> str:
+    """One node's retained link-interface states (latest only).
+
+    The Node Agent that hosts the node's pod publishes the admin state of all its link
+    interfaces here at every change. On NODALARC_LINKS, where MaxMsgsPerSubject=1 keeps the
+    latest record of each node, so a restarted reader recovers every node's state with
+    LAST_PER_SUBJECT and then hears each change.
+    """
+    return f"{ROOT_LINKS}.{session_id}.interfaces.{node_id}"
+
+
+def link_interfaces_subscribe_subject(session_id: str) -> str:
+    """Wildcard for recovering and following every node's link-interface states."""
+    return f"{ROOT_LINKS}.{session_id}.interfaces.>"
+
+
 def session_ephemeris_subject(session_id: str) -> str:
     """Session ephemeris subject for a specific session."""
     return f"{ROOT_SESSION}.{session_id}.ephemeris"

@@ -154,6 +154,25 @@ link.
 The response contains one `LatencyResult` per requested entry. Aggregate
 success is true only when every entry succeeded and was verified.
 
+## Interface Watch
+
+The router in a pod owns the admin state of its link interfaces. The Node Agent
+has to know when a router turns one off or on, because an interface that is
+shut stops sending into the medium. One netlink socket in the server's namespace
+hears the link events of every pod on the server
+(`services/node_agent/interface_watch.py`). Each change goes out as one retained
+record that lists the admin state of all the node's link interfaces
+(`NodeLinkInterfaces`, on `nodalarc.links.{session_id}.interfaces.{node_id}`). The
+records keep the order of the changes, and an interface that goes off and on
+is reported both times.
+
+The kernel drops an interface's permanent neighbor entries when it is shut. The
+watch makes the entries of a long-delay link again when the router turns the
+interface on.
+
+If the watch fails, the Node Agent exits. The next one reads every interface and
+publishes every node's record again.
+
 ## Proof And Dirty Kernel
 
 Batch operations are not advertised as atomic Linux transactions. The honest contract is:

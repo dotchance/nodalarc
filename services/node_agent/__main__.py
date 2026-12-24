@@ -33,8 +33,10 @@ import uuid
 from pathlib import Path
 
 import nats
+from nodalarc.models.link_interfaces import NodeLinkInterfaces
 from nodalarc.nats_channels import (
     NATS_CONNECT_OPTIONS,
+    link_interfaces_subject,
     nats_url,
     node_agent_subject,
     wiring_progress_subject,
@@ -49,6 +51,8 @@ from nodalarc.substrate.wiring_status import wiring_row
 from node_agent import ops_events
 from node_agent.command_contract import RuntimeFence, WriterEpochFloor
 from node_agent.emulated_lan import emulated_lan_namespace_present
+from node_agent.handlers import restore_access_neighbors
+from node_agent.interface_watch import Following, InterfaceWatch
 from node_agent.proof_delivery import kubelet_pods_dir
 from node_agent.reconcile import (
     clean_and_verify_host_state,
@@ -284,6 +288,36 @@ async def main() -> None:
     stop = threading.Event()
 
     # -----------------------------------------------------------------------
+    # Interface watch — hears every router on this server turn its link
+    # interfaces on and off, and publishes each node's state at every change.
+    # -----------------------------------------------------------------------
+    interface_states: asyncio.Queue[NodeLinkInterfaces] = asyncio.Queue()
+    watch_failures: list[BaseException] = []
+
+    def _interface_watch_failed(exc: BaseException) -> None:
+        watch_failures.append(exc)
+        stop.set()
+
+    interface_watch = InterfaceWatch(
+        hostname=hostname,
+        report=lambda state: loop.call_soon_threadsafe(interface_states.put_nowait, state),
+        turned_on=lambda node_id, ifname: restore_access_neighbors(node_id, ifname, shared_handles),
+        failed=_interface_watch_failed,
+    )
+
+    async def _publish_interface_states() -> None:
+        # One at a time and acknowledged: a node's states reach the stream in the order they
+        # happened, and the last one is what a restarted reader finds. A state that cannot be
+        # stored ends this process; the next one reads every interface and publishes it.
+        js = nc.jetstream()
+        while True:
+            state = await interface_states.get()
+            await js.publish(
+                link_interfaces_subject(state.session_id, state.node_id),
+                state.model_dump_json().encode(),
+            )
+
+    # -----------------------------------------------------------------------
     # Wiring watcher — runs in thread pool executor (synchronous code).
     # Watches nodalarc-topology-wiring ConfigMap, executes wiring on change.
     # -----------------------------------------------------------------------
@@ -444,6 +478,7 @@ async def main() -> None:
                             _wait(seen_version)
                             continue
                         dispatch_gate.resume()
+                        interface_watch.follow(following(manifest_model, monitor_session_id, {}))
                         loop.call_soon_threadsafe(first_wiring_done.set)
                         last_resource_version = rv
                         expect_emulated_lan = False
@@ -488,6 +523,9 @@ async def main() -> None:
                         if not replace_handles_when_idle(dispatch_gate, shared_handles, handles):
                             _wait(seen_version)
                             continue
+                        interface_watch.follow(
+                            following(manifest_model, monitor_session_id, handles)
+                        )
                         loop.call_soon_threadsafe(first_wiring_done.set)
                         last_resource_version = rv
                         expect_emulated_lan = local_emulated_lan
@@ -508,6 +546,7 @@ async def main() -> None:
                         # restored. Retry the same manifest.
                         _wait(seen_version)
                         continue
+                    interface_watch.follow(following(manifest_model, monitor_session_id, handles))
                     loop.call_soon_threadsafe(first_wiring_done.set)
                     last_resource_version = rv
                     expect_emulated_lan = local_emulated_lan
@@ -517,6 +556,12 @@ async def main() -> None:
                     _wait(seen_version)
         finally:
             manifest_watch.stop()
+
+    interface_watch.start()
+    interface_publisher = asyncio.create_task(_publish_interface_states())
+    interface_publisher.add_done_callback(
+        lambda task: None if task.cancelled() else _interface_watch_failed(task.exception())
+    )
 
     # Start wiring watcher in thread pool.
     wiring_task = loop.run_in_executor(None, _wiring_watcher)
@@ -581,6 +626,8 @@ async def main() -> None:
         await asyncio.to_thread(stop.wait)
         if monitor_task.done():
             monitor_task.result()
+        if watch_failures:
+            raise RuntimeError("the interface watch failed") from watch_failures[0]
     finally:
         log.info("Shutting down...")
         stop.set()
@@ -591,6 +638,8 @@ async def main() -> None:
             # A running wiring pass still publishes progress on this loop.
             # Finish it before closing its NATS connection or the event loop.
             await wiring_task
+            await asyncio.to_thread(interface_watch.stop)
+            interface_publisher.cancel()
         finally:
             try:
                 if sub is not None:
@@ -712,6 +761,23 @@ def perform_rewire(
         raise
     dispatch_gate.resume()
     return statuses
+
+
+def following(manifest: WiringManifest, session_id: str, handles: dict) -> Following:
+    """What the interface watch follows after a wiring pass: the link interfaces the manifest
+    gives each local node."""
+    return Following(
+        session_id=session_id,
+        wiring_generation=manifest.wiring_generation,
+        handles=dict(handles),
+        interfaces={
+            node_id: tuple(
+                interface["name"] for interface in manifest.nodes[node_id].gnd_interfaces
+            )
+            for node_id in handles
+            if manifest.nodes[node_id].gnd_interfaces
+        },
+    )
 
 
 def withdraw_and_clean(dispatch_gate, shared_handles: dict) -> bool:

@@ -1,0 +1,30 @@
+# Copyright 2024-2026 .chance (dotchance)
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
+"""What each router does with its own link interfaces, as its kernel holds it."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+
+class NodeLinkInterfaces(BaseModel):
+    """The admin state of every link interface of one node.
+
+    The router in the pod sets it, from its configuration and from its user's commands
+    (``shutdown``, ``no shutdown``). NodalArc only reads it. The Node Agent that hosts the pod
+    publishes a new record at every change, and each record replaces the one before.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    session_id: str
+    wiring_generation: str
+    node_id: str
+    # The server whose Node Agent read the kernel.
+    hostname: str
+    # Interface name -> whether the interface is admin up.
+    admin_up: dict[str, bool]
+    observed_at: datetime

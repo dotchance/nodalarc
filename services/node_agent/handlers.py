@@ -572,6 +572,26 @@ def _pin_access_neighbors(
     ]
 
 
+def restore_access_neighbors(
+    node_id: str, ifname: str, handles: dict[str, NamespaceHandle]
+) -> None:
+    """Pin the peer's addresses again on an interface its router turned on. The kernel drops an
+    interface's permanent neighbor entries when it is shut, and turning it on brings none back,
+    so a long-delay pass would lose its only way to resolve the peer. The host port's contact
+    names the peer; an interface with no long-delay contact has no pins."""
+    if not handles[node_id].carries_long_delay_access:
+        return
+    host_ifname = terminal_host_name(node_id, ifname)
+    tag = namespace_ops.contact_tag(host_ifname)
+    if tag is None:
+        return
+    peer_node_id, peer_ifname = tag.peer.split("/")
+    _pin_access_neighbors(node_id, ifname, peer_node_id, peer_ifname, handles)
+    if namespace_ops.contact_of(host_ifname) != tag.contact_id:
+        # The pass ended meanwhile and removed its own pins before these were made.
+        _unpin_access_neighbors(node_id, ifname, peer_node_id, peer_ifname, handles)
+
+
 def _unpin_access_neighbors(
     node_id: str,
     ifname: str,

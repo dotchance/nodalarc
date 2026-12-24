@@ -38,6 +38,8 @@ ROOT = Path(__file__).resolve().parents[3]
 SHIPPED_ROOT = ROOT / "catalog" / "nodalarc"
 SIMPLE_SESSION = SHIPPED_ROOT / "sessions" / "earth-leo-simple.yaml"
 QUIC_SESSION = SHIPPED_ROOT / "sessions" / "earth-luna-quic.yaml"
+# Several routing domains, and a static boundary between two of them.
+BOUNDARY_SESSION = SHIPPED_ROOT / "sessions" / "earth-luna-mars-dtn.yaml"
 PENDING_EDITS = TypeAdapter(BuilderPendingEdits)
 SHIPPED_CONSTELLATION = SHIPPED_ROOT / "constellations" / "earth" / "leo" / "earth-leo-ring-36.yaml"
 SHIPPED_NODE = SHIPPED_ROOT / "nodes" / "space" / "starlink-v2-mesh.yaml"
@@ -414,7 +416,7 @@ def test_a_nearest_n_rule_without_n_names_the_field_where_the_yaml_holds_it(
 def test_a_value_error_keeps_its_text_without_the_value_error_prefix(
     snapshot: CatalogReadSnapshot,
 ) -> None:
-    session = _load(QUIC_SESSION)
+    session = _load(BOUNDARY_SESSION)
     domains = session["routing"]["domains"]
     domains[1]["id"] = domains[0]["id"]
 
@@ -639,7 +641,7 @@ def _removal(session: dict[str, Any], list_pointer: str, ids_wanted: list[str]):
 
 
 def test_pending_edits_land_in_the_same_place_whatever_the_batch_order() -> None:
-    session = _accepted(QUIC_SESSION)
+    session = _accepted(BOUNDARY_SESSION)
     untouched = deepcopy(session)
     rule_ids = _ids(session, "/link_rules")
     kept = [rule_id for rule_id in reversed(rule_ids) if rule_id != "luna_access"]
@@ -654,7 +656,7 @@ def test_pending_edits_land_in_the_same_place_whatever_the_batch_order() -> None
         _edited(
             session,
             "/routing/domains",
-            "luna_domain",
+            "mars_domain",
             timers={"hello_interval_s": 2, "hold_interval_s": 7},
         ),
         _boundaries(session["routing"]["boundaries"], boundaries),
@@ -672,18 +674,18 @@ def test_pending_edits_land_in_the_same_place_whatever_the_batch_order() -> None
     # The list edit orders the members it kept; new members follow it in id order.
     assert _ids(candidate, "/link_rules") == [*kept, "aa_isl", "zz_isl"]
     assert _member(candidate, "/link_rules", "leo_isl")["constraints"] == {"max_range_km": 12345.0}
-    assert _member(candidate, "/routing/domains", "luna_domain")["timers"] == {
+    assert _member(candidate, "/routing/domains", "mars_domain")["timers"] == {
         "hello_interval_s": 2,
         "hold_interval_s": 7,
     }
     assert candidate["routing"]["boundaries"] == boundaries
-    ref = CatalogRef("user:sessions/earth-luna-quic.yaml")
+    ref = CatalogRef("user:sessions/earth-luna-mars-dtn.yaml")
     canonical = canonicalize_persisted_configuration(ref, candidate).canonical_json
     assert _ids(canonical, "/link_rules") == _ids(candidate, "/link_rules")
 
 
 def test_a_stale_base_leaves_its_edit_out_and_names_it() -> None:
-    session = _accepted(QUIC_SESSION)
+    session = _accepted(BOUNDARY_SESSION)
     leo_isl = _member(session, "/link_rules", "leo_isl")
     timers = {"hello_interval_s": 2, "hold_interval_s": 7}
     edits = (
@@ -698,17 +700,17 @@ def test_a_stale_base_leaves_its_edit_out_and_names_it() -> None:
         {
             "kind": "list",
             "list_pointer": "/routing/domains",
-            "ids_before": ["luna_domain", "earth_domain"],
-            "ids_wanted": ["luna_domain"],
+            "ids_before": ["mars_domain", "earth_luna_domain"],
+            "ids_wanted": ["mars_domain"],
         },
         _boundaries([], []),
-        _edited(session, "/routing/domains", "earth_domain", timers=timers),
+        _edited(session, "/routing/domains", "earth_luna_domain", timers=timers),
     )
 
     candidate, outcomes = _apply(session, *edits)
 
     expected = deepcopy(session)
-    _member(expected, "/routing/domains", "earth_domain")["timers"] = timers
+    _member(expected, "/routing/domains", "earth_luna_domain")["timers"] = timers
     assert candidate == expected
     assert [outcome.status for outcome in outcomes] == ["stale"] * 5 + ["applied"]
     messages = [outcome.issues[0].message for outcome in outcomes[:5]]
@@ -773,7 +775,7 @@ def test_an_incomplete_edit_is_written_and_named_where_it_lands() -> None:
 
 
 def test_removing_the_last_domain_drops_routing_only_once_no_boundary_remains() -> None:
-    session = _accepted(QUIC_SESSION)
+    session = _accepted(BOUNDARY_SESSION)
     no_domains = _removal(session, "/routing/domains", [])
 
     candidate, outcomes = _apply(session, no_domains)
@@ -789,12 +791,12 @@ def test_removing_the_last_domain_drops_routing_only_once_no_boundary_remains() 
     )
     assert "routing" not in candidate
     assert [outcome.status for outcome in outcomes] == ["applied", "applied"]
-    ref = CatalogRef("user:sessions/earth-luna-quic.yaml")
+    ref = CatalogRef("user:sessions/earth-luna-mars-dtn.yaml")
     assert canonicalize_persisted_configuration(ref, candidate).canonical_json == candidate
 
     # A domain created in the same batch keeps the section and its boundaries.
     candidate, outcomes = _apply(
-        session, no_domains, _created(session, "/routing/domains", "earth_domain", "solo")
+        session, no_domains, _created(session, "/routing/domains", "earth_luna_domain", "solo")
     )
     assert _ids(candidate, "/routing/domains") == ["solo"]
     assert candidate["routing"]["boundaries"] == session["routing"]["boundaries"]
@@ -861,7 +863,7 @@ def _edits_request(session: dict[str, Any], *edits: dict[str, Any]) -> BuilderCo
 def test_compile_applies_pending_edits_and_echoes_the_draft_it_was_sent(
     snapshot: CatalogReadSnapshot,
 ) -> None:
-    session = _accepted(QUIC_SESSION)
+    session = _accepted(BOUNDARY_SESSION)
     untouched = deepcopy(session)
     timers = {"hello_interval_s": 2, "hold_interval_s": 7}
     boundaries = deepcopy(session["routing"]["boundaries"])
@@ -871,7 +873,7 @@ def test_compile_applies_pending_edits_and_echoes_the_draft_it_was_sent(
     request = _edits_request(
         session,
         _edited(session, "/link_rules", "leo_isl", topology=topology),
-        _edited(session, "/routing/domains", "luna_domain", timers=timers),
+        _edited(session, "/routing/domains", "mars_domain", timers=timers),
         _boundaries(session["routing"]["boundaries"], boundaries),
     )
 
@@ -886,7 +888,7 @@ def test_compile_applies_pending_edits_and_echoes_the_draft_it_was_sent(
     canonical = result.canonical_session_json
     assert canonical is not None
     assert _member(canonical, "/link_rules", "leo_isl")["topology"] == topology
-    domain_timers = _member(canonical, "/routing/domains", "luna_domain")["timers"]
+    domain_timers = _member(canonical, "/routing/domains", "mars_domain")["timers"]
     assert (domain_timers["hello_interval_s"], domain_timers["hold_interval_s"]) == (2, 7)
     assert canonical["routing"]["boundaries"] == boundaries
     assert result.resolved_preview is not None
@@ -895,7 +897,7 @@ def test_compile_applies_pending_edits_and_echoes_the_draft_it_was_sent(
     # The edits compile exactly as the edited session does when it is the draft.
     edited = deepcopy(session)
     _member(edited, "/link_rules", "leo_isl")["topology"] = topology
-    _member(edited, "/routing/domains", "luna_domain")["timers"] = timers
+    _member(edited, "/routing/domains", "mars_domain")["timers"] = timers
     edited["routing"]["boundaries"] = boundaries
     direct = compile_builder_draft(_request(edited), snapshot, available_node_count=1_000_000)
     assert canonical == direct.canonical_session_json

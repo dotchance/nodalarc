@@ -6,10 +6,10 @@ of two bodies is refused.
 
 The user forks the shipped lunar DTN relay vehicle in the Builder library and adds an access
 terminal for Earth stations, so one bus serves lunar stations and an Earth station at once. A copy
-of earth-luna-dtn points the Earth DTN station's access rule at that terminal, runs the Earth DTN
-stations in the lunar IS-IS domain, and starts while the relay is in view of Tidbinbilla
-(2026-06-08 16:30 to 2026-06-09 01:50 UTC). No shipped terminal reaches the Moon, so the copy
-uses the geometry-only ground link model, which enforces line of sight and the elevation mask.
+of earth-luna-dtn points the Earth DTN station's access rule at that terminal and starts while the
+relay is in view of Tidbinbilla (2026-06-08 16:30 to 2026-06-09 01:50 UTC). No shipped terminal
+reaches the Moon, so the copy uses the geometry-only ground link model, which enforces line of
+sight and the elevation mask.
 """
 
 from __future__ import annotations
@@ -131,10 +131,6 @@ def test_an_earth_station_carries_traffic_to_the_moon_through_a_lunar_orbiter(
         "select": {"segment": "luna_relay"},
         "terminal": _by_mount(earth_mount),
     }
-    domains = {domain["id"]: domain for domain in document["routing"]["domains"]}
-    dtn_earth = {"all": [{"segment": "dtn_earth_ground"}, {"tag": "leo"}]}
-    domains["earth_domain"]["selectors"][0]["any"].remove(dtn_earth)
-    domains["luna_domain"]["selectors"][0]["any"].append(dtn_earth)
     document["simulation"]["ground_link_model"] = "geometry_only"
     document["simulation"]["acknowledge_geometry_only"] = True
     document["time"]["start_time"] = "2026-06-08T17:00:00Z"

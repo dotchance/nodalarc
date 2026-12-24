@@ -2735,7 +2735,7 @@ def test_object_edit_reports_a_hello_interval_past_the_default_hold_once(
 def test_object_edit_field_controls_edit_objects_no_card_writes_back(
     service: BuilderVisualDraftService,
 ) -> None:
-    target_ref, revision, session = _accepted(service, "earth-luna-dtn")
+    target_ref, revision, session = _accepted(service, "earth-luna-mars-dtn")
 
     rule = _member(session, "/link_rules", "relay_geo_access")
     rule_address = {**_RULE_ADDRESS, "id": "relay_geo_access"}
@@ -2778,8 +2778,8 @@ def test_object_edit_field_controls_edit_objects_no_card_writes_back(
     assert ranged.widget is None
     assert ranged.working == {**rule, "constraints": {"max_range_km": 12345.0}}
 
-    domain = _member(session, "/routing/domains", "earth_domain")
-    domain_address = {**_DOMAIN_ADDRESS, "id": "earth_domain"}
+    domain = _member(session, "/routing/domains", "earth_luna_domain")
+    domain_address = {**_DOMAIN_ADDRESS, "id": "earth_luna_domain"}
     described = _object_edit(
         service,
         target_ref=target_ref,
@@ -2976,7 +2976,7 @@ def test_object_edit_names_a_removed_required_field_in_an_issue(
 def test_object_edit_refuses_id_changes_and_unknown_controls(
     service: BuilderVisualDraftService,
 ) -> None:
-    target_ref, revision, session = _accepted(service, "earth-luna-dtn")
+    target_ref, revision, session = _accepted(service, "earth-luna-mars-dtn")
     rule = _member(session, "/link_rules", "relay_geo_access")
     address = {**_RULE_ADDRESS, "id": "relay_geo_access"}
     described = _object_edit(
@@ -3241,11 +3241,11 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
     service: BuilderVisualDraftService,
 ) -> None:
     opened = service.open(
-        BuilderVisualDraftOpenRequest(source_ref="nodalarc:sessions/earth-luna-quic.yaml")
+        BuilderVisualDraftOpenRequest(source_ref="nodalarc:sessions/earth-luna-mars-dtn.yaml")
     )
     assert opened.applied_session is not None
     domain_ids = [domain["id"] for domain in opened.applied_session["routing"]["domains"]]
-    assert domain_ids == ["earth_domain", "luna_domain"]
+    assert domain_ids == ["earth_luna_domain", "mars_domain", "deep_space_domain"]
 
     # Each edit and the session they make are structurally valid, so the batch is accepted.
     result = _apply_edits(
@@ -3256,7 +3256,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
                 "kind": "list",
                 "list_pointer": "/routing/domains",
                 "ids_before": domain_ids,
-                "ids_wanted": ["luna_domain"],
+                "ids_wanted": ["earth_luna_domain", "deep_space_domain"],
             }
         ],
     )
@@ -3265,7 +3265,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
     accepted = result.assembly.visual_draft
     assert accepted.applied_session is not None
     assert accepted.applied_session["routing"]["boundaries"][0]["export"][0]["from"] == (
-        "earth_domain"
+        "mars_domain"
     )
 
     compiled = result.assembly.compile_result
@@ -3279,8 +3279,8 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
         (
             "builder.semantic.session_resolution",
             "semantic",
-            "routing boundary 0 over 'geo_to_luna' export 0 'from' names undeclared "
-            "routing domain 'earth_domain'",
+            "routing boundary 0 over 'earth_mars_trunk' export 0 'from' names undeclared "
+            "routing domain 'mars_domain'",
         )
     ]
 

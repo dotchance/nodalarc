@@ -10,8 +10,8 @@ session:
     three Mars bases, low and areostationary Mars relays, an optical trunk across the Earth-Mars
     light time (338 s one way at the 2027 opposition) to an Earth GEO deep-space relay and
     two optical ground stations, every relay and endpoint host running NASA HDTN over LTP.
-    The two DTN networks are independent; each Earth relay network reaches its far body through
-    a static boundary.'
+    The two DTN networks are independent. Earth and Luna run one IS-IS domain; the deep-space
+    relay reaches Mars through a static boundary.'
 segments:
 - id: leo
   source: nodalarc:constellations/earth/leo/earth-leo-polar-66.yaml
@@ -483,7 +483,7 @@ addressing:
     allocation: by_node_order
 routing:
   domains:
-  - id: earth_domain
+  - id: earth_luna_domain
     protocol: isis
     selectors:
     - any:
@@ -496,12 +496,6 @@ routing:
       - all:
         - segment: dtn_earth_ground
         - tag: leo
-    area_assignment:
-      strategy: flat
-  - id: luna_domain
-    protocol: isis
-    selectors:
-    - any:
       - segment: luna_relay
       - all:
         - segment: luna_ground
@@ -528,21 +522,6 @@ routing:
     area_assignment:
       strategy: flat
   boundaries:
-  - over: geo_to_luna
-    adapter: static_ip
-    export:
-    - from: earth_domain
-      to: luna_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
-    - from: luna_domain
-      to: earth_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
   - over: earth_mars_trunk
     adapter: static_ip
     export:

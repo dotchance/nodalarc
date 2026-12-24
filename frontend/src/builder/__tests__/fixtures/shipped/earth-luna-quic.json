@@ -394,38 +394,12 @@
         }
       ],
       "routing": {
-        "boundaries": [
-          {
-            "adapter": "static_ip",
-            "export": [
-              {
-                "export_node_loopbacks": true,
-                "from": "earth_domain",
-                "install_via": "peer_loopback",
-                "prefixes": {
-                  "aggregate_of": "originated"
-                },
-                "to": "luna_domain"
-              },
-              {
-                "export_node_loopbacks": true,
-                "from": "luna_domain",
-                "install_via": "peer_loopback",
-                "prefixes": {
-                  "aggregate_of": "originated"
-                },
-                "to": "earth_domain"
-              }
-            ],
-            "over": "geo_to_luna"
-          }
-        ],
         "domains": [
           {
             "area_assignment": {
               "strategy": "flat"
             },
-            "id": "earth_domain",
+            "id": "earth_luna_domain",
             "protocol": "isis",
             "selectors": [
               {
@@ -448,20 +422,7 @@
                   },
                   {
                     "segment": "relay_ground"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "area_assignment": {
-              "strategy": "flat"
-            },
-            "id": "luna_domain",
-            "protocol": "isis",
-            "selectors": [
-              {
-                "any": [
+                  },
                   {
                     "segment": "luna_relay"
                   },
@@ -1246,7 +1207,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -1381,7 +1342,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -1516,7 +1477,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -1651,7 +1612,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -1786,7 +1747,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -1921,7 +1882,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2056,7 +2017,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2191,7 +2152,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2326,7 +2287,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2461,7 +2422,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2596,7 +2557,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2731,7 +2692,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2866,7 +2827,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3001,7 +2962,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3136,7 +3097,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3271,7 +3232,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3406,7 +3367,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3541,7 +3502,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3676,7 +3637,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3811,7 +3772,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3946,7 +3907,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4081,7 +4042,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4216,7 +4177,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4351,7 +4312,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4486,7 +4447,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4621,7 +4582,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4756,7 +4717,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4891,7 +4852,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5026,7 +4987,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5161,7 +5122,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5296,7 +5257,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5431,7 +5392,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5566,7 +5527,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5701,7 +5662,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5836,7 +5797,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5971,7 +5932,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6106,7 +6067,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6241,7 +6202,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6376,7 +6337,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6511,7 +6472,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6646,7 +6607,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6781,7 +6742,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6916,7 +6877,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7051,7 +7012,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7186,7 +7147,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7321,7 +7282,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7456,7 +7417,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7591,7 +7552,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7726,7 +7687,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7861,7 +7822,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7996,7 +7957,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8131,7 +8092,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8266,7 +8227,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8401,7 +8362,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8536,7 +8497,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8671,7 +8632,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8806,7 +8767,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8941,7 +8902,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9076,7 +9037,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9211,7 +9172,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9346,7 +9307,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9481,7 +9442,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9616,7 +9577,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9751,7 +9712,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9886,7 +9847,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10021,7 +9982,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10155,8 +10116,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10294,8 +10255,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10433,8 +10394,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10572,8 +10533,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10711,8 +10672,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10850,8 +10811,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10989,8 +10950,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11128,8 +11089,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "earth_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11267,12 +11228,20 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": true,
-              "domain_id": "luna_domain",
+              "as_boundary": false,
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
                   "name": "gnd0"
+                },
+                {
+                  "area_id": null,
+                  "name": "isl2"
+                },
+                {
+                  "area_id": null,
+                  "name": "isl3"
                 }
               ],
               "protocol": "isis"
@@ -11389,7 +11358,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11535,7 +11504,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11637,7 +11606,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11735,7 +11704,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "luna_domain",
+              "domain_id": "earth_luna_domain",
               "interfaces": [
                 {
                   "area_id": null,

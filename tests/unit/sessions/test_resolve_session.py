@@ -543,7 +543,9 @@ def test_a_boundary_naming_an_undeclared_domain_is_refused_as_that_boundary(
     """Removing a domain also leaves its routers in no domain. The boundary
     that still names the domain is the refusal."""
     session = yaml.safe_load(
-        (SHIPPED_ROOT / "sessions" / "earth-luna-quic.yaml").read_text(encoding="utf-8")
+        (SHIPPED_ROOT / "sessions" / "earth-leo-heo-geo-luna-reachability.yaml").read_text(
+            encoding="utf-8"
+        )
     )
     session["routing"]["domains"] = [
         domain for domain in session["routing"]["domains"] if domain["id"] != removed_domain

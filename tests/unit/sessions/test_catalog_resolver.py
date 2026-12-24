@@ -598,15 +598,18 @@ def _interfaces_of_mount(resolved, node_id: str, mount: str) -> set[str]:
 
 
 def test_a_link_a_static_boundary_crosses_gives_no_interface_a_routing_instance() -> None:
-    """earth-luna-dtn joins its two IS-IS domains by a static_ip boundary over geo_to_luna.
+    """The reachability session joins its two IS-IS domains by a static_ip boundary over
+    geo_to_luna.
 
     The lunar relay's relay_optical mount is drawn on by that rule alone, so its interfaces
     can carry only links the boundary crosses, and they run no instance. A GEO relay's
-    relay_optical mount also carries leo_to_geo links inside earth_domain, so its
+    relay_optical mount also carries meo_to_geo links inside earth_domain, so its
     interfaces run earth_domain. No instance has a link between a GEO relay and the lunar
     relay.
     """
-    resolved = resolve_session(_load("earth-luna-dtn.yaml"), catalog=shipped_read_view())
+    resolved = resolve_session(
+        _load("earth-leo-heo-geo-luna-reachability.yaml"), catalog=shipped_read_view()
+    )
     relay, geo = "luna-relay-sat-p00s00", "geo-relay-sat-p00s00"
 
     boundary_only = _interfaces_of_mount(resolved, relay, "relay_optical")

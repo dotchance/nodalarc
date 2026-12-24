@@ -253,7 +253,7 @@ addressing:
     allocation: by_node_order
 routing:
   domains:
-  - id: earth_domain
+  - id: earth_luna_domain
     protocol: isis
     selectors:
     - any:
@@ -263,34 +263,12 @@ routing:
         - segment: client_ground
         - tag: leo
       - segment: relay_ground
-    area_assignment:
-      strategy: flat
-  - id: luna_domain
-    protocol: isis
-    selectors:
-    - any:
       - segment: luna_relay
       - all:
         - segment: luna_ground
         - tag: luna
     area_assignment:
       strategy: flat
-  boundaries:
-  - over: geo_to_luna
-    adapter: static_ip
-    export:
-    - from: earth_domain
-      to: luna_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
-    - from: luna_domain
-      to: earth_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
 simulation:
   candidate_limits:
     max_pairs_per_rule: 2000

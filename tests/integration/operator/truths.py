@@ -601,8 +601,13 @@ def far_sites_answer_no_sooner_than_light(operator: Operator, shown: ShownNetwor
         if source == destination or not targets:
             continue
         before = watch(operator, 4.0).least_round_trip_ms(source, destination)
+        # A reply between two sites can take longer than five seconds by way of the Moon, and
+        # routers need not use the shortest path.
+        listen_s = 5.0 + 2 * (before or 0.0) / 1000
         with operator.terminal(source) as terminal:
-            replies = ping_reply_times_ms(terminal.run(f"ping {targets[0]}", interrupt_after=5.0))
+            replies = ping_reply_times_ms(
+                terminal.run(f"ping {targets[0]}", interrupt_after=listen_s)
+            )
         after = watch(operator, 4.0).least_round_trip_ms(source, destination)
         print(
             f"far: {domain}: {source} -> {destination} ({targets[0]}): "

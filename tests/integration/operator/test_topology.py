@@ -294,23 +294,30 @@ def test_a_relay_hands_over_to_the_nearer_satellite_of_the_other_body(
     new = links[new_far]
     old_interface, new_interface = link_interface(old, relay), link_interface(new, relay)
 
-    # The order in the kernel, from the recorded history.
-    events = [
-        event
-        for event in recorded_link_events(operator)
-        if relay in (event["node_a"], event["node_b"])
-        and datetime.fromisoformat(event["sim_time"]).timestamp() >= target.timestamp()
-    ]
-    ups = [
-        event
-        for event in events
-        if event["event_type"] == "LinkUp" and new_far in (event["node_a"], event["node_b"])
-    ]
-    downs = [
-        event
-        for event in events
-        if event["event_type"] == "LinkDown" and old_far in (event["node_a"], event["node_b"])
-    ]
+    # The order in the kernel, from the recorded history. The old link goes down when the last
+    # light sent on it has arrived, after NodalArc stopped showing the link.
+    deadline = time.monotonic() + 15.0
+    while True:
+        events = [
+            event
+            for event in recorded_link_events(operator)
+            if relay in (event["node_a"], event["node_b"])
+            and datetime.fromisoformat(event["sim_time"]).timestamp() >= target.timestamp()
+        ]
+        ups = [
+            event
+            for event in events
+            if event["event_type"] == "LinkUp" and new_far in (event["node_a"], event["node_b"])
+        ]
+        downs = [
+            event
+            for event in events
+            if event["event_type"] == "LinkDown" and old_far in (event["node_a"], event["node_b"])
+        ]
+        old_link_ended = ups and any(_wall(down) > _wall(ups[0]) for down in downs)
+        if old_link_ended or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
     for event in sorted(ups + downs, key=_wall):
         print(
             f"relay handover: recorded {event['event_type']} {event['node_a']} "
@@ -337,13 +344,20 @@ def test_a_relay_hands_over_to_the_nearer_satellite_of_the_other_body(
         f"{old_far} has {'carrier' if old_interface in up else 'no carrier'}"
     )
 
-    # The satellite the relay left is now one hop beyond the new link, in the other domain.
+    # The satellite the relay left is now one hop beyond the new link.
     destination = loopback_of(shown.nodes[old_far])
     round_trip = new["latency_a_to_b_ms"] + new["latency_b_to_a_ms"]
+    # The routing protocol comes up on the new link after several light times. Until then the relay
+    # has no route once the old link is gone.
+    left_at, replies = time.monotonic(), []
     with operator.terminal(relay) as terminal:
-        printed = terminal.run(f"ping {destination}", interrupt_after=20.0)
-    print(f"relay handover: {relay} ping {old_far} ({destination}):\n{printed}")
-    replies = ping_reply_times_ms(printed)
+        while not replies and time.monotonic() - left_at < 45.0:
+            printed = terminal.run(f"ping {destination}", interrupt_after=8.0)
+            replies = ping_reply_times_ms(printed)
+    print(
+        f"relay handover: {relay} ping {old_far} ({destination}), "
+        f"{time.monotonic() - left_at:.0f} s after the handover:\n{printed}"
+    )
     assert replies, f"{relay}: ping {old_far} ({destination}) across {new_far} gets no reply"
     assert min(replies) >= round_trip, (
         f"{relay}: ping {old_far} answered in {min(replies):.3f} ms; the link to {new_far} "

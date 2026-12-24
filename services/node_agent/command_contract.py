@@ -21,6 +21,7 @@ from node_agent.writer_lease_view import LeaseEpoch
 KIND_BATCH_LINK_DOWN = "BatchLinkDown"
 KIND_BATCH_LINK_UP = "BatchLinkUp"
 KIND_SET_LATENCY = "SetLatency"
+KIND_SET_CARRIER = "SetCarrier"
 KIND_KERNEL_INVENTORY = "KernelInventory"
 
 
@@ -221,6 +222,34 @@ def _validate_peer_latency(entry, *, operation: str) -> None:
         )
 
 
+def _validate_carrier(entry, *, operation: str) -> None:
+    """Every entry says whether its end has carrier. An omitted one would read as "off", and a
+    router would be told it hears nothing because nobody said what it hears."""
+    if entry.carrier not in (node_agent_pb2.CARRIER_ON, node_agent_pb2.CARRIER_OFF):
+        raise CommandContractError(
+            node_agent_pb2.NODE_AGENT_INVALID_FIELD,
+            f"{operation} entry {entry.node_id}/{entry.interface_name} states no carrier",
+        )
+
+
+def _validate_both_carriers(entry, *, operation: str) -> None:
+    """An entry that wires both ends says it for each; every other entry says it for its own."""
+    _validate_carrier(entry, operation=operation)
+    stated = entry.peer_carrier in (node_agent_pb2.CARRIER_ON, node_agent_pb2.CARRIER_OFF)
+    if _wires_both_ends(entry) != stated:
+        raise CommandContractError(
+            node_agent_pb2.NODE_AGENT_INVALID_FIELD,
+            f"{operation} peer_carrier belongs to LOCAL pass entries, and to every one of them",
+        )
+
+
+def validate_set_carrier_request(request, *, fence: RuntimeFence) -> None:
+    validate_envelope(request, expected_kind=KIND_SET_CARRIER, fence=fence)
+    for entry in request.entries:
+        _validate_common_interface(entry, operation=KIND_SET_CARRIER)
+        _validate_carrier(entry, operation=KIND_SET_CARRIER)
+
+
 def validate_batch_link_up_request(request, *, fence: RuntimeFence) -> None:
     validate_envelope(request, expected_kind=KIND_BATCH_LINK_UP, fence=fence)
     for iface in request.interfaces:
@@ -232,6 +261,7 @@ def validate_batch_link_up_request(request, *, fence: RuntimeFence) -> None:
             )
         _validate_peer_latency(iface, operation=KIND_BATCH_LINK_UP)
         _validate_terminal_rates(iface, operation=KIND_BATCH_LINK_UP)
+        _validate_both_carriers(iface, operation=KIND_BATCH_LINK_UP)
         # Every entry states what it does: an omitted stage would otherwise open a long-delay end
         # before its peer's receive queue delays what it sends.
         if iface.stage not in (
@@ -304,6 +334,7 @@ def _validate_long_delay_inventory(request) -> None:
                     "an expected-up long-delay end needs receive_latency_ms > 0",
                 )
             _validate_terminal_rates(entry, operation=KIND_KERNEL_INVENTORY)
+            _validate_both_carriers(entry, operation=KIND_KERNEL_INVENTORY)
 
 
 def validate_kernel_inventory_request(request, *, fence: RuntimeFence) -> None:
@@ -330,6 +361,7 @@ def validate_kernel_inventory_request(request, *, fence: RuntimeFence) -> None:
                     "latency_ms must be >= 0 for expected-up verification",
                 )
             _validate_terminal_rates(entry, operation=KIND_KERNEL_INVENTORY)
+            _validate_both_carriers(entry, operation=KIND_KERNEL_INVENTORY)
         _validate_peer_latency(entry, operation=KIND_KERNEL_INVENTORY)
         if entry.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
             if entry.vni <= 0:

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 from scheduler.actuation import EndSurvey
 from scheduler.desired_state import ActiveLinkInfo, Contact
+from scheduler.hearing import SENDING_ALWAYS, LinkHearing
 
 LinkPair = tuple[str, str]
 
@@ -36,10 +37,12 @@ LinkPair = tuple[str, str]
 @dataclass(frozen=True)
 class AdoptedOpen:
     """Both ends carry ``contact`` with admission open. ``receive_ms`` is each end's receive
-    queue delay by node id: what the earlier Scheduler commanded for the direction it receives."""
+    queue delay by node id: what the earlier Scheduler commanded for the direction it receives.
+    ``carrier`` is whether each end has carrier, by node id."""
 
     contact: Contact
     receive_ms: Mapping[str, float]
+    carrier: Mapping[str, bool]
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,7 @@ class RecoveredContact:
     contact: Contact
     carried: Mapping[str, str]
     receive_ms: Mapping[str, float]
+    carrier: Mapping[str, bool]
 
 
 def classify_surveyed_pair(
@@ -65,18 +69,23 @@ def classify_surveyed_pair(
     if not carried:
         return None
     receive_ms = {node: surveys[node].receive_latency_ms for node in carried}
+    carrier = {node: surveys[node].carrier for node in carried}
     names = set(carried.values())
     if (
         len(carried) == 2
         and len(names) == 1
         and not any(surveys[node].admission_stopped for node in pair)
     ):
-        return AdoptedOpen(contact=Contact.from_contact_id(names.pop()), receive_ms=receive_ms)
+        return AdoptedOpen(
+            contact=Contact.from_contact_id(names.pop()), receive_ms=receive_ms, carrier=carrier
+        )
     contacts = sorted(
         (Contact.from_contact_id(name) for name in names),
         key=lambda contact: (contact.epoch_id, contact.opened_at),
     )
-    return RecoveredContact(contact=contacts[0], carried=carried, receive_ms=receive_ms)
+    return RecoveredContact(
+        contact=contacts[0], carried=carried, receive_ms=receive_ms, carrier=carrier
+    )
 
 
 def ground_contacts(
@@ -115,11 +124,13 @@ def adopted_link_info(
 ) -> ActiveLinkInfo:
     """The link record of an adopted contact. The orbital delays are OME's and unknown until its
     next snapshot; the record holds the delays the kernel queues carry, which the first
-    reconcile retimes to OME's. An end that carries no contact has no queue delay (0)."""
+    reconcile retimes to OME's. An end that carries no contact has no queue delay (0). When each
+    direction was first sent is not in the kernel either: an adopted contact counts as sent long
+    ago, and the carrier each end has is what the kernel shows."""
     # node_b's queue delays what node_a transmits (a_to_b), node_a's what node_b transmits.
     a_to_b = found.receive_ms.get(pair[1], 0.0)
     b_to_a = found.receive_ms.get(pair[0], 0.0)
-    return ActiveLinkInfo(
+    info = ActiveLinkInfo(
         interface_a=interfaces[0],
         interface_b=interfaces[1],
         latency_a_to_b_ms=a_to_b,
@@ -127,3 +138,8 @@ def adopted_link_info(
         commanded_netem_ms=(a_to_b, b_to_a),
         contact=found.contact,
     )
+    info.hearing = LinkHearing(
+        sent=(SENDING_ALWAYS, SENDING_ALWAYS),
+        carrier=(found.carrier.get(pair[0], False), found.carrier.get(pair[1], False)),
+    )
+    return info

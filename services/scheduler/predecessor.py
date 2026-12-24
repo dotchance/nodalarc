@@ -47,7 +47,9 @@ from nodalarc.models.scheduler_ops import (
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from scheduler.actuation import LinkPair, NodeActuationState
+from scheduler.contact_drain import recorded_hearing
 from scheduler.desired_state import ActiveLinkInfo
+from scheduler.hearing import SENDING_ALWAYS, LinkHearing
 
 # The retained per-node records that carry a node's state; every other code is log only.
 NODE_STATE_CODES = frozenset(
@@ -198,7 +200,7 @@ def inherited_actual_links(
     """The predecessor's proven links as this Scheduler's record of them, and the halves of
     links that a rewired pod left at the other end.
 
-    Each record holds the delays the kernel was commanded and no OME range: OME's geometry for
+    Each record holds the delays the kernel was commanded, the carrier each end has and no OME range: OME's geometry for
     the link is unknown until its next snapshot, so the first reconcile retimes every inherited
     link it still wants, as it retimes an adopted long-delay contact. A link sits on terminals
     OME assigned at two nodes that have terminals; any other is not this session's and refuses
@@ -231,6 +233,9 @@ def inherited_actual_links(
             netem[0],
             netem[1],
             commanded_netem_ms=netem,
+        )
+        links[pair].hearing = LinkHearing(
+            sent=(SENDING_ALWAYS, SENDING_ALWAYS), carrier=(row.carrier[0], row.carrier[1])
         )
     return links, stale
 
@@ -283,6 +288,7 @@ def commanded_rows(
                 pair=[pair[0], pair[1]],
                 interfaces=[info.interface_a, info.interface_b],
                 netem_ms=[info.commanded_netem_ms[0], info.commanded_netem_ms[1]],
+                carrier=list(recorded_hearing(pair, info).carrier),
             )
         )
     return rows

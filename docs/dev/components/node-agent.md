@@ -79,9 +79,10 @@ pod's link interface, so an interface its user shut stays shut.
    transmit rate with a netem child carrying the link delay
 3. Shape the host-side veth that feeds each pod-side interface at the
    terminal's receive rate (HTB class, no delay)
-4. Bring both host-side veths admin UP -> carrier arrives on each pod-side
-   interface. Carrier comes last, so no packet crosses with the delay of an
-   earlier link
+4. Set each end's carrier as the entry states it: the host-side veth admin UP
+   gives its pod-side interface carrier. An end has none while the far router has
+   its interface shut. Carrier comes last, so no packet crosses with the delay of
+   an earlier link
 5. For a long-delay link (a peer in the node's `long_delay_access_peers`):
    install a permanent neighbor entry for each listed peer address at the
    peer interface's MAC address, and prove both those entries and this end's
@@ -143,8 +144,8 @@ ports for the same reason.
 
 Each server makes its own end: attach a VXLAN interface to the terminal's
 already-wired host-side veth with tc mirred, shape the terminal (transmit on
-the pod interface, receive on its host-side veth), bring the host-side veth
-UP, and verify VXLAN, mirred, and qdisc state before ACK.
+the pod interface, receive on its host-side veth), set the carrier the entry
+states, and verify VXLAN, mirred, and qdisc state before ACK.
 
 ### BatchLinkDown
 
@@ -153,6 +154,14 @@ UP, and verify VXLAN, mirred, and qdisc state before ACK.
 3. For a link between two servers: remove the VXLAN interface
 
 The pod interfaces and the host-side veths stay; the next LinkUp uses them.
+
+### SetCarrier
+
+One end of an open link starts or stops hearing the far end: its host-side veth
+goes admin UP or DOWN, and nothing else changes. The link has to be there. An
+entry whose link has gone, or whose long-delay end carries another contact,
+changes nothing and fails its proof. Carrier with no link would tell the router
+that it hears somebody.
 
 ### SetLatency
 
@@ -267,7 +276,7 @@ The Node Agent is stateless across restarts. On startup, it diffs desired state 
 | File | Content |
 |------|---------|
 | `__main__.py` | Entry point, NATS subscription, startup gate |
-| `handlers.py` | BatchLinkUp/Down/SetLatency/KernelInventory request handlers |
+| `handlers.py` | BatchLinkUp/Down/SetCarrier/SetLatency/KernelInventory request handlers |
 | `command_contract.py` | Envelope, enum, identity, and required-field validation |
 | `manifest_contract.py` / `wiring_status.py` | Typed wiring manifest and readiness status |
 | `operation_plan.py` / `operation_executor.py` | Deterministic planned execution and rollback evidence |

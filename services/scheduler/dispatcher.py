@@ -66,6 +66,7 @@ from nodalarc.models.events import (
 )
 from nodalarc.models.link_decisions import GroundLinkDecisionSnapshot
 from nodalarc.models.link_events import LinkDecisionProvenance, LinkEndLoss
+from nodalarc.models.link_interfaces import NodeLinkInterfaces
 from nodalarc.models.link_state import LinkStateSnapshot, SchedulingState
 from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.models.scheduler_ops import (
@@ -92,6 +93,7 @@ from nodalarc.nats_channels import (
     ground_link_decision_snapshot_subject,
     latency_update_subject,
     link_down_subject,
+    link_interfaces_subscribe_subject,
     link_state_snapshot_subject,
     link_up_subject,
     nats_url,
@@ -124,14 +126,17 @@ from scheduler.contact_drain import (
     ends_on,
     next_close_due,
     plan_long_delay_contacts,
+    recorded_hearing,
     recover_drain,
     remaining_ends,
     start_drain,
+    terminals,
 )
 from scheduler.desired_state import (
     ActiveLinkInfo,
     desired_link,
     snapshot_row_is_up,
+    stated_directions,
 )
 from scheduler.dispatch_actuator import (
     end_loss_records,
@@ -139,9 +144,11 @@ from scheduler.dispatch_actuator import (
     prepare_long_delay_contacts,
     publish_link_down,
     record_stage_losses,
+    resume_sending,
     send_authoritative_latency_updates,
     send_batch_down,
     send_batch_up,
+    send_carriers,
     stage_only_records,
     survey_assigned_terminals,
     verify_long_delay_ends,
@@ -154,6 +161,14 @@ from scheduler.dispatch_planner import (
     stage_changes,
 )
 from scheduler.epoch_sync import EpochSyncState
+from scheduler.hearing import (
+    NEVER_SENT,
+    SENDING_ALWAYS,
+    LinkHearing,
+    RouterInterfaces,
+    end_hears,
+    next_change_at,
+)
 from scheduler.latency_compensator import LatencyCompensation, compensate_latency
 from scheduler.long_delay_adoption import (
     AdoptedOpen,
@@ -212,7 +227,7 @@ class DispatchIntent:
     down_reasons: dict[tuple[str, str], str]
     forced_bbm_pairs: frozenset[tuple[str, str]]
     sim_time: datetime
-    source: Literal["ome_event", "snapshot", "scenario", "resume", "drain"]
+    source: Literal["ome_event", "snapshot", "scenario", "resume", "drain", "interfaces"]
     rebaseline_counts: bool = False
 
 
@@ -306,8 +321,12 @@ class Dispatcher:
         # a contact it recovers for that long.
         self._long_delay_bounds_s = dict(long_delay_bounds_s)
         self._long_delay_pairs = frozenset(long_delay_bounds_s)
-        # Wakes the dispatch worker when the next draining end is due to close.
-        self._drain_wakeup: asyncio.Task | None = None
+        # What each router has done with its link interfaces, and when.
+        self._routers = RouterInterfaces(
+            remember_s=max(self._long_delay_bounds_s.values(), default=0.0)
+        )
+        # Wakes the dispatch worker when light on its way arrives (``_arm_wakeup``).
+        self._light_wakeup: asyncio.Task | None = None
         # Authoritative lifecycle reader: returns (ConstellationSpec
         # status.sessionRunId | None, wiring manifest (session_id,
         # wiring_generation) | None), None meaning absent. Used only to
@@ -859,7 +878,7 @@ class Dispatcher:
     def _build_dispatch_intent(
         self,
         sim_time: datetime,
-        source: Literal["ome_event", "snapshot", "scenario", "resume", "drain"],
+        source: Literal["ome_event", "snapshot", "scenario", "resume", "drain", "interfaces"],
         rebaseline_counts: bool = False,
     ) -> DispatchIntent:
         """Build a DispatchIntent from current desired + override state.
@@ -966,6 +985,13 @@ class Dispatcher:
         # loop-blocking-ok: startup-only — runs once before the dispatch
         # worker begins serving; nothing shares the loop yet.
         self._reload_substrate_status()
+        # What the routers have done with their interfaces so far, before anything is judged by it.
+        for data in await read_retained(
+            js,
+            stream=STREAM_LINK_EVENTS,
+            subjects=link_interfaces_subscribe_subject(self._session_id),
+        ):
+            self._learn_interfaces(data)
         await self._publish_startup_actuation_roster(await self._take_over_from_predecessor())
         # The long-delay contacts an earlier Scheduler left in the kernel are adopted before the
         # first baseline, so it shows what the kernel carries.
@@ -1070,6 +1096,9 @@ class Dispatcher:
 
             await self._handle_link_state_snapshot(snapshot)
 
+        async def _on_link_interfaces(msg):
+            await self._handle_link_interfaces(msg.data)
+
         async def _on_ground_link_decision_snapshot(msg):
             """Validate and store the latest OME ground-decision snapshot.
 
@@ -1142,6 +1171,12 @@ class Dispatcher:
                 DeliverPolicy.LAST_PER_SUBJECT,
                 _on_ground_link_decision_snapshot,
             ),
+            (
+                link_interfaces_subscribe_subject(self._session_id),
+                STREAM_LINK_EVENTS,
+                DeliverPolicy.LAST_PER_SUBJECT,
+                _on_link_interfaces,
+            ),
         ]
         for subj, stream, policy, cb in subscriptions:
             try:
@@ -1198,8 +1233,8 @@ class Dispatcher:
         finally:
             # Stop the dispatch worker
             self._running = False
-            if self._drain_wakeup is not None:
-                self._drain_wakeup.cancel()
+            if self._light_wakeup is not None:
+                self._light_wakeup.cancel()
             substrate_refresh_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await substrate_refresh_task
@@ -1558,9 +1593,18 @@ class Dispatcher:
         """The actual links that carry traffic: every one but the draining long-delay contacts."""
         return {pair for pair, info in self._actual_links.items() if info.drain is None}
 
+    def _link_records(
+        self,
+    ) -> list[tuple[object, tuple[str, str], ActiveLinkInfo]]:
+        """Every link the kernel carries, as (key, pair, record): each pair's current link, by its
+        pair, and each earlier contact of a pair still draining on terminals of its own."""
+        return [(pair, pair, info) for pair, info in self._actual_links.items()] + [
+            (key, key[0], info) for key, info in self._overlapping.items()
+        ]
+
     def _actual_record(self) -> frozenset[tuple[object, ...]]:
-        """Each actual link with its interfaces, the delays commanded on it and the ends it still
-        drains (None while open): what the retained snapshot shows. A successor Scheduler proves
+        """Each actual link with its interfaces, the delays commanded on it, the carrier each end
+        has and the ends it still drains (None while open): what the retained snapshot shows. A successor Scheduler proves
         the kernel against the commanded delays it takes over, so a retime that changes them
         changes the record as a new link, a stop or the close of one end does."""
         return frozenset(
@@ -1569,12 +1613,10 @@ class Dispatcher:
                 info.interface_a,
                 info.interface_b,
                 info.commanded_netem_ms,
+                recorded_hearing(pair, info).carrier,
                 None if info.drain is None else frozenset(end.node_id for end in info.drain.ends),
             )
-            for pair, info in [
-                *self._actual_links.items(),
-                *((key[0], info) for key, info in self._overlapping.items()),
-            ]
+            for _key, pair, info in self._link_records()
         )
 
     def _draining_contact_rows(self) -> list[DrainingContact]:
@@ -2179,6 +2221,8 @@ class Dispatcher:
             return SchedulerOpsCode.LINK_DOWN_FAILED
         if operation == "SetLatency":
             return SchedulerOpsCode.LATENCY_UPDATE_FAILED
+        if operation == "SetCarrier":
+            return SchedulerOpsCode.CARRIER_CHANGE_FAILED
         return SchedulerOpsCode.KERNEL_DIRTY
 
     async def _handle_actuation_result(
@@ -2731,6 +2775,11 @@ class Dispatcher:
                         authority_source="visibility_event",
                     )
                     self._desired_links[pair] = info
+                elif pair in self._long_delay_pairs:
+                    # The contact goes on; what changed is one of its directions.
+                    self._desired_links[pair].sending, _heard = stated_directions(
+                        vis, pair=pair, label="VisibilityEvent"
+                    )
             elif not vis.visible:
                 self._desired_links.pop(pair, None)
                 self._teardown_pairs.discard(pair)
@@ -3669,6 +3718,7 @@ class Dispatcher:
                 actual_info.authority_sequence = desired_info.authority_sequence
 
             if not (to_remove or to_add or to_update_latency or due) and long_delay.empty:
+                await self._reconcile_carriers(sim_time=sim_time)
                 await self._run_due_clean_kernel_audit(sim_time=sim_time)
                 return
 
@@ -3720,6 +3770,7 @@ class Dispatcher:
                     latency_result, sim_time=sim_time, operation_context="latency"
                 )
 
+            await self._reconcile_carriers(sim_time=sim_time)
             await self._run_due_clean_kernel_audit(sim_time=sim_time)
 
             if to_add or to_remove:
@@ -3755,7 +3806,162 @@ class Dispatcher:
                 await self._publish_actual_links_if_changed(actual_before, pending_before)
             except Exception:
                 log.exception("Failed to publish kernel-actual snapshot at reconcile exit")
-            self._arm_drain_wakeup()
+            self._arm_wakeup()
+
+    # ------------------------------------------------------------------
+    # What each end of a link hears
+    # ------------------------------------------------------------------
+
+    def _learn_interfaces(self, data: bytes) -> bool:
+        """Take one node's record of its link interfaces; whether anything in it is new."""
+        state = NodeLinkInterfaces.model_validate_json(data)
+        if (state.session_id, state.wiring_generation) != (
+            self._session_id,
+            self._wiring_generation,
+        ):
+            return False
+        changed = self._routers.note(state, now=self._monotonic(), now_wall=self._now())
+        for node_id, interface in sorted(changed):
+            log.debug(
+                "%s/%s is %s",
+                node_id,
+                interface,
+                "on" if state.interfaces[interface].admin_up else "shut",
+            )
+        return bool(changed)
+
+    async def _handle_link_interfaces(self, data: bytes) -> None:
+        """A router turned link interfaces on or off. The far ends notice one light time later;
+        the worker works out which, and when."""
+        if not self._learn_interfaces(data):
+            return
+        if self._suspended or self._current_sim_time is None or not self._dispatch_queue.empty():
+            # The reconcile that comes first, after the resume or from the queue, reads the same
+            # record. A session's routers turn thousands of interfaces on as they start.
+            return
+        await self._dispatch_queue.put(
+            self._build_dispatch_intent(sim_time=self._current_sim_time, source="interfaces")
+        )
+
+    def _hears(
+        self, pair: tuple[str, str], info: ActiveLinkInfo, end: int, now: float
+    ) -> bool | None:
+        """Whether an end (0 or 1, in pair order) hears the far end now (``scheduler.hearing``)."""
+        sender = 1 - end
+        return end_hears(
+            sender_interface=self._routers.changes(pair[sender], terminals(info)[sender]),
+            sent=recorded_hearing(pair, info).sent[sender],
+            light_time_s=info.light_time_s(sender),
+            now=now,
+        )
+
+    def _hearing_at_open(
+        self, pair: tuple[str, str], info: ActiveLinkInfo, now: float
+    ) -> LinkHearing:
+        """What the two ends of a link hear as it opens. A direction OME says is heard already
+        (every link below the long-delay bound, and every link of a session's or a seek's first
+        moment) was sent long ago. Any other starts with what an earlier contact of the pair
+        still sends toward the same terminal, or with nothing, and counts as sent once the Node
+        Agents opened it."""
+        sent = []
+        for sender in (0, 1):
+            receiver = 1 - sender
+            earlier = next(
+                (
+                    recorded_hearing(pair, held).sent[sender]
+                    for _key, held_pair, held in self._link_records()
+                    if held_pair == pair and terminals(held)[receiver] == terminals(info)[receiver]
+                ),
+                NEVER_SENT,
+            )
+            sent.append(SENDING_ALWAYS if info.already_heard[sender] else earlier)
+        info.hearing = LinkHearing(sent=(sent[0], sent[1]), carrier=(False, False))
+        info.hearing.carrier = (
+            bool(self._hears(pair, info, 0, now)),
+            bool(self._hears(pair, info, 1, now)),
+        )
+        return info.hearing
+
+    async def _reconcile_carriers(self, *, sim_time: datetime) -> None:
+        """Give each end of each link the carrier the far end's signal gives it now. An end whose
+        far router no Node Agent has reported yet keeps what it has."""
+        now = self._monotonic()
+        current: dict[tuple[str, str], dict[str, bool]] = {}
+        batches: list[
+            tuple[dict[tuple[str, str], ActiveLinkInfo], dict[tuple[str, str], dict[str, bool]]]
+        ] = [(self._actual_links, current)]
+        for key, pair, info in self._link_records():
+            open_ends = remaining_ends(pair, info)
+            has = recorded_hearing(pair, info).carrier
+            changes = {
+                pair[end]: hears
+                for end in (0, 1)
+                if pair[end] in open_ends
+                and (hears := self._hears(pair, info, end, now)) is not None
+                and hears != has[end]
+            }
+            if not changes:
+                continue
+            if key == pair:
+                current[pair] = changes
+            else:
+                # One command names one contact of a pair.
+                batches.append(({pair: info}, {pair: changes}))
+        for links, wanted in batches:
+            allowed = (
+                self._filter_blocked_ups(set(wanted), operation="SetCarrier") if wanted else set()
+            )
+            changes_by_pair = {pair: wanted[pair] for pair in sorted(allowed)}
+            if not changes_by_pair:
+                continue
+            result = await send_carriers(
+                changes=changes_by_pair,
+                links=links,
+                locator=self._loc,
+                pool=self._pool,
+                sim_iso=sim_time.isoformat(),
+                session_id=self._session_id,
+                wiring_generation=self._wiring_generation,
+                writer_epoch=self._writer_epoch,
+            )
+            await self._handle_actuation_result(
+                result, sim_time=sim_time, operation_context="carrier"
+            )
+            for pair in sorted(result.succeeded_pairs):
+                hearing = recorded_hearing(pair, links[pair])
+                hearing.carrier = (
+                    changes_by_pair[pair].get(pair[0], hearing.carrier[0]),
+                    changes_by_pair[pair].get(pair[1], hearing.carrier[1]),
+                )
+                log.info(
+                    "%s<->%s: %s",
+                    pair[0],
+                    pair[1],
+                    ", ".join(
+                        f"{node_id} {'hears' if hears else 'no longer hears'} the far end"
+                        for node_id, hears in sorted(changes_by_pair[pair].items())
+                    ),
+                )
+
+    def _next_carrier_change(self, now: float) -> float | None:
+        """When the next change on its way to a far end arrives. Only long links have one: on
+        every other link the far end notices at once."""
+        times = [
+            at
+            for _key, pair, info in self._link_records()
+            if info.contact is not None
+            for sender in (0, 1)
+            if (
+                at := next_change_at(
+                    sender_interface=self._routers.changes(pair[sender], terminals(info)[sender]),
+                    sent=recorded_hearing(pair, info).sent[sender],
+                    light_time_s=info.light_time_s(sender),
+                    now=now,
+                )
+            )
+            is not None
+        ]
+        return min(times, default=None)
 
     async def _send_authoritative_latency_updates(
         self,
@@ -3781,9 +3987,8 @@ class Dispatcher:
             writer_epoch=self._writer_epoch,
         )
         for pair in result.succeeded_pairs:
-            info = desired[pair]
-            self._actual_links[pair] = info
-            self._last_latencies[pair] = info.latencies_ms
+            self._actual_links[pair].retime(desired[pair])
+            self._last_latencies[pair] = desired[pair].latencies_ms
         return result
 
     async def _reconcile_staged(
@@ -4073,11 +4278,12 @@ class Dispatcher:
                 if info.contact is None:
                     raise RuntimeError(f"stopped long-delay link {pair} has no contact")
                 record_stage_losses(stopped, pair=pair, info=info, stage=stop_stage)
+                self._note_sending(pair, info, frozenset(pair), sending=False, at=stopped_mono)
                 info.drain = start_drain(
                     pair,
                     info,
-                    stopped_mono=stopped_mono,
-                    stopped_wall=stopped_wall,
+                    now_mono=stopped_mono,
+                    now_wall=stopped_wall,
                     reason=self._link_down_reason(pair),
                 )
                 log.info(
@@ -4089,6 +4295,43 @@ class Dispatcher:
                         f"{end.node_id} {end.receives_until.isoformat()}" for end in info.drain.ends
                     ),
                 )
+
+        # One direction of an open contact ends or comes back while the other goes on: a node
+        # that moves out of sight stops being received one light time after it goes deaf.
+        if plan.halt:
+            halted = await self._send_long_delay_stage(
+                set(plan.halt), stage=stop_stage, sim_iso=sim_iso, sim_time=sim_time, ends=plan.halt
+            )
+            await self._handle_actuation_result(
+                halted, sim_time=sim_time, operation_context="long_delay_halt"
+            )
+            halted_mono = self._monotonic()
+            for pair in sorted(halted.succeeded_pairs):
+                info = self._actual_links[pair]
+                record_stage_losses(halted, pair=pair, info=info, stage=stop_stage)
+                self._note_sending(pair, info, plan.halt[pair], sending=False, at=halted_mono)
+        if plan.resume:
+            resumed = await resume_sending(
+                ends=plan.resume,
+                links=self._actual_links,
+                locator=self._loc,
+                pool=self._pool,
+                sim_iso=sim_iso,
+                interface_rates=self._interface_rates,
+                session_id=self._session_id,
+                wiring_generation=self._wiring_generation,
+                writer_epoch=self._writer_epoch,
+            )
+            await self._handle_actuation_result(
+                resumed, sim_time=sim_time, operation_context="long_delay_resume"
+            )
+            resumed_mono = self._monotonic()
+            for pair in sorted(resumed.succeeded_pairs):
+                info = self._actual_links[pair]
+                record_stage_losses(
+                    resumed, pair=pair, info=info, stage=node_agent_pb2.LINK_UP_STAGE_OPEN
+                )
+                self._note_sending(pair, info, plan.resume[pair], sending=True, at=resumed_mono)
 
         # The pair's draining contact keeps its own terminals; the new pass opens beside it.
         for pair in sorted(plan.relocate):
@@ -4131,6 +4374,9 @@ class Dispatcher:
             await self._retarget_terminals(
                 plan.open, desired, sim_iso=sim_iso, sim_time=sim_time, down_reasons=down_reasons
             )
+            opening_mono = self._monotonic()
+            for pair in sorted(plan.open):
+                self._hearing_at_open(pair, desired[pair], opening_mono)
             ended = {
                 pair: self._actual_links[pair] for pair in plan.open if pair in self._actual_links
             }
@@ -4182,8 +4428,10 @@ class Dispatcher:
                 await self._handle_actuation_result(
                     opened, sim_time=sim_time, operation_context="long_delay_open"
                 )
+            opened_mono = self._monotonic()
             for pair in sorted(opened.succeeded_pairs if opened is not None else ()):
                 info = desired[pair]
+                self._note_sending(pair, info, frozenset(pair), sending=True, at=opened_mono)
                 record_stage_losses(
                     opened, pair=pair, info=info, stage=node_agent_pb2.LINK_UP_STAGE_OPEN
                 )
@@ -4198,6 +4446,19 @@ class Dispatcher:
             await self._handle_actuation_result(
                 changed, sim_time=sim_time, operation_context="long_delay_latency"
             )
+
+    @staticmethod
+    def _note_sending(
+        pair: tuple[str, str],
+        info: ActiveLinkInfo,
+        node_ids: frozenset[str],
+        *,
+        sending: bool,
+        at: float,
+    ) -> None:
+        """The link carries what the named ends send from ``at`` on, or no longer does."""
+        for node_id in node_ids:
+            recorded_hearing(pair, info).note(pair.index(node_id), sending=sending, at=at)
 
     async def _close_long_delay_ends(
         self,
@@ -4481,7 +4742,7 @@ class Dispatcher:
         if recovered:
             await self._recover_long_delay_contacts(recovered, sim_iso=sim_iso, when=when)
         self._rebaseline_active_counts()
-        self._arm_drain_wakeup()
+        self._arm_wakeup()
 
     async def _recover_long_delay_contacts(
         self,
@@ -4532,6 +4793,7 @@ class Dispatcher:
             stopped_wall = self._now()
             for _key, pair, info, found in batch:
                 record_stage_losses(stopped, pair=pair, info=info, stage=stop_stage)
+                self._note_sending(pair, info, frozenset(pair), sending=False, at=stopped_mono)
                 info.drain = recover_drain(
                     pair,
                     info,
@@ -4551,29 +4813,34 @@ class Dispatcher:
                     ),
                 )
 
-    def _arm_drain_wakeup(self) -> None:
-        """Wake the dispatch worker when the next draining end is due to close. The wake-up only
-        queues an intent; the worker closes the end."""
-        if self._drain_wakeup is not None:
-            self._drain_wakeup.cancel()
-            self._drain_wakeup = None
+    def _arm_wakeup(self) -> None:
+        """Wake the dispatch worker when light that is on its way arrives: when the next draining
+        end is due to close, or the next end starts or stops hearing its far end. The wake-up
+        only queues an intent; the worker acts."""
+        if self._light_wakeup is not None:
+            self._light_wakeup.cancel()
+            self._light_wakeup = None
         dues = [
             due
-            for due in (next_close_due(self._actual_links), next_close_due(self._overlapping))
+            for due in (
+                next_close_due(self._actual_links),
+                next_close_due(self._overlapping),
+                self._next_carrier_change(self._monotonic()),
+            )
             if due is not None
         ]
         due = min(dues) if dues else None
         if due is None or not self._running:
             return
-        self._drain_wakeup = asyncio.create_task(self._wake_for_drain(due))
+        self._light_wakeup = asyncio.create_task(self._wake_at(due))
 
-    async def _wake_for_drain(self, due: float) -> None:
+    async def _wake_at(self, due: float) -> None:
         await asyncio.sleep(max(0.0, due - self._monotonic()))
         if self._current_sim_time is None:
-            # A contact drains only after links went up on OME's clock; an end due with no
-            # clock seen is a broken lifecycle, and dispatch stops on it.
+            # Links go up only on OME's clock; a change due on one with no clock seen is a
+            # broken lifecycle, and dispatch stops on it.
             self._dispatch_blocked_reason = (
-                "a long-delay end is due to close and no ClockTick has arrived"
+                "a change on a long link is due and no ClockTick has arrived"
             )
             log.critical("Dispatch stopped: %s", self._dispatch_blocked_reason)
             self.stop()
@@ -4639,6 +4906,9 @@ class Dispatcher:
         nc,
     ) -> ActuationResult:
         """Open local links (BatchLinkUp, OPEN). Returns structured proof results."""
+        now = self._monotonic()
+        for pair in pairs & set(desired):
+            self._hearing_at_open(pair, desired[pair], now)
         return await send_batch_up(
             pairs=pairs,
             desired=desired,

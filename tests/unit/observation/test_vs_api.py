@@ -70,7 +70,9 @@ def _commanded(pairs) -> list:
     from nodalarc.models.scheduler_ops import CommandedLink
 
     return [
-        CommandedLink(pair=list(pair), interfaces=["term0", "gnd0"], netem_ms=[2.0, 2.0])
+        CommandedLink(
+            pair=list(pair), interfaces=["term0", "gnd0"], netem_ms=[2.0, 2.0], carrier=[True, True]
+        )
         for pair in pairs
     ]
 

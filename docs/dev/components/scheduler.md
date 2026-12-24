@@ -127,6 +127,27 @@ RTT is unrepresentable and blocks dispatch.
 `SessionEphemeris` is consumed for epoch synchronization and edge propagation
 contracts; it is not the live Scheduler's latency authority.
 
+## What Each End Hears
+
+A link is two signals, one each way. An end has carrier while it hears the far
+end, and what it hears now left the far end one light time ago
+(`services/scheduler/hearing.py`). The far end sends while two things hold:
+
+- its router has the interface on, which the Node Agents report
+  (`nodalarc.links.{session_id}.interfaces.{node_id}`);
+- the link carries that direction, which OME says for each direction of a
+  long-delay link.
+
+The Scheduler keeps the time of every change of both, reads them one light time
+back, and sends `SetCarrier` to an end when the answer changes. It sets a wake-up
+for the next change that is still on its way. So when a router on the Moon link
+shuts its interface, its own side is down at once and the far side loses carrier
+1.3 s later. A link below the long-delay bound changes at both ends together.
+
+A far interface that no Node Agent has reported is unknown. An end that has
+carrier keeps it then, so a restarted Scheduler takes nothing from a working
+link. The retained link record holds each end's carrier.
+
 ## Scenario Override
 
 Scenario commands are received via core NATS request/reply on a session-scoped subject. Override types:
@@ -163,6 +184,7 @@ Request types:
 - `BatchLinkUp` - activate a set of links
 - `BatchLinkDown` - deactivate a set of links
 - `SetLatency` - update tc netem on active links
+- `SetCarrier` - an end of an open link starts or stops hearing the far end
 
 Timeout: 60 seconds (accommodates cold-start VXLAN batch).
 
@@ -180,6 +202,7 @@ and must not be dirty.
 |---------|------|---------|
 | `nodalarc.ome.{session_id}.>` | JetStream | OME visibility + clock events |
 | `nodalarc.links.{session_id}.state` | JetStream | Complete link state snapshot |
+| `nodalarc.links.{session_id}.interfaces.>` | JetStream | The admin state of every router's link interfaces |
 | `nodalarc.session.{session_id}.ephemeris` | JetStream | Orbital elements |
 | `nodalarc.scheduler.{session_id}.scenario` | Core NATS | Scenario injection commands |
 
@@ -190,7 +213,7 @@ and must not be dirty.
 | `nodalarc.links.{session_id}.up` | NODALARC_LINKS | LinkUp confirmation |
 | `nodalarc.links.{session_id}.down` | NODALARC_LINKS | LinkDown confirmation |
 | `nodalarc.links.{session_id}.latency` | NODALARC_LINKS | LatencyUpdate |
-| `nodalarc.links.{session_id}.actual.{scheduler_instance_id}` | NODALARC_LINKS | ActualLinkSnapshot: Scheduler-verified kernel-active pairs plus pending actuation clocks |
+| `nodalarc.links.{session_id}.actual.{scheduler_instance_id}` | NODALARC_LINKS | ActualLinkSnapshot: Scheduler-verified kernel-active pairs with each end's carrier, plus pending actuation clocks |
 
 ## Key Files
 

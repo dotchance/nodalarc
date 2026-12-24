@@ -80,6 +80,14 @@ enum LinkUpStage {
   LINK_UP_STAGE_OPEN = 2;
 }
 
+// Whether a router's link interface has carrier: whether it hears the far end. NodalArc sets it
+// through its own end of the interface's veth pair, and sets nothing else of the interface.
+enum Carrier {
+  CARRIER_UNSPECIFIED = 0;
+  CARRIER_ON = 1;
+  CARRIER_OFF = 2;
+}
+
 // What one end of a link lost, by cause. Substrate loss only: nothing here is loss the
 // experiment's declared conditions cause.
 message LinkEndLoss {
@@ -212,6 +220,10 @@ message InterfaceUp {
   string contact_id = 20;
   double receive_latency_ms = 21;
   LinkUpStage stage = 22;
+  // Whether this end hears the far end when the link opens (applied at OPEN), and on LOCAL
+  // entries that wire both ends, whether the peer end does. SetCarrier changes it afterwards.
+  Carrier carrier = 23;
+  Carrier peer_carrier = 24;
 }
 
 message BatchLinkUpRequest {
@@ -283,6 +295,36 @@ message SetLatencyResponse {
   bool dirty_kernel = 6;
 }
 
+// --- SetCarrier ---
+
+// One end of an open link starts or stops hearing the far end. The link itself stays as it is.
+message CarrierEntry {
+  string node_id = 1;
+  string interface_name = 2;
+  string peer_node_id = 3;
+  string peer_interface_name = 4;
+  Locality locality = 5;
+  string remote_node_ip = 6;
+  int32 vni = 7;
+  // Long-delay ends: the contact the end must carry.
+  string contact_id = 8;
+  Carrier carrier = 9;
+}
+
+message SetCarrierRequest {
+  CommandEnvelope envelope = 1;
+  string target_sim_time = 2;
+  repeated CarrierEntry entries = 3;
+}
+
+message SetCarrierResponse {
+  bool success = 1;
+  string error_message = 2;
+  repeated InterfaceResult interface_results = 3;
+  NodeAgentErrorCode error_code = 4;
+  bool dirty_kernel = 5;
+}
+
 // --- KernelInventory (read-only verification) ---
 
 message KernelInventoryEntry {
@@ -314,6 +356,10 @@ message KernelInventoryEntry {
   // Long-delay ends only: report what the end carries (its contact, admission, incoming delay)
   // and prove nothing. A restarted Scheduler surveys every long-delay end before it dispatches.
   bool survey = 20;
+  // Expected-up entries: whether the end has carrier, and on LOCAL entries that prove both ends,
+  // whether the peer end does.
+  Carrier carrier = 21;
+  Carrier peer_carrier = 22;
 }
 
 message KernelInventoryRequest {
@@ -344,6 +390,8 @@ message KernelInventoryEntryResult {
   double receive_latency_ms = 12;
   // The peer end the carried contact names ("node/interface"), "" when none.
   string carried_peer = 13;
+  // Whether the end has carrier.
+  Carrier carrier = 14;
 }
 
 message KernelInventoryResponse {

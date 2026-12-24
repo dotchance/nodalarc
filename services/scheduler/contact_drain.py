@@ -39,6 +39,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from scheduler.desired_state import ActiveLinkInfo, Drain, DrainingEnd
+from scheduler.hearing import LinkHearing
 
 LinkPair = tuple[str, str]
 ForcedCause = Literal["seek", "scenario"]
@@ -55,17 +56,30 @@ class LongDelayPlan:
     the contact they hold (a ground pair OME gave other terminals): the held contact keeps
     draining on its own terminals as its own record, stopping first if it is open, and the new
     contact opens beside it. ``latency``: open contacts whose delays changed.
+    ``halt``: the ends of open contacts that stop sending while their far end still sends, by
+    pair, and ``resume`` those that send again. A node that moves out of sight ends the two
+    directions one light time apart.
     """
 
     forced: Mapping[LinkPair, ForcedCause]
     stop: frozenset[LinkPair]
     open: frozenset[LinkPair]
     latency: frozenset[LinkPair]
+    halt: Mapping[LinkPair, frozenset[str]]
+    resume: Mapping[LinkPair, frozenset[str]]
     relocate: frozenset[LinkPair] = frozenset()
 
     @property
     def empty(self) -> bool:
-        return not (self.forced or self.stop or self.open or self.latency or self.relocate)
+        return not (
+            self.forced
+            or self.stop
+            or self.open
+            or self.latency
+            or self.halt
+            or self.resume
+            or self.relocate
+        )
 
 
 def plan_long_delay_contacts(
@@ -82,6 +96,8 @@ def plan_long_delay_contacts(
     stop: set[LinkPair] = set()
     opening: set[LinkPair] = set()
     latency: set[LinkPair] = set()
+    halt: dict[LinkPair, frozenset[str]] = {}
+    resume: dict[LinkPair, frozenset[str]] = {}
     relocate: set[LinkPair] = set()
     for pair in sorted(set(actual) | set(desired)):
         held = actual.get(pair)
@@ -114,18 +130,49 @@ def plan_long_delay_contacts(
             opening.add(pair)
         elif held is None or held.drain is not None or held.contact != wanted.contact:
             opening.add(pair)
-        elif (
-            abs(held.latency_a_to_b_ms - wanted.latency_a_to_b_ms) > latency_tolerance_ms
-            or abs(held.latency_b_to_a_ms - wanted.latency_b_to_a_ms) > latency_tolerance_ms
-            or held.range_km != wanted.range_km
-        ):
-            latency.add(pair)
+        else:
+            stopping, resuming = changed_senders(pair, held, wanted)
+            if stopping:
+                halt[pair] = stopping
+            if resuming:
+                resume[pair] = resuming
+            if retimed(held, wanted, tolerance_ms=latency_tolerance_ms):
+                latency.add(pair)
     return LongDelayPlan(
         forced=forced,
         stop=frozenset(stop),
         open=frozenset(opening),
         latency=frozenset(latency),
+        halt=halt,
+        resume=resume,
         relocate=frozenset(relocate),
+    )
+
+
+def changed_senders(
+    pair: LinkPair, held: ActiveLinkInfo, wanted: ActiveLinkInfo
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The ends of an open contact OME says no longer send, and those that send again."""
+    now = recorded_hearing(pair, held).sending
+    return (
+        frozenset(pair[end] for end in (0, 1) if now[end] and not wanted.sending[end]),
+        frozenset(pair[end] for end in (0, 1) if wanted.sending[end] and not now[end]),
+    )
+
+
+def recorded_hearing(pair: LinkPair, info: ActiveLinkInfo) -> LinkHearing:
+    """Since when each direction of an actual link is sent, and the carrier each end has."""
+    if info.hearing is None:
+        raise ValueError(f"the record of link {pair} does not say since when it is sent")
+    return info.hearing
+
+
+def retimed(held: ActiveLinkInfo, wanted: ActiveLinkInfo, *, tolerance_ms: float) -> bool:
+    """Whether OME's geometry for a link differs from what its record holds."""
+    return (
+        abs(held.latency_a_to_b_ms - wanted.latency_a_to_b_ms) > tolerance_ms
+        or abs(held.latency_b_to_a_ms - wanted.latency_b_to_a_ms) > tolerance_ms
+        or held.range_km != wanted.range_km
     )
 
 
@@ -159,27 +206,31 @@ def start_drain(
     pair: LinkPair,
     info: ActiveLinkInfo,
     *,
-    stopped_mono: float,
-    stopped_wall: datetime,
+    now_mono: float,
+    now_wall: datetime,
     reason: str,
 ) -> Drain:
-    """The drain of a contact whose transmitters both proved admission stopped at
-    ``stopped_mono``. node_a receives the b_to_a direction, node_b the a_to_b direction."""
+    """The drain of a contact neither of whose ends sends any more. Each end closes one light
+    time after its peer's proven stop, which the record's ``hearing`` holds. The two stops can lie
+    apart: when a node moves out of sight, one direction ends a light time before the other."""
+    sent = recorded_hearing(pair, info).sent
     ends = []
-    for node_id, interface, receive_ms in (
-        (pair[0], info.interface_a, info.latency_b_to_a_ms),
-        (pair[1], info.interface_b, info.latency_a_to_b_ms),
-    ):
+    for end, interface in enumerate(terminals(info)):
+        sender = 1 - end
+        stopped_mono, still_sending = sent[sender][-1]
+        if still_sending:
+            raise ValueError(f"{pair[sender]} still sends into {pair}; its contact cannot drain")
+        close_due = stopped_mono + info.light_time_s(sender)
         ends.append(
             DrainingEnd(
-                node_id=node_id,
+                node_id=pair[end],
                 interface=interface,
-                close_due=stopped_mono + receive_ms / 1000.0,
-                receives_until=stopped_wall + timedelta(milliseconds=receive_ms),
-                contact_id=info.end_contact_id(node_id),
+                close_due=close_due,
+                receives_until=now_wall + timedelta(seconds=close_due - now_mono),
+                contact_id=info.end_contact_id(pair[end]),
             )
         )
-    return Drain(stopped_at=stopped_wall, reason=reason, ends=tuple(ends))
+    return Drain(stopped_at=now_wall, reason=reason, ends=tuple(ends))
 
 
 # The LinkDown reason of a contact a restarted Scheduler found and drained.

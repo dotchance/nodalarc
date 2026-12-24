@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from nodalarc.models.link_interfaces import NodeLinkInterfaces
+from nodalarc.models.link_interfaces import LinkInterfaceState, NodeLinkInterfaces
 from pyroute2 import IPRoute
 
 from node_agent.kernel_constants import IFF_UP
@@ -71,7 +71,7 @@ class Following:
 @dataclass(slots=True)
 class _Node:
     handle: NamespaceHandle
-    admin_up: dict[str, bool]
+    interfaces: dict[str, LinkInterfaceState]
 
 
 class InterfaceWatch:
@@ -149,7 +149,14 @@ class InterfaceWatch:
             admin_up = _read_admin_states(handle, names)
             if admin_up is None:
                 continue
-            node = _Node(handle=handle, admin_up=admin_up)
+            read_at = datetime.now(UTC)
+            node = _Node(
+                handle=handle,
+                interfaces={
+                    name: LinkInterfaceState(admin_up=up, since=read_at)
+                    for name, up in admin_up.items()
+                },
+            )
             self._nodes[_namespace_id(handle.pid)] = node
             for name, up in admin_up.items():
                 if up:
@@ -188,12 +195,12 @@ class InterfaceWatch:
         changed: dict[str, tuple[_Node, set[str]]],
         turned_on: list[tuple[str, str]],
     ) -> None:
-        if node.admin_up.get(name, up) == up:
+        if name not in node.interfaces or node.interfaces[name].admin_up == up:
             return
         node_id = node.handle.node_id
         if node_id in changed and name in changed[node_id][1]:
             self._flush(changed, turned_on)
-        node.admin_up[name] = up
+        node.interfaces[name] = LinkInterfaceState(admin_up=up, since=datetime.now(UTC))
         changed.setdefault(node_id, (node, set()))[1].add(name)
         if up:
             turned_on.append((node_id, name))
@@ -216,7 +223,7 @@ class InterfaceWatch:
         turned_on: list[tuple[str, str]],
     ) -> None:
         for node in self._nodes.values():
-            admin_up = _read_admin_states(node.handle, tuple(node.admin_up))
+            admin_up = _read_admin_states(node.handle, tuple(node.interfaces))
             for name, up in (admin_up or {}).items():
                 self._apply(node, name, up, changed, turned_on)
 
@@ -229,8 +236,7 @@ class InterfaceWatch:
                 wiring_generation=self._following.wiring_generation,
                 node_id=node.handle.node_id,
                 hostname=self._hostname,
-                admin_up=dict(node.admin_up),
-                observed_at=datetime.now(UTC),
+                interfaces=dict(node.interfaces),
             )
         )
 

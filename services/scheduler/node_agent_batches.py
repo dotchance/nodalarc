@@ -20,6 +20,7 @@ from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.proto import node_agent_pb2
 from nodalarc.vxlan import compute_vni
 
+from scheduler.contact_drain import recorded_hearing
 from scheduler.desired_state import ActiveLinkInfo
 from scheduler.latency_compensator import LatencyCompensation, egress_ms
 
@@ -54,6 +55,32 @@ class LinkDownBatchPlan:
 
     agent_ifaces: dict[str, list[node_agent_pb2.InterfaceDown]]
     pair_agent_ifaces: dict[LinkPair, set[InterfaceAck]]
+
+
+@dataclass(frozen=True)
+class CarrierBatchPlan:
+    """Per-agent SetCarrier entries plus proof data for pair-level success."""
+
+    agent_entries: dict[str, list[node_agent_pb2.CarrierEntry]]
+    pair_agent_ifaces: dict[LinkPair, set[InterfaceAck]]
+
+
+def carrier_field(on: bool) -> int:
+    """The command form of whether an end has carrier."""
+    return node_agent_pb2.CARRIER_ON if on else node_agent_pb2.CARRIER_OFF
+
+
+def carrier_fields(
+    pair: LinkPair, info: ActiveLinkInfo, node_id: str, *, both_ends: bool
+) -> dict[str, int]:
+    """The carrier an entry of ``node_id``'s end states: its own, and the peer's when the entry
+    wires both ends."""
+    carrier = recorded_hearing(pair, info).carrier
+    own = pair.index(node_id)
+    stated = {"carrier": carrier_field(carrier[own])}
+    if both_ends:
+        stated["peer_carrier"] = carrier_field(carrier[1 - own])
+    return stated
 
 
 def _ack_key(agent_addr: str, iface_msg) -> InterfaceAck:
@@ -154,6 +181,40 @@ def build_link_down_batch_plan(
     )
 
 
+def build_carrier_batch_plan(
+    *,
+    changes: Mapping[LinkPair, Mapping[str, bool]],
+    links: Mapping[LinkPair, ActiveLinkInfo],
+    locator: LinkLocator,
+) -> CarrierBatchPlan:
+    """SetCarrier entries: for each pair, the ends (by node id) that start or stop hearing the
+    far end. Each entry names its link, so a Node Agent refuses one whose link has gone."""
+    agent_entries: dict[str, list[node_agent_pb2.CarrierEntry]] = {}
+    pair_agent_ifaces: dict[LinkPair, set[InterfaceAck]] = {}
+    for pair, wanted in changes.items():
+        info = links[pair]
+        locality = locator.link_locality(*pair)
+        cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
+        for nid, ifname, peer_nid, peer_ifname in link_ends(pair, info):
+            if nid not in wanted:
+                continue
+            agent = locator.agent_addr(nid)
+            entry = node_agent_pb2.CarrierEntry(
+                node_id=nid,
+                interface_name=ifname,
+                peer_node_id=peer_nid,
+                peer_interface_name=peer_ifname,
+                locality=locality,
+                remote_node_ip=locator.node_ip(locator.k3s_node(peer_nid)) if cross else "",
+                vni=compute_vni(*pair, info.interface_a, info.interface_b) if cross else 0,
+                contact_id="" if info.contact is None else info.end_contact_id(nid),
+                carrier=carrier_field(wanted[nid]),
+            )
+            agent_entries.setdefault(agent, []).append(entry)
+            pair_agent_ifaces.setdefault(pair, set()).add(_ack_key(agent, entry))
+    return CarrierBatchPlan(agent_entries=agent_entries, pair_agent_ifaces=pair_agent_ifaces)
+
+
 def interface_terminal_rates(
     interface_rates: Mapping[tuple[str, str], InterfaceRates], node_id: str, interface: str
 ) -> InterfaceRates:
@@ -185,6 +246,7 @@ def build_link_up_batch_plan(
     compensation_for_pair: Callable[[str, str, tuple[float, float]], LatencyCompensation],
     interface_rates: Mapping[tuple[str, str], InterfaceRates],
     stage: int,
+    ends: Mapping[LinkPair, frozenset[str]] | None = None,
 ) -> LinkUpBatchPlan:
     """Build per-agent BatchLinkUp operations and per-pair latency provenance.
 
@@ -192,7 +254,9 @@ def build_link_up_batch_plan(
     Node Agent shapes each end as its own terminal, and ``stage``. A local link
     opens at once (OPEN). A long-delay contact is built first at both ends with
     admission stopped (PREPARE) and admitted after both ends proved it (OPEN,
-    from ``restage_link_up_plan`` so both stages carry the same delays).
+    from ``restage_link_up_plan`` so both stages carry the same delays). ``ends``
+    names the ends of an open contact that send again (OPEN of those ends alone).
+    Every entry states the carrier its end has once it opens (``ActiveLinkInfo.hearing``).
     """
     if stage not in (node_agent_pb2.LINK_UP_STAGE_PREPARE, node_agent_pb2.LINK_UP_STAGE_OPEN):
         raise ValueError(f"a LinkUp is built for PREPARE or OPEN, not stage {stage}")
@@ -222,7 +286,10 @@ def build_link_up_batch_plan(
         cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
         vni = compute_vni(node_a, node_b, info.interface_a, info.interface_b) if cross else 0
         both_ends = wires_both_ends(info, locality)
+        opening = ends.get(pair) if ends is not None else None
         for nid, ifname, peer_nid, peer_ifname in link_ends(pair, info):
+            if opening is not None and nid not in opening:
+                continue
             agent = locator.agent_addr(nid)
             iface_msg = node_agent_pb2.InterfaceUp(
                 node_id=nid,
@@ -235,6 +302,7 @@ def build_link_up_batch_plan(
                 peer_node_id=peer_nid,
                 peer_interface_name=peer_ifname,
                 stage=stage,
+                **carrier_fields(pair, info, nid, both_ends=both_ends),
             )
             if info.contact is not None:
                 # A long-delay end stages on its own in both localities. It

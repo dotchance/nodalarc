@@ -83,7 +83,7 @@ The full cycle looks like this:
 
 2. **Scheduler** consumes visibility and snapshot state, builds desired link
    state, reconciles it against active link state, and dispatches
-   fenced `BatchLinkUp`, `BatchLinkDown`, and `SetLatency` requests to Node
+   fenced `BatchLinkUp`, `BatchLinkDown`, `SetCarrier` and `SetLatency` requests to Node
    Agents. It updates active state only after exact verified ACKs.
 
 3. **Node Agent** performs kernel operations on the host: veth creation, VXLAN
@@ -174,7 +174,7 @@ into `ome_lifecycle_events` for post-run analysis.
 
 Core NATS request/reply is used where persistence would be wrong:
 
-- Scheduler to Node Agent: `BatchLinkUp`, `BatchLinkDown`, `SetLatency`
+- Scheduler to Node Agent: `BatchLinkUp`, `BatchLinkDown`, `SetCarrier`, `SetLatency`
 - VS-API to OME: pause, resume, set speed, seek
 - VS-API to services: debug control
 

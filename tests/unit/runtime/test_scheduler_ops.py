@@ -41,6 +41,7 @@ from scheduler.predecessor import (
     still_in_kernel,
 )
 
+from tests.link_record_fixtures import in_kernel
 from tests.terminal_rate_fixtures import ANY_INTERFACE_RATES
 
 
@@ -90,10 +91,15 @@ def _snapshot(instance: str, epoch: int, links, *, generation: str = GENERATION)
     )
 
 
-def _proven(interface_a: str, interface_b: str, netem: tuple[float, float]) -> ActiveLinkInfo:
+def _proven(
+    interface_a: str,
+    interface_b: str,
+    netem: tuple[float, float],
+    carrier: tuple[bool, bool] = (True, True),
+) -> ActiveLinkInfo:
     info = ActiveLinkInfo(interface_a, interface_b, 9.0, 9.0, range_km=2700.0)
     info.commanded_netem_ms = netem
-    return info
+    return in_kernel(info, carrier=carrier)
 
 
 def test_the_current_link_record_is_the_one_published_at_the_highest_writer_epoch() -> None:
@@ -121,7 +127,8 @@ def test_the_current_link_record_is_the_one_published_at_the_highest_writer_epoc
 def test_a_successor_holds_the_links_its_predecessor_proved_and_retimes_them() -> None:
     proven = {
         ISL: _proven("isl0", "isl1", (1.2, 1.3)),
-        OLD_PASS: _proven("term0", "gnd0", (3.1, 3.4)),
+        # The station's router has its interface shut, so the satellite does not hear it.
+        OLD_PASS: _proven("term0", "gnd0", (3.1, 3.4), carrier=(True, False)),
         LONG_DELAY: _proven("isl3", "isl0", (338_000.0, 338_000.0)),
     }
     record = _snapshot("sched-b", 5, commanded_rows(proven, set(proven)))
@@ -147,6 +154,7 @@ def test_a_successor_holds_the_links_its_predecessor_proved_and_retimes_them() -
             proven[pair].interface_b,
         )
         assert taken[pair].commanded_netem_ms == proven[pair].commanded_netem_ms
+        assert taken[pair].hearing.carrier == proven[pair].hearing.carrier
 
     # OME now wants the ISL and the station's next pass on the same terminal.
     desired = {

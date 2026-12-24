@@ -11,6 +11,7 @@ from node_agent.command_contract import (
     WriterEpochFloor,
     validate_batch_link_up_request,
     validate_kernel_inventory_request,
+    validate_set_carrier_request,
     validate_set_latency_request,
     worst_error_code,
 )
@@ -70,6 +71,7 @@ def _isl_up(**fields) -> node_agent_pb2.InterfaceUp:
         "latency_ms": 4.0,
         "rates": _rates(2000.0, 2000.0),
         "stage": node_agent_pb2.LINK_UP_STAGE_OPEN,
+        "carrier": node_agent_pb2.CARRIER_ON,
     }
     base.update(fields)
     return node_agent_pb2.InterfaceUp(**base)
@@ -86,6 +88,8 @@ def _local_ground_up(**fields) -> node_agent_pb2.InterfaceUp:
         "rates": _rates(600.0, 50.0),
         "peer_rates": _rates(50.0, 600.0),
         "stage": node_agent_pb2.LINK_UP_STAGE_OPEN,
+        "carrier": node_agent_pb2.CARRIER_ON,
+        "peer_carrier": node_agent_pb2.CARRIER_ON,
     }
     base.update(fields)
     return node_agent_pb2.InterfaceUp(**base)
@@ -137,6 +141,7 @@ def test_one_end_of_a_long_delay_ground_pass_carries_its_peers_rates() -> None:
         receive_latency_ms=338_346.0,
         latency_ms=0.0,
         stage=node_agent_pb2.LINK_UP_STAGE_PREPARE,
+        peer_carrier=node_agent_pb2.CARRIER_UNSPECIFIED,
     )
     end.peer_rates.CopyFrom(_rates(2.0, 0.256))
     validate_batch_link_up_request(_link_up(end), fence=_FENCE)
@@ -215,6 +220,8 @@ def test_expected_up_inventory_requires_rates_and_expected_down_carries_none() -
                 latency_ms=120.0,
                 rates=_rates(600.0, 50.0),
                 peer_rates=_rates(50.0, 600.0),
+                carrier=node_agent_pb2.CARRIER_ON,
+                peer_carrier=node_agent_pb2.CARRIER_OFF,
             ),
             _inventory_entry(expected_admin_up=False),
         ),
@@ -384,6 +391,7 @@ def _cross_node_ground_up(**fields) -> node_agent_pb2.InterfaceUp:
         locality=node_agent_pb2.LOCALITY_CROSS_NODE, remote_node_ip="10.0.0.2", vni=4242, **fields
     )
     entry.ClearField("peer_rates")
+    entry.ClearField("peer_carrier")
     return entry
 
 
@@ -393,6 +401,8 @@ def _local_inventory_up(**fields) -> node_agent_pb2.KernelInventoryEntry:
         latency_ms=120.0,
         rates=_rates(600.0, 50.0),
         peer_rates=_rates(50.0, 600.0),
+        carrier=node_agent_pb2.CARRIER_ON,
+        peer_carrier=node_agent_pb2.CARRIER_ON,
         **fields,
     )
 
@@ -402,6 +412,7 @@ def _cross_node_inventory_up(**fields) -> node_agent_pb2.KernelInventoryEntry:
         expected_admin_up=True,
         latency_ms=120.0,
         rates=_rates(600.0, 50.0),
+        carrier=node_agent_pb2.CARRIER_ON,
         locality=node_agent_pb2.LOCALITY_CROSS_NODE,
         vni=4242,
         remote_node_ip="10.0.0.2",
@@ -482,4 +493,58 @@ def test_a_link_up_entry_without_a_stage_is_refused():
     with pytest.raises(CommandContractError, match="states no stage"):
         validate_batch_link_up_request(
             _link_up(_isl_up(stage=node_agent_pb2.LINK_UP_STAGE_UNSPECIFIED)), fence=_FENCE
+        )
+
+
+# Whether an end hears the far end is stated for each end, always.
+
+
+def test_a_link_up_or_a_proof_that_does_not_state_each_ends_carrier_is_refused() -> None:
+    silent = _isl_up(carrier=node_agent_pb2.CARRIER_UNSPECIFIED)
+    with pytest.raises(CommandContractError, match="leo-sat-0-0/isl0 states no carrier"):
+        validate_batch_link_up_request(_link_up(silent), fence=_FENCE)
+    half = _local_ground_up(peer_carrier=node_agent_pb2.CARRIER_UNSPECIFIED)
+    with pytest.raises(CommandContractError, match="to every one of them"):
+        validate_batch_link_up_request(_link_up(half), fence=_FENCE)
+    foreign = _isl_up(peer_carrier=node_agent_pb2.CARRIER_ON)
+    with pytest.raises(CommandContractError, match="belongs to LOCAL pass entries"):
+        validate_batch_link_up_request(_link_up(foreign), fence=_FENCE)
+    proof = _local_inventory_up()
+    proof.ClearField("carrier")
+    with pytest.raises(CommandContractError, match="earth-gs-a/term0 states no carrier"):
+        validate_kernel_inventory_request(_inventory(proof), fence=_FENCE)
+
+
+def _carrier_entry(**fields) -> node_agent_pb2.CarrierEntry:
+    base = {
+        "node_id": "earth-gs-a",
+        "interface_name": "term0",
+        "peer_node_id": "geo-tdrs-0",
+        "peer_interface_name": "gnd0",
+        "locality": node_agent_pb2.LOCALITY_LOCAL,
+        "carrier": node_agent_pb2.CARRIER_OFF,
+    }
+    return node_agent_pb2.CarrierEntry(**{**base, **fields})
+
+
+def _set_carrier(*entries) -> node_agent_pb2.SetCarrierRequest:
+    return node_agent_pb2.SetCarrierRequest(envelope=_envelope("SetCarrier"), entries=list(entries))
+
+
+def test_a_carrier_change_names_its_link_and_says_which_way() -> None:
+    validate_set_carrier_request(_set_carrier(_carrier_entry()), fence=_FENCE)
+    with pytest.raises(CommandContractError, match="states no carrier"):
+        validate_set_carrier_request(
+            _set_carrier(_carrier_entry(carrier=node_agent_pb2.CARRIER_UNSPECIFIED)), fence=_FENCE
+        )
+    with pytest.raises(CommandContractError, match="peer_node_id"):
+        validate_set_carrier_request(_set_carrier(_carrier_entry(peer_node_id="")), fence=_FENCE)
+    with pytest.raises(CommandContractError, match="requires vni > 0"):
+        validate_set_carrier_request(
+            _set_carrier(
+                _carrier_entry(
+                    locality=node_agent_pb2.LOCALITY_CROSS_NODE, remote_node_ip="10.0.0.2"
+                )
+            ),
+            fence=_FENCE,
         )

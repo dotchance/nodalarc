@@ -28,6 +28,8 @@ from scheduler.desired_state import ActiveLinkInfo, Contact
 from scheduler.dispatch_actuator import pass_inventory_requests
 from scheduler.pod_locator import PodLocationMap
 
+from tests.link_record_fixtures import in_kernel, stopped
+
 STATION = "dss-43"
 LONG_DELAY = (STATION, "mars-relay")
 LOCAL = (STATION, "lunar-relay")
@@ -51,25 +53,30 @@ def _locator() -> PodLocationMap:
 
 
 def _long_delay_pass() -> ActiveLinkInfo:
-    return ActiveLinkInfo(
-        interface_a="term0",
-        interface_b="gnd0",
-        latency_a_to_b_ms=338_278.0,
-        latency_b_to_a_ms=338_276.0,
-        range_km=1.0e8,
-        contact=Contact(epoch_id=0, opened_at=datetime(2027, 2, 19, 11, 40, tzinfo=UTC)),
-        commanded_netem_ms=(338_278.0, 338_276.0),
+    return in_kernel(
+        ActiveLinkInfo(
+            interface_a="term0",
+            interface_b="gnd0",
+            latency_a_to_b_ms=338_278.0,
+            latency_b_to_a_ms=338_276.0,
+            range_km=1.0e8,
+            contact=Contact(epoch_id=0, opened_at=datetime(2027, 2, 19, 11, 40, tzinfo=UTC)),
+            commanded_netem_ms=(338_278.0, 338_276.0),
+        )
     )
 
 
 def _local_pass() -> ActiveLinkInfo:
-    return ActiveLinkInfo(
-        interface_a="term1",
-        interface_b="gnd0",
-        latency_a_to_b_ms=1_281.0,
-        latency_b_to_a_ms=1_281.0,
-        range_km=3.84e5,
-        commanded_netem_ms=(1_281.0, 1_281.0),
+    return in_kernel(
+        ActiveLinkInfo(
+            interface_a="term1",
+            interface_b="gnd0",
+            latency_a_to_b_ms=1_281.0,
+            latency_b_to_a_ms=1_281.0,
+            range_km=3.84e5,
+            commanded_netem_ms=(1_281.0, 1_281.0),
+        ),
+        carrier=(True, False),
     )
 
 
@@ -111,6 +118,9 @@ def test_a_long_delay_pass_is_proven_by_the_long_delay_inventory_and_a_local_pas
         "lunar-relay",
     )
     assert not local.contact_id
+    # The relay does not hear the station: its proof expects no carrier there.
+    assert local.carrier == node_agent_pb2.CARRIER_ON
+    assert local.peer_carrier == node_agent_pb2.CARRIER_OFF
 
     # The long-delay pass: one entry per end, each naming the contact it must carry, its
     # admission open, the received delay, and the peer's rates that size its receive queue.
@@ -120,6 +130,7 @@ def test_a_long_delay_pass_is_proven_by_the_long_delay_inventory_and_a_local_pas
     for entry in (station, relay):
         assert entry.contact_id == "0@2027-02-19T11:40:00.000000Z"
         assert entry.expected_admin_up and not entry.expected_admission_stopped
+        assert entry.carrier == node_agent_pb2.CARRIER_ON
     assert station.receive_latency_ms == 338_276.0
     assert relay.receive_latency_ms == 338_278.0
     assert (station.peer_rates.transmit_mbps, relay.peer_rates.transmit_mbps) == (1.0, 0.1)
@@ -130,12 +141,12 @@ def test_a_long_delay_pass_is_proven_by_the_long_delay_inventory_and_a_local_pas
 
 
 def test_a_draining_long_delay_pass_is_proven_at_the_ends_still_draining_with_admission_stopped():
-    info = _long_delay_pass()
+    info = stopped(_long_delay_pass(), at=100.0)
     info.drain = start_drain(
         LONG_DELAY,
         info,
-        stopped_mono=100.0,
-        stopped_wall=datetime(2026, 11, 6, 2, 0, tzinfo=UTC),
+        now_mono=100.0,
+        now_wall=datetime(2026, 11, 6, 2, 0, tzinfo=UTC),
         reason="los_blocked",
     )
     # The relay's end has closed; only the station still drains.

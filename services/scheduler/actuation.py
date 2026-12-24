@@ -71,6 +71,8 @@ class EndSurvey:
     receive_latency_ms: float
     # The peer end the carried contact names, "node/interface"; "" when none.
     carried_peer: str
+    # Whether the end has carrier.
+    carrier: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +299,7 @@ def classify_agent_response(
             admission_stopped=entry.admission_stopped,
             receive_latency_ms=entry.receive_latency_ms,
             carried_peer=entry.carried_peer,
+            carrier=entry.carrier == node_agent_pb2.CARRIER_ON,
         )
         for entry in entries
         if entry.success

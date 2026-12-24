@@ -77,6 +77,14 @@ class NodeAgentClient:
         resp.ParseFromString(resp_bytes)
         return resp
 
+    async def async_set_carrier(
+        self, request: node_agent_pb2.SetCarrierRequest
+    ) -> node_agent_pb2.SetCarrierResponse:
+        resp_bytes = await self._request_async(b"SetCarrier", request.SerializeToString())
+        resp = node_agent_pb2.SetCarrierResponse()
+        resp.ParseFromString(resp_bytes)
+        return resp
+
     async def async_kernel_inventory(
         self, request: node_agent_pb2.KernelInventoryRequest
     ) -> node_agent_pb2.KernelInventoryResponse:

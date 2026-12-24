@@ -40,13 +40,15 @@ from scheduler.actuation import (
     classify_agent_exception,
     classify_agent_response,
 )
-from scheduler.contact_drain import remaining_ends
+from scheduler.contact_drain import recorded_hearing, remaining_ends
 from scheduler.desired_state import ActiveLinkInfo, StageLoss
 from scheduler.latency_compensator import LatencyCompensation, egress_ms
 from scheduler.node_agent_batches import (
     LinkUpBatchPlan,
+    build_carrier_batch_plan,
     build_link_down_batch_plan,
     build_link_up_batch_plan,
+    carrier_fields,
     link_ends,
     restage_link_up_plan,
     terminal_rates_message,
@@ -223,6 +225,80 @@ async def _send_batch_up_to_agent(
     )
 
 
+async def _send_carrier_to_agent(
+    *,
+    addr: str,
+    entries: list[node_agent_pb2.CarrierEntry],
+    pool: Any,
+    sim_iso: str,
+    session_id: str,
+    wiring_generation: str,
+    writer_epoch: int,
+) -> AgentCommandResult:
+    return await _send_chunked_command(
+        addr=addr,
+        items=entries,
+        pool=pool,
+        operation="SetCarrier",
+        operation_id_base=f"{sim_iso}-carrier-{addr}",
+        session_id=session_id,
+        wiring_generation=wiring_generation,
+        writer_epoch=writer_epoch,
+        build_request=lambda envelope, chunk: node_agent_pb2.SetCarrierRequest(
+            envelope=envelope, target_sim_time=sim_iso, entries=chunk
+        ),
+        send=lambda stub, req: stub.async_set_carrier(req),
+    )
+
+
+async def send_carriers(
+    *,
+    changes: Mapping[LinkPair, Mapping[str, bool]],
+    links: Mapping[LinkPair, ActiveLinkInfo],
+    locator: Any,
+    pool: Any,
+    sim_iso: str,
+    session_id: str,
+    wiring_generation: str,
+    writer_epoch: int,
+) -> ActuationResult:
+    """Tell ends of open links that they hear the far end, or no longer do (SetCarrier). The
+    links themselves stay as they are, and no event is published: the retained link record
+    carries each end's carrier."""
+    plan = build_carrier_batch_plan(changes=changes, links=links, locator=locator)
+    started = time.monotonic()
+    agent_results = list(
+        await asyncio.gather(
+            *[
+                _send_carrier_to_agent(
+                    addr=addr,
+                    entries=entries,
+                    pool=pool,
+                    sim_iso=sim_iso,
+                    session_id=session_id,
+                    wiring_generation=wiring_generation,
+                    writer_epoch=writer_epoch,
+                )
+                for addr, entries in sorted(plan.agent_entries.items())
+            ]
+        )
+    )
+    result = build_actuation_result(
+        operation="SetCarrier",
+        requested_pairs=sorted(changes),
+        pair_agent_ifaces=plan.pair_agent_ifaces,
+        agent_results=agent_results,
+    )
+    _log_actuation_latency(
+        operation="SetCarrier",
+        pair_count=len(changes),
+        agent_count=len(plan.agent_entries),
+        elapsed_ms=(time.monotonic() - started) * 1000.0,
+        result=result,
+    )
+    return result
+
+
 async def _send_latency_to_agent(
     *,
     agent_addr: str,
@@ -384,6 +460,11 @@ def _pass_inventory_entries_for_pair(
             remote_node_ip=locator.node_ip(locator.k3s_node(peer_node)) if cross else "",
             latency_ms=egress_ms(pair, node_id, commanded),
             expected_admin_up=expected_admin_up,
+            **(
+                carrier_fields(pair, info, node_id, both_ends=both_ends)
+                if expected_admin_up
+                else {}
+            ),
         )
         if both_ends:
             entry.peer_latency_ms = egress_ms(pair, peer_node, commanded)
@@ -730,9 +811,9 @@ def long_delay_inventory_entries(
     locator: Any,
     interface_rates: Mapping[tuple[str, str], InterfaceRates],
 ) -> tuple[dict[str, list[node_agent_pb2.KernelInventoryEntry]], set[InterfaceAck]]:
-    """KernelInventory entries proving the named ends of a long-delay contact in the stage the
-    Scheduler holds it in: open (admission open) or draining (admission stopped); either way
-    the contact and the delay in front of the end as commanded."""
+    """KernelInventory entries proving the named ends of a long-delay contact as the Scheduler
+    holds each: whether it sends (admission open or stopped), the carrier it has, the contact
+    and the delay in front of it as commanded."""
     if info.contact is None:
         raise ValueError(f"{pair} is a local link; its ends have no contact stage")
     if info.commanded_netem_ms is None:
@@ -758,7 +839,8 @@ def long_delay_inventory_entries(
             expected_admin_up=True,
             contact_id=info.end_contact_id(nid),
             receive_latency_ms=egress_ms(pair, peer_nid, info.commanded_netem_ms),
-            expected_admission_stopped=info.drain is not None,
+            expected_admission_stopped=not recorded_hearing(pair, info).sending[pair.index(nid)],
+            **carrier_fields(pair, info, nid, both_ends=False),
         )
         entry.rates.CopyFrom(terminal_rates_message(interface_rates, nid, ifname))
         # The peer's transmit rate sizes the queue the proof checks.
@@ -1150,6 +1232,62 @@ async def open_prepared_contacts(
         link_provenance=link_provenance,
     )
     return result
+
+
+async def resume_sending(
+    *,
+    ends: Mapping[LinkPair, frozenset[str]],
+    links: Mapping[LinkPair, ActiveLinkInfo],
+    locator: Any,
+    pool: Any,
+    sim_iso: str,
+    interface_rates: Mapping[tuple[str, str], InterfaceRates],
+    session_id: str,
+    wiring_generation: str,
+    writer_epoch: int,
+) -> ActuationResult:
+    """OPEN the named ends of open contacts again: they stopped sending while their contact went
+    on, and OME says what they send is received once more. Every value is the one the record
+    holds as commanded, because the ends were built with it and nothing else changes here."""
+    pairs = sorted(ends)
+
+    def as_commanded(
+        node_a: str, node_b: str, latencies_ms: tuple[float, float]
+    ) -> LatencyCompensation:
+        commanded = links[(node_a, node_b)].commanded_netem_ms
+        if commanded is None:
+            raise ValueError(f"open contact {node_a}<->{node_b} has no commanded delay")
+        substrate_ms = latencies_ms[0] - commanded[0]
+        return LatencyCompensation(
+            orbital_a_to_b_ms=latencies_ms[0],
+            orbital_b_to_a_ms=latencies_ms[1],
+            substrate_rtt_ms=2.0 * substrate_ms,
+            substrate_one_way_ms=substrate_ms,
+            netem_a_to_b_ms=commanded[0],
+            netem_b_to_a_ms=commanded[1],
+            rtt_to_one_way_policy="half-rtt",
+        )
+
+    plan = build_link_up_batch_plan(
+        pairs=pairs,
+        desired=links,
+        locator=locator,
+        compensation_for_pair=as_commanded,
+        interface_rates=interface_rates,
+        stage=node_agent_pb2.LINK_UP_STAGE_OPEN,
+        ends=ends,
+    )
+    return await _dispatch_link_up_plan(
+        plan=plan,
+        pairs=pairs,
+        desired=links,
+        pool=pool,
+        sim_iso=sim_iso,
+        session_id=session_id,
+        wiring_generation=wiring_generation,
+        writer_epoch=writer_epoch,
+        label="resume",
+    )
 
 
 async def send_authoritative_latency_updates(

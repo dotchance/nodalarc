@@ -54,6 +54,7 @@ class SchedulerOpsCode(StrEnum):
     LINK_UP_FAILED = "LINK_UP_FAILED"
     LINK_DOWN_FAILED = "LINK_DOWN_FAILED"
     LATENCY_UPDATE_FAILED = "LATENCY_UPDATE_FAILED"
+    CARRIER_CHANGE_FAILED = "CARRIER_CHANGE_FAILED"
     OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR = "OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR"
     ACTUATION_BLOCKED = "ACTUATION_BLOCKED"
     ACTUATION_CLEAN = "ACTUATION_CLEAN"
@@ -110,15 +111,21 @@ class LinkFootprint(BaseModel):
 
 
 class CommandedLink(LinkFootprint):
-    """A link the Node Agents proved up, with the delay commanded on each direction.
+    """A link the Node Agents proved up, with the delay commanded on each direction and the
+    carrier each end has.
 
     ``netem_ms`` is (a_to_b, b_to_a) in pair order, the substrate compensation already taken
     off: what the kernel's delay queues were told to hold. A successor Scheduler rebuilds its
     record of the link from these values, and KernelInventory proves the kernel against them
     until the successor commands the link's next delays.
+
+    ``carrier`` is whether each end hears the far end, in pair order. An end has none while the
+    far router has its interface shut, and on a long link for one light time after the far end
+    starts to send. A link with an end that has none carries nothing toward that end's router.
     """
 
     netem_ms: list[float] = Field(min_length=2, max_length=2)
+    carrier: list[bool] = Field(min_length=2, max_length=2)
 
 
 class ActuationOpsDetails(BaseModel):

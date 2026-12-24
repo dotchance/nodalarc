@@ -209,6 +209,9 @@ The carrier of every link interface (`islX`, `gndX`, `termX`) is driven by host-
 
 - LinkUp: bring host-side veths UP -> carrier arrives on the pod interface -> FRR forms adjacency
 - LinkDown: bring host-side veths DOWN -> carrier drops on the pod interface -> FRR tears adjacency immediately
+- SetCarrier: one end's host-side veth changes while the link stays, when that end starts or stops hearing the far end
+
+A link is two signals. An end has carrier while it hears the far end, and it hears now what the far end sent one light time ago. The two ends of a long-delay link therefore change at different times. What happens at one end (its router shuts the interface, or it moves out of sight) is noticed at the far end one light time later, and packets already on their way arrive.
 
 FRR detects carrier loss without waiting for hold timers. This is the fastest convergence path.
 

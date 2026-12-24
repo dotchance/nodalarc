@@ -10,6 +10,16 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
+class LinkInterfaceState(BaseModel):
+    """One link interface: whether its router has it on, and since when. ``since`` is when the
+    Node Agent saw it change, or when it first read it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    admin_up: bool
+    since: datetime
+
+
 class NodeLinkInterfaces(BaseModel):
     """The admin state of every link interface of one node.
 
@@ -25,6 +35,4 @@ class NodeLinkInterfaces(BaseModel):
     node_id: str
     # The server whose Node Agent read the kernel.
     hostname: str
-    # Interface name -> whether the interface is admin up.
-    admin_up: dict[str, bool]
-    observed_at: datetime
+    interfaces: dict[str, LinkInterfaceState]

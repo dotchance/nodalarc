@@ -23,6 +23,7 @@ from node_agent.handlers import (
     handle_batch_link_down,
     handle_batch_link_up,
     handle_kernel_inventory,
+    handle_set_carrier,
     handle_set_latency,
 )
 from node_agent.pid_discovery import NamespaceHandle
@@ -124,6 +125,9 @@ _OPERATIONS = {
     ),
     b"SetLatency": _Operation(
         node_agent_pb2.SetLatencyRequest, handle_set_latency, node_agent_pb2.SetLatencyResponse
+    ),
+    b"SetCarrier": _Operation(
+        node_agent_pb2.SetCarrierRequest, handle_set_carrier, node_agent_pb2.SetCarrierResponse
     ),
     b"KernelInventory": _Operation(
         node_agent_pb2.KernelInventoryRequest,

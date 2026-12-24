@@ -234,6 +234,12 @@ def verify_host_interface_state(ifname: str, *, admin_up: bool | None = None) ->
     return Proof.ok(f"host interface {ifname} state verified", rows[0]["raw"])
 
 
+def host_interface_is_up(ifname: str) -> bool:
+    """The admin state of a host interface now; a missing one is not up."""
+    rows = in_host_namespace(lambda ipr: _link_rows(ipr, ifname))
+    return bool(rows) and bool(rows[0]["flags"] & IFF_UP)
+
+
 def verify_host_interface_absent(ifname: str) -> Proof:
     def _op(ipr):
         return _link_rows(ipr, ifname)

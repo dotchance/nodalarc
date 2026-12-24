@@ -19,6 +19,8 @@ from nodalarc.models.events import VisibilityEvent
 from nodalarc.models.link_events import LinkEndLoss
 from nodalarc.models.link_state import AdminState, CarrierState, LinkState, contact_id
 
+from scheduler.hearing import LinkHearing
+
 
 @dataclass(frozen=True, slots=True)
 class Contact:
@@ -121,6 +123,9 @@ class ActiveLinkInfo:
         "contact",
         "drain",
         "stage_losses",
+        "sending",
+        "already_heard",
+        "hearing",
     )
 
     @property
@@ -140,6 +145,8 @@ class ActiveLinkInfo:
         authority_sequence: int | None = None,
         commanded_netem_ms: tuple[float, float] | None = None,
         contact: Contact | None = None,
+        sending: tuple[bool, bool] = (True, True),
+        already_heard: tuple[bool, bool] = (True, True),
     ) -> None:
         self.interface_a = interface_a
         self.interface_b = interface_b
@@ -164,6 +171,30 @@ class ActiveLinkInfo:
         # By end node id: what a long-delay end reported losing at this contact's OPEN and STOP,
         # kept until the end's close or reopen completes its record.
         self.stage_losses: dict[str, StageLoss] = {}
+        # What OME says of each direction, (a_to_b, b_to_a): whether what its sender transmits now
+        # will be received, and whether its receiver hears it already. OME tells the directions
+        # apart on long-delay links only; on every other link both hold while the link is up.
+        self.sending = sending
+        self.already_heard = already_heard
+        # On an actual link: since when each direction is sent, and the carrier each end has.
+        self.hearing: LinkHearing | None = None
+
+    def light_time_s(self, sender: int) -> float:
+        """How long after end ``sender`` (0 or 1, in pair order) changes the far end notices. A
+        link below the long-delay bound changes at both ends together."""
+        return 0.0 if self.contact is None else self.latencies_ms[sender] / 1000.0
+
+    def retime(self, new: ActiveLinkInfo) -> None:
+        """Take the geometry, delays and authority of ``new``, which the kernel now carries on
+        this same link. What the link has been through (its contact, what each end lost, since
+        when each direction is sent) stays."""
+        self.latency_a_to_b_ms = new.latency_a_to_b_ms
+        self.latency_b_to_a_ms = new.latency_b_to_a_ms
+        self.commanded_netem_ms = new.commanded_netem_ms
+        self.range_km = new.range_km
+        self.authority_sim_time = new.authority_sim_time
+        self.authority_source = new.authority_source
+        self.authority_sequence = new.authority_sequence
 
     @property
     def long_delay(self) -> bool:
@@ -233,6 +264,21 @@ def _contact(
             f"{source} names a contact on {pair}, which the resolved session classes local"
         )
     return None
+
+
+def stated_directions(
+    source: VisibilityEvent | LinkState, *, pair: tuple[str, str], label: str
+) -> tuple[tuple[bool, bool], tuple[bool, bool]]:
+    """What OME says of each direction of an up long-delay link, (a_to_b, b_to_a): whether what
+    its sender transmits now will be received, and whether its receiver hears it already. A
+    missing statement stops dispatch."""
+    a_to_b, b_to_a = source.signal_a_to_b, source.signal_b_to_a
+    if a_to_b is None or b_to_a is None:
+        raise ValueError(f"{label} for long-delay link {pair} does not say what each end hears")
+    return (
+        (a_to_b in ("opening", "open"), b_to_a in ("opening", "open")),
+        (a_to_b == "open", b_to_a == "open"),
+    )
 
 
 _SOURCE_LABEL = {
@@ -322,6 +368,17 @@ def desired_link(
         terminal_interface_names=terminal_interface_names,
         source=label,
     )
+    contact = _contact(
+        pair,
+        opened_at=source.contact_opened_at,
+        long_delay_pairs=long_delay_pairs,
+        epoch_id=epoch_id,
+        source=label,
+    )
+    # Only a long-delay link's directions are told apart; any other is heard while it is up.
+    sending = already_heard = (True, True)
+    if contact is not None:
+        sending, already_heard = stated_directions(source, pair=pair, label=label)
     return pair, ActiveLinkInfo(
         interface_a=interface_a,
         interface_b=interface_b,
@@ -331,11 +388,7 @@ def desired_link(
         authority_sim_time=authority_sim_time,
         authority_source=authority_source,
         authority_sequence=authority_sequence,
-        contact=_contact(
-            pair,
-            opened_at=source.contact_opened_at,
-            long_delay_pairs=long_delay_pairs,
-            epoch_id=epoch_id,
-            source=label,
-        ),
+        contact=contact,
+        sending=sending,
+        already_heard=already_heard,
     )

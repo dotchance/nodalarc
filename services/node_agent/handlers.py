@@ -53,6 +53,7 @@ from node_agent.command_contract import (
     validate_batch_link_down_request,
     validate_batch_link_up_request,
     validate_kernel_inventory_request,
+    validate_set_carrier_request,
     validate_set_latency_request,
     worst_error_code,
 )
@@ -157,6 +158,19 @@ def _iface_key(iface) -> tuple[str, str]:
     return (iface.node_id, iface.interface_name)
 
 
+@dataclass(frozen=True, slots=True)
+class EndSurvey:
+    """What one long-delay end carries: its contact ("" when none), whether its admission is
+    stopped, the delay in front of it, the peer end its contact names ("node/interface" or ""),
+    and whether it has carrier."""
+
+    carried_contact_id: str
+    admission_stopped: bool
+    receive_latency_ms: float
+    carried_peer: str
+    carrier: bool
+
+
 @dataclass(frozen=True)
 class EntryOutcome:
     error_code: int = node_agent_pb2.NODE_AGENT_OK
@@ -169,9 +183,7 @@ class EntryOutcome:
     loss: node_agent_pb2.LinkEndLoss | None = None
     # A stage for a contact the end no longer carries: it changed nothing.
     superseded: bool = False
-    # A survey's report: (carried contact or "", admission stopped, delay of its medium in ms,
-    # the carried contact's peer end "node/interface" or "").
-    survey: tuple[str, bool, float, str] | None = None
+    survey: EndSurvey | None = None
 
     @property
     def success(self) -> bool:
@@ -426,6 +438,21 @@ def _end_medium(entry) -> MediumNames:
     return medium_host_names(entry.node_id, entry.interface_name)
 
 
+def _on(carrier: int) -> bool:
+    return carrier == node_agent_pb2.CARRIER_ON
+
+
+def _carrier(on: bool) -> int:
+    return node_agent_pb2.CARRIER_ON if on else node_agent_pb2.CARRIER_OFF
+
+
+def _prove_carrier(host_ifname: str, *, on: bool) -> kernel_verifier.Proof:
+    """Whether the pod interface behind a host port has carrier: the port's own admin state. The
+    router's interface shows it only while the router keeps the interface on, so the proof reads
+    NodalArc's side."""
+    return kernel_verifier.verify_host_interface_state(host_ifname, admin_up=on)
+
+
 def _long_delay_entry(entry, handles: dict[str, NamespaceHandle]) -> bool:
     """Whether an entry names one end of a long-delay link: the manifest lists its peer among
     the node's long-delay peers. The class is the peer's, link by link."""
@@ -630,7 +657,7 @@ def _close_long_delay_path(
     else:
         ground_bridge.remove_redirect(host_ifname)
         proofs = []
-    proofs.append(kernel_verifier.verify_host_interface_state(host_ifname, admin_up=False))
+    proofs.append(_prove_carrier(host_ifname, on=False))
     namespace_ops.tag_contact(_end_medium(iface).inlet, None)
     proofs.extend(
         _unpin_access_neighbors(
@@ -652,13 +679,15 @@ def _open_long_delay_end(
     """PREPARE or OPEN of one end of a long-delay pass. PREPARE stops admission before the path
     can forward, joins this end's side of the path (what it sends goes into the peer's medium,
     through the tunnel when the peer is on another host), builds the end's transmit shaping, the
-    delay in front of it and its pins, and records the contact. OPEN admits."""
+    delay in front of it and its pins, and records the contact. It leaves the end's carrier as it
+    is: a contact that reopens in place is still heard. OPEN admits, and gives the end carrier if
+    it hears the far end already."""
     try:
         pid = _require_pid(iface.node_id, handles)
         host_ifname = _end_host_ifname(iface)
         medium = _end_medium(iface)
         if iface.stage == node_agent_pb2.LINK_UP_STAGE_OPEN:
-            return _open_prepared_contact(pid, medium, iface)
+            return _open_prepared_contact(pid, host_ifname, medium, iface)
         admission.stop_admission(pid, iface.interface_name)
         if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
             # Each end joins its own direction; the peer end's PREPARE joins the other, and the
@@ -697,12 +726,7 @@ def _open_long_delay_end(
             ]
         path.append(kernel_verifier.verify_mirred(medium.outlet, host_ifname))
         proofs, ended = _prepare_long_delay_contact(pid, host_ifname, medium, iface)
-        ground_bridge.set_carrier(host_ifname, on=True)
-        proofs = [
-            *path,
-            *proofs,
-            kernel_verifier.verify_host_interface_state(host_ifname, admin_up=True),
-        ]
+        proofs = [*path, *proofs]
         proofs.extend(
             _pin_access_neighbors(
                 iface.node_id,
@@ -749,14 +773,14 @@ def _local_pass_up_proofs(
     entry: node_agent_pb2.InterfaceUp | node_agent_pb2.KernelInventoryEntry,
     handles: dict[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
-    """The proof of a local pass that is up, both ends on this host: both host ports admin up,
-    the redirect between them both ways, and each end shaped as its own terminal (the delay and
+    """The proof of a local pass that is up, both ends on this host: the carrier each end is
+    said to have, the redirect between the two both ways, and each end shaped as its own terminal (the delay and
     transmit rate on its pod interface, the receive rate on its host port). The one list for the
     operation: its LinkUp and its KernelInventory both return it."""
     own, peer = _pass_ends(entry)
     proofs = [
-        kernel_verifier.verify_host_interface_state(own.host_ifname, admin_up=True),
-        kernel_verifier.verify_host_interface_state(peer.host_ifname, admin_up=True),
+        _prove_carrier(own.host_ifname, on=_on(entry.carrier)),
+        _prove_carrier(peer.host_ifname, on=_on(entry.peer_carrier)),
         kernel_verifier.verify_mirred(own.host_ifname, peer.host_ifname),
         kernel_verifier.verify_mirred(peer.host_ifname, own.host_ifname),
     ]
@@ -783,13 +807,13 @@ def _local_pass_down_proofs(
     entry: node_agent_pb2.InterfaceDown | node_agent_pb2.KernelInventoryEntry,
     handles: dict[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
-    """The proof of a local pass that is down, both ends on this host: both host ports admin
-    down and both pod interfaces still present for the next pass. The one list for the
+    """The proof of a local pass that is down, both ends on this host: no carrier at either end
+    and both pod interfaces still present for the next pass. The one list for the
     operation: its LinkDown and its KernelInventory both return it."""
     own, peer = _pass_ends(entry)
     proofs = []
     for end in (own, peer):
-        proofs.append(kernel_verifier.verify_host_interface_state(end.host_ifname, admin_up=False))
+        proofs.append(_prove_carrier(end.host_ifname, on=False))
         proofs.append(
             kernel_verifier.verify_pod_interface_exists(
                 _require_pid(end.node_id, handles), end.ifname
@@ -804,15 +828,15 @@ def _cross_end_up_proofs(
     handles: dict[str, NamespaceHandle],
     local_ip: str,
 ) -> list[kernel_verifier.Proof]:
-    """The proof of this host's end of a cross-node pass that is up: its host port admin up,
-    the tunnel to the peer host, the redirect between the two both ways, and the end shaped as
+    """The proof of this host's end of a cross-node pass that is up: the carrier it is said to
+    have, the tunnel to the peer host, the redirect between the two both ways, and the end shaped as
     its own terminal. The one list for the operation: its LinkUp and its KernelInventory both
     return it."""
     own, _peer = _pass_ends(entry)
     pid = _require_pid(own.node_id, handles)
     tunnel = vxlan_tunnel_name(entry.vni)
     return [
-        kernel_verifier.verify_host_interface_state(own.host_ifname, admin_up=True),
+        _prove_carrier(own.host_ifname, on=_on(entry.carrier)),
         kernel_verifier.verify_vxlan(entry.vni, local_ip=local_ip, remote_ip=entry.remote_node_ip),
         kernel_verifier.verify_mirred(tunnel, own.host_ifname),
         kernel_verifier.verify_mirred(own.host_ifname, tunnel),
@@ -833,14 +857,14 @@ def _cross_end_down_proofs(
     entry: node_agent_pb2.InterfaceDown | node_agent_pb2.KernelInventoryEntry,
     handles: dict[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
-    """The proof of this host's end of a cross-node pass that is down: the tunnel gone, the
-    host port admin down, and the pod interface still present for the next pass when its pod
+    """The proof of this host's end of a cross-node pass that is down: the tunnel gone, no
+    carrier, and the pod interface still present for the next pass when its pod
     is on this host. The one list for the operation: its LinkDown and its KernelInventory both
     return it."""
     own, _peer = _pass_ends(entry)
     proofs = [
         kernel_verifier.verify_vxlan_absent(entry.vni),
-        kernel_verifier.verify_host_interface_state(own.host_ifname, admin_up=False),
+        _prove_carrier(own.host_ifname, on=False),
     ]
     if own.node_id in handles:
         proofs.append(
@@ -925,7 +949,8 @@ def _local_pass_up(
        before anything changes
     2. Each end shaped as its own terminal: pod egress at the terminal's transmit rate with the
        link delay, and the host port feeding the pod at the terminal's receive rate
-    3. Carrier at both ends, last, so no packet crosses with an earlier link's delay
+    3. Carrier, last, so no packet crosses with an earlier link's delay: at each end that hears
+       the other, which it does not while the other's router has its interface shut
 
     Layer 3 neighbor resolution is not performed here: the routing stack and the kernel
     resolve neighbors once carrier is up.
@@ -944,7 +969,8 @@ def _local_pass_up(
                 _require_pid(end.node_id, handles), end.ifname, delay_ms, rates.transmit_mbps
             )
             namespace_ops.apply_receive_shaping(end.host_ifname, rates.receive_mbps)
-        ground_bridge.set_carrier(own.host_ifname, peer.host_ifname, on=True)
+        ground_bridge.set_carrier(own.host_ifname, on=_on(iface.carrier))
+        ground_bridge.set_carrier(peer.host_ifname, on=_on(iface.peer_carrier))
         proofs = [
             *_local_pass_up_proofs(iface, handles),
             *_pin_access_neighbors(own.node_id, own.ifname, peer.node_id, peer.ifname, handles),
@@ -1336,9 +1362,9 @@ def _prepare_long_delay_contact(
 
 
 def _open_prepared_contact(
-    pid: int, medium: MediumNames, iface: node_agent_pb2.InterfaceUp
+    pid: int, host_ifname: str, medium: MediumNames, iface: node_agent_pb2.InterfaceUp
 ) -> EntryOutcome:
-    """OPEN a prepared long-delay contact: admit packets on the end. The end must carry the
+    """OPEN a prepared long-delay contact: admit packets on the end, and set its carrier. The end must carry the
     contact with its shaping and medium as PREPARE built them; anything else refuses, so a
     late OPEN never admits onto another contact. Reports what the stopped admission refused
     between PREPARE and OPEN. A repeated OPEN of an open contact changes and reports nothing."""
@@ -1350,6 +1376,11 @@ def _open_prepared_contact(
             f"{tag.contact_id if tag else 'no contact'}, not prepared contact {iface.contact_id}",
             dirty_kernel=True,
         )
+    # An end that stopped sending while its contact went on purged the transmit queue's leaf; it
+    # gets it back here. An end that holds its leaf is left as it is.
+    namespace_ops.apply_long_delay_transmit_shaping(
+        pid, iface.interface_name, iface.rates.transmit_mbps
+    )
     limit = _receive_limit(iface)
     prepared = [
         kernel_verifier.verify_long_delay_transmit(
@@ -1369,10 +1400,12 @@ def _open_prepared_contact(
         admission.open_admission(pid, iface.interface_name)
         # The filter and its count are gone; the next stop's filter counts from 0.
         namespace_ops.tag_contact(medium.inlet, replace(tag, taken_reported=0))
+    ground_bridge.set_carrier(host_ifname, on=_on(iface.carrier))
     outcome = _combine_proofs(
         "long-delay contact open",
         [
             *prepared,
+            _prove_carrier(host_ifname, on=_on(iface.carrier)),
             admission.verify_admission_hook(pid, iface.interface_name, stopped=False),
             kernel_verifier.verify_contact(medium.inlet, iface.contact_id),
         ],
@@ -1516,7 +1549,7 @@ def handle_batch_link_up(
                 iface.rates.transmit_mbps,
             )
             namespace_ops.apply_receive_shaping(host_ifname, iface.rates.receive_mbps)
-            ground_bridge.set_carrier(host_ifname, on=True)
+            ground_bridge.set_carrier(host_ifname, on=_on(iface.carrier))
             substrate_monitor.add_peer_ref(
                 substrate_monitor.PeerRef(
                     session_id=fence.session_id,
@@ -1625,6 +1658,7 @@ def handle_batch_link_up(
 def _kernel_inventory_entry_result(
     entry, outcome: EntryOutcome
 ) -> node_agent_pb2.KernelInventoryEntryResult:
+    survey = outcome.survey
     return node_agent_pb2.KernelInventoryEntryResult(
         node_id=entry.node_id,
         interface_name=entry.interface_name,
@@ -1635,10 +1669,11 @@ def _kernel_inventory_entry_result(
         dirty_kernel=outcome.dirty_kernel,
         proof_summary=outcome.proof_summary,
         proof_evidence=list(outcome.proof_evidence),
-        carried_contact_id=outcome.survey[0] if outcome.survey else "",
-        admission_stopped=outcome.survey[1] if outcome.survey else False,
-        receive_latency_ms=outcome.survey[2] if outcome.survey else 0.0,
-        carried_peer=outcome.survey[3] if outcome.survey else "",
+        carried_contact_id=survey.carried_contact_id if survey else "",
+        admission_stopped=survey.admission_stopped if survey else False,
+        receive_latency_ms=survey.receive_latency_ms if survey else 0.0,
+        carried_peer=survey.carried_peer if survey else "",
+        carrier=_carrier(survey.carrier) if survey else node_agent_pb2.CARRIER_UNSPECIFIED,
     )
 
 
@@ -1647,7 +1682,7 @@ def _survey_long_delay_end(
     handles: dict[str, NamespaceHandle] | None = None,
 ) -> EntryOutcome:
     """Read-only report of what a long-delay end carries: its contact, whether its admission
-    is stopped, and the delay in front of it. A restarted Scheduler adopts it before it
+    is stopped, the delay in front of it and its carrier. A restarted Scheduler adopts it before it
     dispatches. A cross-node end whose pod interface is gone carries nothing."""
     try:
         if handles is None:
@@ -1677,7 +1712,13 @@ def _survey_long_delay_end(
                     f"receive_delay_ms={delay_ms}",
                 )
             ),
-            survey=(carried, stopped, delay_ms, tag.peer if tag is not None else ""),
+            survey=EndSurvey(
+                carried_contact_id=carried,
+                admission_stopped=stopped,
+                receive_latency_ms=delay_ms,
+                carried_peer=tag.peer if tag is not None else "",
+                carrier=kernel_verifier.host_interface_is_up(_end_host_ifname(entry)),
+            ),
         )
     except Exception as exc:
         msg = f"long-delay survey failed {entry.node_id}/{entry.interface_name}: {exc}"
@@ -1723,6 +1764,7 @@ def _verify_long_delay_inventory_entry(
             "long-delay end verified",
             [
                 kernel_verifier.verify_contact(medium.inlet, entry.contact_id),
+                _prove_carrier(_end_host_ifname(entry), on=_on(entry.carrier)),
                 admission.verify_admission_hook(
                     pid, entry.interface_name, stopped=entry.expected_admission_stopped
                 ),
@@ -1865,6 +1907,81 @@ def handle_kernel_inventory(
         entry_results=[
             _kernel_inventory_entry_result(entry, outcome)
             for entry, outcome in zip(request.entries, ordered_outcomes, strict=True)
+        ],
+    )
+
+
+def _set_end_carrier(
+    entry: node_agent_pb2.CarrierEntry, handles: dict[str, NamespaceHandle]
+) -> EntryOutcome:
+    """One end of an open link starts or stops hearing the far end. The link must be there: a
+    command that arrives after its link went down changes nothing and fails its proof, because
+    carrier with no link would tell the router it hears somebody."""
+    try:
+        _require_pid(entry.node_id, handles)
+        host_ifname = _end_host_ifname(entry)
+        if _long_delay_entry(entry, handles):
+            link = kernel_verifier.verify_contact(_end_medium(entry).inlet, entry.contact_id)
+        elif entry.locality == node_agent_pb2.LOCALITY_LOCAL:
+            _own, peer = _pass_ends(entry)
+            link = kernel_verifier.verify_mirred(host_ifname, peer.host_ifname)
+        else:
+            link = kernel_verifier.verify_mirred(host_ifname, vxlan_tunnel_name(entry.vni))
+        if not link.verified:
+            return _combine_proofs("carrier left as it is: the link is not there", [link])
+        ground_bridge.set_carrier(host_ifname, on=_on(entry.carrier))
+        return _combine_proofs(
+            "carrier set", [link, _prove_carrier(host_ifname, on=_on(entry.carrier))]
+        )
+    except PidNotFoundError as exc:
+        return _fail(node_agent_pb2.NODE_AGENT_PID_NOT_FOUND, str(exc))
+    except Exception as exc:
+        msg = f"carrier change failed {entry.node_id}/{entry.interface_name}: {exc}"
+        log.warning(msg)
+        return _fail(node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED, msg, dirty_kernel=True)
+
+
+def handle_set_carrier(
+    request: node_agent_pb2.SetCarrierRequest,
+    context=None,
+    handles: dict[str, NamespaceHandle] | None = None,
+    fence: RuntimeFence | None = None,
+) -> node_agent_pb2.SetCarrierResponse:
+    """Handle SetCarrier: each entry's end hears the far end from now on, or no longer does."""
+    if fence is None:
+        raise ValueError("RuntimeFence is required")
+    try:
+        validate_set_carrier_request(request, fence=fence)
+    except CommandContractError as exc:
+        ops_events.publish(
+            level="warning",
+            code="COMMAND_REJECTED",
+            message=f"SetCarrier rejected: {exc.message}",
+            session_id=fence.session_id,
+            details={
+                "operation_id": request.envelope.operation_id,
+                "wiring_generation": fence.wiring_generation,
+                "command_type": "SetCarrier",
+                "error_code": _error_code_name(exc.code),
+            },
+        )
+        return node_agent_pb2.SetCarrierResponse(
+            success=False, error_code=exc.code, error_message=exc.message, dirty_kernel=False
+        )
+    if handles is None:
+        raise ValueError("handles is None — wiring not complete?")
+    outcomes = list(
+        _BATCH_POOL.map(lambda entry: _set_end_carrier(entry, handles), request.entries)
+    )
+    _publish_command_event(operation="SetCarrier", envelope=request.envelope, outcomes=outcomes)
+    return node_agent_pb2.SetCarrierResponse(
+        success=all(outcome.success for outcome in outcomes),
+        error_code=_aggregate_response_code(outcomes),
+        error_message="; ".join(o.error_message for o in outcomes if not o.success),
+        dirty_kernel=_dirty(outcomes),
+        interface_results=[
+            _interface_result(entry, outcome)
+            for entry, outcome in zip(request.entries, outcomes, strict=True)
         ],
     )
 

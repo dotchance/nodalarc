@@ -24,27 +24,38 @@ from scheduler.contact_drain import (
 from scheduler.desired_state import ActiveLinkInfo, Contact
 
 TRUNK = ("earth-relay", "mars-relay")
+from tests.link_record_fixtures import in_kernel, stopped
+
 OPENED = datetime(2027, 2, 19, tzinfo=UTC)
 # Unequal light times each way: both ends move while the signal travels.
 A_TO_B_MS = 1_113_442.7
 B_TO_A_MS = 1_113_451.9
 
 
-def _trunk(*, epoch: int = 0, opened: datetime = OPENED, a_to_b_ms: float = A_TO_B_MS):
-    return ActiveLinkInfo(
-        interface_a="isl3",
-        interface_b="isl0",
-        latency_a_to_b_ms=a_to_b_ms,
-        latency_b_to_a_ms=B_TO_A_MS,
-        range_km=3.338e8,
-        contact=Contact(epoch_id=epoch, opened_at=opened),
+def _trunk(
+    *,
+    epoch: int = 0,
+    opened: datetime = OPENED,
+    a_to_b_ms: float = A_TO_B_MS,
+    sending: tuple[bool, bool] = (True, True),
+):
+    return in_kernel(
+        ActiveLinkInfo(
+            interface_a="isl3",
+            interface_b="isl0",
+            latency_a_to_b_ms=a_to_b_ms,
+            latency_b_to_a_ms=B_TO_A_MS,
+            range_km=3.338e8,
+            contact=Contact(epoch_id=epoch, opened_at=opened),
+            sending=sending,
+        )
     )
 
 
 def _draining(*, stopped_mono: float = 100.0):
-    info = _trunk()
+    info = stopped(_trunk(), at=stopped_mono)
     info.drain = start_drain(
-        TRUNK, info, stopped_mono=stopped_mono, stopped_wall=OPENED, reason="los_blocked"
+        TRUNK, info, now_mono=stopped_mono, now_wall=OPENED, reason="los_blocked"
     )
     return info
 
@@ -56,6 +67,44 @@ def test_each_end_closes_after_the_light_time_of_the_direction_it_receives():
     assert by_node["earth-relay"].close_due == 100.0 + B_TO_A_MS / 1000.0
     assert by_node["mars-relay"].close_due == 100.0 + A_TO_B_MS / 1000.0
     assert by_node["earth-relay"].receives_until == OPENED + timedelta(milliseconds=B_TO_A_MS)
+
+
+def test_an_end_whose_peer_stopped_earlier_closes_earlier():
+    """A node moves out of sight: what is sent to it stops one light time before it goes deaf,
+    and what it sends stops as it goes. So it closes as the contact ends, and its peer goes on
+    receiving for one light time."""
+    info = stopped(_trunk(), at=100.0, ends=(0,))
+    gone_deaf = 100.0 + A_TO_B_MS / 1000.0
+    stopped(info, at=gone_deaf, ends=(1,))
+    drain = start_drain(TRUNK, info, now_mono=gone_deaf, now_wall=OPENED, reason="los_blocked")
+    by_node = {end.node_id: end for end in drain.ends}
+    assert by_node["mars-relay"].close_due == gone_deaf
+    assert by_node["mars-relay"].receives_until == OPENED
+    assert by_node["earth-relay"].close_due == gone_deaf + B_TO_A_MS / 1000.0
+
+
+def test_a_contact_an_end_still_sends_into_cannot_drain():
+    info = stopped(_trunk(), at=100.0, ends=(0,))
+    with pytest.raises(ValueError, match="mars-relay still sends into"):
+        start_drain(TRUNK, info, now_mono=100.0, now_wall=OPENED, reason="los_blocked")
+
+
+def test_one_direction_of_an_open_contact_ends_and_comes_back_by_itself():
+    ends = plan_long_delay_contacts(
+        {TRUNK: _trunk()}, {TRUNK: _trunk(sending=(False, True))}, epoch_id=0, down_reasons={}
+    )
+    assert ends.halt == {TRUNK: frozenset({"earth-relay"})}
+    assert not (ends.resume or ends.stop or ends.open or ends.latency)
+
+    halted = stopped(_trunk(), at=100.0, ends=(0,))
+    settled = plan_long_delay_contacts(
+        {TRUNK: halted}, {TRUNK: _trunk(sending=(False, True))}, epoch_id=0, down_reasons={}
+    )
+    assert settled.empty
+
+    back = plan_long_delay_contacts({TRUNK: halted}, {TRUNK: _trunk()}, epoch_id=0, down_reasons={})
+    assert back.resume == {TRUNK: frozenset({"earth-relay"})}
+    assert not (back.halt or back.stop or back.open)
 
 
 def test_an_end_is_due_only_when_its_own_last_packet_has_arrived():
@@ -219,13 +268,15 @@ def test_a_stage_that_reports_a_count_it_does_not_produce_is_refused():
 
 def _pass(term: str, gnd: str, *, opened: datetime):
     """A long-delay ground pass between a Deep Space Network station and a Mars orbiter."""
-    return ActiveLinkInfo(
-        interface_a=term,
-        interface_b=gnd,
-        latency_a_to_b_ms=A_TO_B_MS,
-        latency_b_to_a_ms=B_TO_A_MS,
-        range_km=3.338e8,
-        contact=Contact(epoch_id=0, opened_at=opened),
+    return in_kernel(
+        ActiveLinkInfo(
+            interface_a=term,
+            interface_b=gnd,
+            latency_a_to_b_ms=A_TO_B_MS,
+            latency_b_to_a_ms=B_TO_A_MS,
+            range_km=3.338e8,
+            contact=Contact(epoch_id=0, opened_at=opened),
+        )
     )
 
 
@@ -237,9 +288,9 @@ def test_a_ground_pass_on_other_terminals_opens_beside_the_draining_one():
     last pass keeps draining on its own terminals and the new one opens beside it. On the same
     terminals the new pass reopens the queue in place."""
     later = OPENED + timedelta(minutes=30)
-    draining = _pass("term0", "gnd0", opened=OPENED)
+    draining = stopped(_pass("term0", "gnd0", opened=OPENED), at=100.0)
     draining.drain = start_drain(
-        GROUND, draining, stopped_mono=100.0, stopped_wall=OPENED, reason="los_blocked"
+        GROUND, draining, now_mono=100.0, now_wall=OPENED, reason="los_blocked"
     )
     elsewhere = plan_long_delay_contacts(
         {GROUND: draining},

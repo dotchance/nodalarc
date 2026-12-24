@@ -10,14 +10,17 @@ kernel's format from the reader under test.
 from __future__ import annotations
 
 import struct
+from datetime import UTC, datetime
 
 import pytest
+from nodalarc.models.link_interfaces import LinkInterfaceState
 from node_agent.interface_watch import Following, InterfaceWatch, _link_flags, _Node
 from node_agent.pid_discovery import NamespaceHandle
 from pyroute2.netlink.rtnl import RTM_DELLINK, RTM_NEWLINK
 from pyroute2.netlink.rtnl.ifinfmsg import IFF_LOWER_UP, IFF_RUNNING, IFF_UP, ifinfmsg
 
 AF_BRIDGE = 7
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _event(name: str, flags: int, *, kind: int = RTM_NEWLINK, family: int = 0) -> bytes:
@@ -76,7 +79,9 @@ def test_an_interface_that_changed_twice_while_the_watch_was_behind_is_reported_
     reports, turned_on = [], []
     watch = InterfaceWatch(
         hostname="server-a",
-        report=lambda state: reports.append(state.admin_up),
+        report=lambda state: reports.append(
+            {name: interface.admin_up for name, interface in state.interfaces.items()}
+        ),
         turned_on=lambda node_id, name: turned_on.append((node_id, name)),
         failed=pytest.fail,
     )
@@ -91,7 +96,15 @@ def test_an_interface_that_changed_twice_while_the_watch_was_behind_is_reported_
         long_delay_access_peers=(),
     )
     watch._following = Following("run", "generation", {"sat-a": handle}, {})
-    watch._nodes = {4: _Node(handle=handle, admin_up={"isl0": True, "isl1": False})}
+    watch._nodes = {
+        4: _Node(
+            handle=handle,
+            interfaces={
+                "isl0": LinkInterfaceState(admin_up=True, since=LONG_AGO),
+                "isl1": LinkInterfaceState(admin_up=False, since=LONG_AGO),
+            },
+        )
+    }
 
     watch._read_events(
         _WaitingEvents(

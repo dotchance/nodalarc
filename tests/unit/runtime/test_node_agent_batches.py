@@ -10,9 +10,14 @@ from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.proto import node_agent_pb2
 from scheduler.desired_state import ActiveLinkInfo
 from scheduler.latency_compensator import LatencyCompensation, compensate_latency
-from scheduler.node_agent_batches import build_link_down_batch_plan, build_link_up_batch_plan
+from scheduler.node_agent_batches import (
+    build_carrier_batch_plan,
+    build_link_down_batch_plan,
+    build_link_up_batch_plan,
+)
 from scheduler.pod_locator import PodLocationError, PodLocationMap
 
+from tests.link_record_fixtures import in_kernel, stopped
 from tests.terminal_rate_fixtures import ANY_INTERFACE_RATES
 
 
@@ -49,12 +54,14 @@ def _compensation(
 def test_cross_node_isl_link_up_plan_builds_two_remote_interfaces():
     pair = ("sat-a", "sat-b")
     desired = {
-        pair: ActiveLinkInfo(
-            interface_a="isl0",
-            interface_b="isl1",
-            latency_a_to_b_ms=10.0,
-            latency_b_to_a_ms=10.0,
-            range_km=2997.9,
+        pair: in_kernel(
+            ActiveLinkInfo(
+                interface_a="isl0",
+                interface_b="isl1",
+                latency_a_to_b_ms=10.0,
+                latency_b_to_a_ms=10.0,
+                range_km=2997.9,
+            )
         )
     }
     locator = _Locator(
@@ -98,12 +105,14 @@ def test_cross_node_isl_link_up_plan_builds_two_remote_interfaces():
 def test_cross_node_link_up_missing_remote_ip_fails_loudly():
     pair = ("sat-a", "sat-b")
     desired = {
-        pair: ActiveLinkInfo(
-            interface_a="isl0",
-            interface_b="isl1",
-            latency_a_to_b_ms=10.0,
-            latency_b_to_a_ms=10.0,
-            range_km=2997.9,
+        pair: in_kernel(
+            ActiveLinkInfo(
+                interface_a="isl0",
+                interface_b="isl1",
+                latency_a_to_b_ms=10.0,
+                latency_b_to_a_ms=10.0,
+                range_km=2997.9,
+            )
         )
     }
 
@@ -127,12 +136,14 @@ def test_cross_node_link_up_missing_remote_ip_fails_loudly():
 def test_a_local_pass_closes_with_one_entry_that_names_both_ends():
     pair = ("gs-den", "sat-a")
     actual = {
-        pair: ActiveLinkInfo(
-            interface_a="term0",
-            interface_b="gnd0",
-            latency_a_to_b_ms=5.0,
-            latency_b_to_a_ms=5.0,
-            range_km=1500.0,
+        pair: in_kernel(
+            ActiveLinkInfo(
+                interface_a="term0",
+                interface_b="gnd0",
+                latency_a_to_b_ms=5.0,
+                latency_b_to_a_ms=5.0,
+                range_km=1500.0,
+            )
         )
     }
 
@@ -156,12 +167,14 @@ def test_a_local_pass_closes_with_one_entry_that_names_both_ends():
 def test_link_up_without_terminal_rates_for_an_interface_fails_loudly():
     pair = ("sat-a", "sat-b")
     desired = {
-        pair: ActiveLinkInfo(
-            interface_a="isl0",
-            interface_b="isl1",
-            latency_a_to_b_ms=10.0,
-            latency_b_to_a_ms=10.0,
-            range_km=2997.9,
+        pair: in_kernel(
+            ActiveLinkInfo(
+                interface_a="isl0",
+                interface_b="isl1",
+                latency_a_to_b_ms=10.0,
+                latency_b_to_a_ms=10.0,
+                range_km=2997.9,
+            )
         )
     }
 
@@ -196,12 +209,18 @@ def test_every_end_carries_the_delay_of_the_direction_it_transmits(locality):
     netem delay is that direction's delay less the 1 ms substrate share. Every message carries
     the delay of the end it names (and, on a LOCAL message, of its peer); every end is
     described; every delay in the plan is distinct, so a swap between the ends of a link or
-    between links fails."""
+    between links fails. Each end's carrier travels the same way: one link has it at its first
+    end alone, one at its second end alone."""
     desired = {
-        ("sat-a", "sat-b"): ActiveLinkInfo("isl0", "isl1", 10.0, 12.0, range_km=3000.0),
-        ("gs-den", "sat-c"): ActiveLinkInfo("term0", "gnd0", 5.0, 7.0, range_km=1500.0),
-        ("earth-sat-d", "gs-hou"): ActiveLinkInfo("gnd0", "term0", 6.0, 8.0, range_km=1800.0),
+        ("sat-a", "sat-b"): in_kernel(ActiveLinkInfo("isl0", "isl1", 10.0, 12.0, range_km=3000.0)),
+        ("gs-den", "sat-c"): in_kernel(
+            ActiveLinkInfo("term0", "gnd0", 5.0, 7.0, range_km=1500.0), carrier=(True, False)
+        ),
+        ("earth-sat-d", "gs-hou"): in_kernel(
+            ActiveLinkInfo("gnd0", "term0", 6.0, 8.0, range_km=1800.0), carrier=(False, True)
+        ),
     }
+    deaf = {"sat-c", "earth-sat-d"}
     transmits: dict[str, float] = {}
     interface_rates: dict[tuple[str, str], InterfaceRates] = {}
     for (node_a, node_b), info in desired.items():
@@ -229,7 +248,11 @@ def test_every_end_carries_the_delay_of_the_direction_it_transmits(locality):
     for message in _messages(plan):
         assert message.latency_ms == transmits[message.node_id], message
         described.add(message.node_id)
+        assert (message.carrier == node_agent_pb2.CARRIER_OFF) == (message.node_id in deaf)
         if message.locality == node_agent_pb2.LOCALITY_LOCAL:
+            assert (message.peer_carrier == node_agent_pb2.CARRIER_OFF) == (
+                message.peer_node_id in deaf
+            )
             assert message.peer_latency_ms == transmits[message.peer_node_id], message
             described.add(message.peer_node_id)
         else:
@@ -250,13 +273,15 @@ def _trunk(*, contact_epoch: int = 0) -> ActiveLinkInfo:
 
     from scheduler.desired_state import Contact
 
-    return ActiveLinkInfo(
-        interface_a="isl3",
-        interface_b="isl0",
-        latency_a_to_b_ms=TRUNK_DELAYS_MS[0],
-        latency_b_to_a_ms=TRUNK_DELAYS_MS[1],
-        range_km=3.338e8,
-        contact=Contact(epoch_id=contact_epoch, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
+    return in_kernel(
+        ActiveLinkInfo(
+            interface_a="isl3",
+            interface_b="isl0",
+            latency_a_to_b_ms=TRUNK_DELAYS_MS[0],
+            latency_b_to_a_ms=TRUNK_DELAYS_MS[1],
+            range_km=3.338e8,
+            contact=Contact(epoch_id=contact_epoch, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
+        )
     )
 
 
@@ -326,12 +351,14 @@ def test_a_close_that_names_no_end_never_reaches_a_long_delay_queue():
 
 def test_a_local_link_has_no_admission_stage():
     pair = ("sat-a", "sat-b")
-    local = ActiveLinkInfo(
-        interface_a="isl0",
-        interface_b="isl1",
-        latency_a_to_b_ms=10.0,
-        latency_b_to_a_ms=10.0,
-        range_km=2997.9,
+    local = in_kernel(
+        ActiveLinkInfo(
+            interface_a="isl0",
+            interface_b="isl1",
+            latency_a_to_b_ms=10.0,
+            latency_b_to_a_ms=10.0,
+            range_km=2997.9,
+        )
     )
     with pytest.raises(ValueError, match="closes at once"):
         build_link_down_batch_plan(
@@ -401,12 +428,14 @@ def test_a_long_delay_contact_opens_with_the_entries_it_was_prepared_with():
 
 def test_a_local_link_has_no_prepare():
     pair = ("sat-a", "sat-b")
-    local = ActiveLinkInfo(
-        interface_a="isl0",
-        interface_b="isl1",
-        latency_a_to_b_ms=10.0,
-        latency_b_to_a_ms=10.0,
-        range_km=2997.9,
+    local = in_kernel(
+        ActiveLinkInfo(
+            interface_a="isl0",
+            interface_b="isl1",
+            latency_a_to_b_ms=10.0,
+            latency_b_to_a_ms=10.0,
+            range_km=2997.9,
+        )
     )
     with pytest.raises(ValueError, match="opens at once"):
         build_link_up_batch_plan(
@@ -429,13 +458,15 @@ def test_a_long_delay_ground_pass_stages_each_end_with_its_own_contact():
     from scheduler.desired_state import Contact
 
     pair = ("dss-43", "mars-orbiter")
-    info = ActiveLinkInfo(
-        interface_a="term0",
-        interface_b="gnd2",
-        latency_a_to_b_ms=338_346.0,
-        latency_b_to_a_ms=338_350.0,
-        range_km=1.0e8,
-        contact=Contact(epoch_id=1, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
+    info = in_kernel(
+        ActiveLinkInfo(
+            interface_a="term0",
+            interface_b="gnd2",
+            latency_a_to_b_ms=338_346.0,
+            latency_b_to_a_ms=338_350.0,
+            range_km=1.0e8,
+            contact=Contact(epoch_id=1, opened_at=datetime(2027, 2, 19, tzinfo=UTC)),
+        )
     )
     # A deep-space station transmits 0.1 Mbit/s up and receives 6 Mbit/s; the orbiter transmits
     # 2 Mbit/s down and receives 0.256 Mbit/s. Each end's receive queue holds what its peer sends.
@@ -465,11 +496,12 @@ def test_a_long_delay_ground_pass_stages_each_end_with_its_own_contact():
     assert orbiter.receive_latency_ms == pytest.approx(338_346.0 - 1.0)
 
     # The orbiter's end still drains an earlier contact the station's end no longer carries.
+    stopped(info, at=0.0)
     drain = start_drain(
         pair,
         info,
-        stopped_mono=0.0,
-        stopped_wall=datetime(2027, 2, 19, tzinfo=UTC),
+        now_mono=0.0,
+        now_wall=datetime(2027, 2, 19, tzinfo=UTC),
         reason="los_blocked",
     )
     info.drain = replace(
@@ -490,3 +522,64 @@ def test_a_long_delay_ground_pass_stages_each_end_with_its_own_contact():
     )
     (close,) = [e for batch in down.agent_ifaces.values() for e in batch]
     assert (close.node_id, close.contact_id) == ("mars-orbiter", "1@2027-02-19T00:30:00.000000Z")
+
+
+@pytest.mark.parametrize(
+    "locality",
+    [node_agent_pb2.LOCALITY_LOCAL, node_agent_pb2.LOCALITY_CROSS_NODE],
+    ids=["local", "cross-node"],
+)
+def test_a_carrier_change_reaches_the_end_it_names_and_no_other(locality):
+    """Each end hears the far end by itself, so a change names one end, on the server that hosts
+    it, with the link it belongs to: the contact of a long link, the tunnel between servers."""
+    near = ("sat-a", "sat-b")
+    plan = build_carrier_batch_plan(
+        changes={TRUNK: {"mars-relay": True}, near: {"sat-a": False}},
+        links={
+            TRUNK: _trunk(),
+            near: in_kernel(ActiveLinkInfo("isl0", "isl1", 10.0, 12.0, range_km=3000.0)),
+        },
+        locator=_Locator(
+            locality,
+            node_ips={
+                "k3s-earth-relay": "10.0.0.1",
+                "k3s-mars-relay": "10.0.0.2",
+                "k3s-sat-a": "10.0.0.3",
+                "k3s-sat-b": "10.0.0.4",
+            },
+        ),
+    )
+    entries = {entry.node_id: entry for batch in plan.agent_entries.values() for entry in batch}
+    assert set(entries) == {"mars-relay", "sat-a"}
+    mars, sat = entries["mars-relay"], entries["sat-a"]
+    assert (mars.interface_name, mars.peer_node_id, mars.peer_interface_name) == (
+        "isl0",
+        "earth-relay",
+        "isl3",
+    )
+    assert mars.carrier == node_agent_pb2.CARRIER_ON
+    assert mars.contact_id == "0@2027-02-19T00:00:00.000000Z"
+    assert (sat.interface_name, sat.carrier, sat.contact_id) == (
+        "isl0",
+        node_agent_pb2.CARRIER_OFF,
+        "",
+    )
+    cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
+    assert [bool(entry.vni) for entry in (mars, sat)] == [cross, cross]
+    assert (mars.remote_node_ip, sat.remote_node_ip) == (
+        ("10.0.0.1", "10.0.0.4") if cross else ("", "")
+    )
+    assert plan.pair_agent_ifaces[TRUNK] == {("agent-mars-relay", "mars-relay", "isl0")}
+
+
+def test_an_end_that_sends_again_is_opened_alone():
+    plan = build_link_up_batch_plan(
+        pairs={TRUNK},
+        desired={TRUNK: _trunk()},
+        locator=_Locator(node_agent_pb2.LOCALITY_LOCAL),
+        compensation_for_pair=_compensation,
+        interface_rates=ANY_INTERFACE_RATES,
+        stage=node_agent_pb2.LINK_UP_STAGE_OPEN,
+        ends={TRUNK: frozenset({"earth-relay"})},
+    )
+    assert [message.node_id for message in _messages(plan)] == ["earth-relay"]

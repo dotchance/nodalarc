@@ -40,12 +40,14 @@ def _survey(earth: tuple[Contact | None, bool], mars: tuple[Contact | None, bool
                 admission_stopped=False,
                 receive_latency_ms=0.0,
                 carried_peer="",
+                carrier=False,
             )
         return EndSurvey(
             carried_contact_id=contact.contact_id,
             admission_stopped=stopped,
             receive_latency_ms=delay_ms,
             carried_peer="peer/isl0",
+            carrier=not stopped,
         )
 
     return {
@@ -97,6 +99,7 @@ def test_a_carried_name_that_is_no_contact_is_refused():
         admission_stopped=False,
         receive_latency_ms=1.0,
         carried_peer="",
+        carrier=False,
     )
     with pytest.raises(ValueError, match="not a long-delay contact name"):
         classify_surveyed_pair(TRUNK, surveys)
@@ -198,6 +201,7 @@ def test_ground_ends_are_grouped_into_passes_by_contact_and_peer():
             admission_stopped=stopped,
             receive_latency_ms=MARS_RECEIVES_MS,
             carried_peer=peer,
+            carrier=True,
         )
 
     reports = {
@@ -205,7 +209,11 @@ def test_ground_ends_are_grouped_into_passes_by_contact_and_peer():
         (orbiter, "gnd0"): carried(NEW, f"{station}/term0", stopped=False),
         (station, "term1"): carried(OLD, f"{orbiter}/gnd1", stopped=True),
         (orbiter, "gnd1"): EndSurvey(
-            carried_contact_id="", admission_stopped=False, receive_latency_ms=0.0, carried_peer=""
+            carried_contact_id="",
+            admission_stopped=False,
+            receive_latency_ms=0.0,
+            carried_peer="",
+            carrier=False,
         ),
     }
     passes = ground_contacts(reports)

@@ -19,14 +19,34 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 @pytest.fixture(autouse=True, scope="session")
 def _converted_ephemeris_datasets():
-    """Convert the platform's frame kernels for ANISE once per test run.
+    """Convert the platform's frame kernels for ANISE, unless they are converted already.
 
     Images convert at build time; a checkout converts here, into the same
     ignored directory, so every test resolves sessions against the pinned data.
+    Test runs that share the checkout share the directory, so they take turns:
+    one that converts while another reads would leave it a file that does not
+    match the manifest it just read.
     """
-    from nodalarc.physics.datasets import convert_datasets, production_location
+    import fcntl
+    import os
 
-    convert_datasets(production_location())
+    from nodalarc.physics.datasets import convert_datasets, converted_path, production_location
+    from nodalarc.physics.ephemeris_table import FILES
+    from nodalarc.physics.errors import PhysicsDataError
+
+    location = production_location()
+    location.converted_dir.mkdir(parents=True, exist_ok=True)
+    directory = os.open(location.converted_dir, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        try:
+            for entry in FILES.values():
+                if entry.kind in ("fk", "tpc"):
+                    converted_path(location, entry)
+        except PhysicsDataError:
+            convert_datasets(location)
+    finally:
+        os.close(directory)
 
 
 @pytest.fixture(autouse=True, scope="session")

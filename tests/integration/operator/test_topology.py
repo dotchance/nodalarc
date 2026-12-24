@@ -182,21 +182,26 @@ _CHANGE_ALLOWANCE_S = 8.0
 
 def _relay_and_its_far_candidates(shown: ShownNetwork) -> tuple[str, list[Node]] | None:
     """A router in orbit whose link to a satellite of another body has its terminals assigned
-    per pass, and the routers of the far segment it may link to."""
+    per pass, and the routers of the far segment it may link to. It is the only router of its
+    own segment: of two, one gets the far satellite nearest to both, and the other the next."""
     nodes = shown.nodes
+
+    def routers_of(segment_id: str) -> list[Node]:
+        return [
+            node
+            for node in nodes.values()
+            if node["segment_id"] == segment_id
+            and node["node_type"] == "satellite"
+            and node["role"] == "router"
+        ]
+
     for link in shown.steady_links().values():
         if link["link_type"] != "inter_body_relay" or link["topology_mode"] != "visible_candidates":
             continue
         for relay in link_key(link):
-            far_segment = nodes[peer_of(link, relay)]["segment_id"]
-            candidates = [
-                node
-                for node in nodes.values()
-                if node["segment_id"] == far_segment
-                and node["node_type"] == "satellite"
-                and node["role"] == "router"
-            ]
-            if nodes[relay]["role"] == "router" and len(candidates) > 1:
+            candidates = routers_of(nodes[peer_of(link, relay)]["segment_id"])
+            own = [node["node_id"] for node in routers_of(nodes[relay]["segment_id"])]
+            if own == [relay] and len(candidates) > 1:
                 return relay, candidates
     return None
 
@@ -232,8 +237,8 @@ def test_a_relay_hands_over_to_the_nearer_satellite_of_the_other_body(
     found = _relay_and_its_far_candidates(shown)
     if found is None:
         pytest.skip(
-            "did not run: the session shows no router in orbit linked to another body's "
-            "satellites on terminals assigned per pass"
+            "did not run: the session shows no segment with one router in orbit linked to "
+            "another body's satellites on terminals assigned per pass"
         )
     relay, candidates = found
     far = {node["node_id"] for node in candidates}

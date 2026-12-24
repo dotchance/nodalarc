@@ -290,7 +290,6 @@ class Dispatcher:
         required_substrate_pairs: list[RequiredSubstratePair] | None = None,
         substrate_measurements: dict[str, SubstrateMeasurement] | None = None,
         compression_factor: int = 1,
-        epsilon_ms: float = 100.0,
         terminal_capacities: Mapping[str, int] | None = None,
         handover_modes: Mapping[str, Literal["bbm", "mbb"]] | None = None,
         tracked_nodes: Collection[str] | None = None,
@@ -355,7 +354,6 @@ class Dispatcher:
             raise ValueError("max_latency_age_s must be > 0")
         self._max_latency_age_s = max_latency_age_s
         self._compression = max(1, compression_factor)
-        self._epsilon_ms = epsilon_ms
         if rtt_to_one_way_policy != "half-rtt":
             raise ValueError(f"Unsupported RTT conversion policy: {rtt_to_one_way_policy!r}")
         self._rtt_to_one_way_policy = rtt_to_one_way_policy
@@ -739,7 +737,8 @@ class Dispatcher:
         return True
 
     async def _handle_visibility_event(self, vis: VisibilityEvent) -> None:
-        """Apply one OME VisibilityEvent to the Scheduler batching state.
+        """Keep one OME VisibilityEvent until the clock tick that closes its tick
+        (``_handle_clock_tick_payload``).
 
         This is the testable body of the NATS visibility callback. Reverse
         seeks can legitimately move master sim_time backward across epochs,
@@ -755,34 +754,14 @@ class Dispatcher:
             reason=vis.unscheduled_reason if vis.visible else vis.visibility_reject_reason,
             keep_existing=False,
         )
-        snap_sim = vis.sim_time
-
-        # Flush BEFORE appending the new event. When an event from a
-        # new tick arrives, all events from the previous tick are
-        # complete and ready to dispatch atomically. The new event
-        # then starts accumulating for its own tick.
-        last_sim_time = self._last_visibility_sim_time
-        pending_vis = self._pending_visibility_events
-        if last_sim_time is not None and snap_sim != last_sim_time:
-            delta_ms = (snap_sim - last_sim_time).total_seconds() * 1000
-            if delta_ms < 0:
-                raise RuntimeError(
-                    "VisibilityEvent sim_time regressed outside an epoch seek: "
-                    f"last={last_sim_time.isoformat()} current={snap_sim.isoformat()}"
-                )
-            if delta_ms > self._epsilon_ms and pending_vis:
-                self._apply_events_to_desired(list(pending_vis))
-                await self._assert_authority_subset_fail_loud("visibility-batch")
-                await self._publish_fold_diagnostics(pending_vis[0].sim_time)
-                intent = self._build_dispatch_intent(
-                    sim_time=pending_vis[0].sim_time,
-                    source="ome_event",
-                )
-                await self._dispatch_queue.put(intent)
-                pending_vis.clear()
-
-        pending_vis.append(vis)
-        self._last_visibility_sim_time = snap_sim
+        newest = self._last_visibility_sim_time
+        if newest is not None and vis.sim_time < newest:
+            raise RuntimeError(
+                "VisibilityEvent sim_time regressed outside an epoch seek: "
+                f"last={newest.isoformat()} current={vis.sim_time.isoformat()}"
+            )
+        self._pending_visibility_events.append(vis)
+        self._last_visibility_sim_time = vis.sim_time
 
     async def _handle_clock_tick_payload(self, data: dict) -> None:
         """Apply one OME ClockTick payload to batching/resume state."""
@@ -803,26 +782,21 @@ class Dispatcher:
         tick_sim_time = datetime.fromisoformat(tick_sim_str)
         self._current_sim_time = tick_sim_time
 
-        # Flush ONLY events from sim_times strictly OLDER than this tick.
-        # Events at the same sim_time as this tick may still be in flight
-        # on the visibility subject (cross-subject NATS ordering is not
-        # guaranteed). Flushing them now would split a tick's events
-        # across two dispatch cycles, breaking break-before-make for
-        # GS handovers (which emit two events at the same sim_time).
-        pending_vis = self._pending_visibility_events
-        if pending_vis:
-            pending_sim = pending_vis[0].sim_time
-            if pending_sim < tick_sim_time:
-                self._apply_events_to_desired(list(pending_vis))
-                await self._assert_authority_subset_fail_loud("visibility-batch")
-                await self._publish_fold_diagnostics(pending_vis[0].sim_time)
-                intent = self._build_dispatch_intent(
-                    sim_time=pending_vis[0].sim_time,
-                    source="ome_event",
-                )
-                await self._dispatch_queue.put(intent)
-                pending_vis.clear()
-                self._last_visibility_sim_time = tick_sim_time
+        # OME publishes a tick's events and then its clock tick into one stream, and one consumer
+        # reads both in that order: this tick has all its events. They go out together, so the
+        # two events of a handover are never split over two dispatches. Rejected alternative:
+        # wait for the next tick to be sure of it. Every link then came and went one tick after
+        # OME said so, and the last tick before a pause waited for the resume.
+        events = self._pending_visibility_events
+        if events and events[0].sim_time <= tick_sim_time:
+            self._pending_visibility_events = []
+            self._last_visibility_sim_time = tick_sim_time
+            self._apply_events_to_desired(events)
+            await self._assert_authority_subset_fail_loud("visibility-batch")
+            await self._publish_fold_diagnostics(tick_sim_time)
+            await self._dispatch_queue.put(
+                self._build_dispatch_intent(sim_time=tick_sim_time, source="ome_event")
+            )
 
     async def _handle_session_ephemeris(self, eph: SessionEphemeris) -> None:
         """Apply one retained/live SessionEphemeris control-plane message."""

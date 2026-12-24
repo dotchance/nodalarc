@@ -95,11 +95,37 @@ Each end of a link is shaped from its own terminal. A terminal that transmits
 at 2 Mbit/s and receives at 100 Mbit/s keeps those two rates regardless of the
 terminal at the other end. The `rates` field of each `InterfaceUp` entry
 carries them; a LOCAL entry wires both ends and also carries
-`peer_rates`. A long-delay end's receive queue delays what its peer sends, so
+`peer_rates`. The queue in front of a long-delay end delays what its peer sends, so
 every long-delay `InterfaceUp`, `LatencyEntry` and `KernelInventoryEntry` also
 carries the peer terminal's `peer_rates`, and the queue's packet limit follows
 the peer's transmit rate times the received delay. HTB carries 64-bit byte
 rates, so terminals above 34 Gbit/s are shaped at their declared rate.
+
+### Where The Packets Of A Long Link Wait
+
+A packet that left the sender belongs to neither router. On a long-delay link it
+waits in a device pair of NodalArc's own, in the server's namespace, in front of
+the terminal it travels to (`ground_bridge.create_medium`). The wiring pass makes
+one pair for each terminal that can carry a long-delay link, and the pair stays
+up.
+
+```
+sending pod isl0 -> its host port -> [tunnel to the other server] -> inlet
+inlet (netem: the light time) -> outlet -> receiving host port -> receiving pod isl0
+```
+
+Each redirect between two devices is a tc mirred redirect. The receiving terminal's
+server always holds the pair, so the path is the same whether or not the two
+pods share a server. A router that shuts its interface touches no packet on its
+way. A packet that arrives while the receiving interface is shut is lost there.
+The inlet also carries the name of the contact its queue belongs to, as its
+interface alias.
+
+A link below the long-delay bound has no such pair. Its delay is a queue on the
+sending pod interface, and the packets in it are lost when that interface is
+shut.
+
+### Devices In The Server Namespace
 
 Every link device the Node Agent creates in the server namespace (each
 host-side veth end and each link's VXLAN device) has IPv6 switched off

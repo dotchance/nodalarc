@@ -5,6 +5,7 @@
 
 import pytest
 from nodalarc.runtime_naming import (
+    medium_host_names,
     terminal_host_name,
     validate_runtime_node_id,
     vxlan_tunnel_name,
@@ -21,8 +22,10 @@ def test_host_interface_names_are_bounded_and_terminal_distinct():
         terminal_host_name(node_id, "gnd1"),
         terminal_host_name("ground-gs-denver", "term0"),
         terminal_host_name("ground-gs-denver", "term1"),
+        *medium_host_names(node_id, "isl0"),
+        *medium_host_names("ground-gs-denver", "term0"),
     }
-    assert len(names) == 6
+    assert len(names) == 10
     assert all(len(name) <= 15 for name in names)
 
 

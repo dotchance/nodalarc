@@ -274,6 +274,14 @@ def _shaper_netem(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def _medium_netem(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The netem qdisc in front of a long-delay end: the root of its medium's inlet."""
+    for row in rows:
+        if row["kind"] == "netem" and row["handle"] == NETEM_HANDLE and row["parent"] == TC_H_ROOT:
+            return row
+    return None
+
+
 def _shaper_root_default_class(root: dict[str, Any]) -> int | None:
     """The default class of the HTB shaper root, from its TCA_HTB_INIT options."""
     options = root["options"]
@@ -386,7 +394,7 @@ def verify_qdisc(pid: int, ifname: str, *, delay_ms: float, transmit_mbps: float
         return Proof.fail(f"missing htb shaper on {ifname}", *evidence)
     limit = queue_limit_packets(transmit_mbps=transmit_mbps, delay_ms=delay_ms)
     failed = _prove_delay_queue(
-        rows, where=ifname, delay_ms=delay_ms, limit=limit, evidence=evidence
+        _shaper_netem(rows), where=ifname, delay_ms=delay_ms, limit=limit, evidence=evidence
     )
     if failed is not None:
         return failed
@@ -409,11 +417,15 @@ def verify_qdisc(pid: int, ifname: str, *, delay_ms: float, transmit_mbps: float
 
 
 def _prove_delay_queue(
-    rows: list[dict[str, Any]], *, where: str, delay_ms: float, limit: int, evidence: list[str]
+    netem: dict[str, Any] | None,
+    *,
+    where: str,
+    delay_ms: float,
+    limit: int,
+    evidence: list[str],
 ) -> Proof | None:
-    """A failed proof of the netem delay queue under the shaper class, or None when it holds
-    the commanded delay and limit."""
-    netem = _shaper_netem(rows)
+    """A failed proof of a netem delay queue, or None when it holds the commanded delay and
+    limit."""
     if netem is None:
         return Proof.fail(f"missing netem qdisc on {where}", *evidence)
     # Netem keeps the delay in nanoseconds and reports it back unchanged in its
@@ -507,69 +519,64 @@ def verify_transmit_queue_empty(pid: int, ifname: str) -> Proof:
     return Proof.ok(f"nothing left to transmit on {ifname}", *evidence)
 
 
-def verify_receive_delay_queue(
-    host_ifname: str, *, receive_mbps: float, delay_ms: float, limit: int
-) -> Proof:
-    """Prove a long-delay end's receive queue on its host-side veth: the receive rate, and the
-    received direction's delay in a queue of the envelope's limit."""
+def verify_medium(inlet: str, outlet: str, *, delay_ms: float, limit: int) -> Proof:
+    """Prove the medium in front of a long-delay end: both its devices on, and the delay of the
+    direction the end receives in a queue of the limit sized for it."""
 
     def _op(ipr):
-        rows = _qdisc_rows(ipr, host_ifname)
-        observed, class_evidence = _shaper_class(ipr, host_ifname)
-        return rows, observed, class_evidence
+        states = [(name, _link_rows(ipr, name)) for name in (inlet, outlet)]
+        return states, _qdisc_rows(ipr, inlet)
 
     try:
-        rows, observed, class_evidence = in_host_namespace(_op)
+        states, rows = in_host_namespace(_op)
     except Exception as exc:
-        return Proof.fail(f"receive queue proof failed for {host_ifname}", str(exc))
-    evidence = [f"host_ifname={host_ifname}", *(row["raw"] for row in rows)]
-    where = f"host/{host_ifname}"
+        return Proof.fail(f"medium proof failed for {inlet}", str(exc))
+    evidence = [f"inlet={inlet}", f"outlet={outlet}", *(row["raw"] for row in rows)]
+    off = [name for name, links in states if not links or not links[0]["flags"] & IFF_UP]
+    if off:
+        return Proof.fail(f"the medium of {inlet} is not on: {', '.join(off)}", *evidence)
+    netem = _medium_netem(rows)
     failed = _prove_delay_queue(
-        rows, where=where, delay_ms=delay_ms, limit=limit, evidence=evidence
-    )
-    if failed is not None:
-        return failed
-    failed = _prove_rate(
-        rows, observed, class_evidence, where=where, rate_mbps=receive_mbps, evidence=evidence
+        netem, where=f"host/{inlet}", delay_ms=delay_ms, limit=limit, evidence=evidence
     )
     if failed is not None:
         return failed
     return Proof.ok(
-        f"receive delay queue verified on {where}",
+        f"medium verified on host/{inlet}",
         f"delay_ns={delay_ms_to_netem_ns(delay_ms)}",
         f"limit={limit}",
         *evidence,
     )
 
 
-def receive_queue_delay_ms(host_ifname: str) -> float:
-    """The delay a long-delay end's receive queue holds on its host-side veth, in ms; 0 when the
-    veth holds no receive queue or is gone."""
+def medium_delay_ms(inlet: str) -> float:
+    """The delay the medium in front of a long-delay end holds, in ms; 0 when it holds none or is
+    gone."""
 
     def _op(ipr):
-        if not ipr.link_lookup(ifname=host_ifname):
+        if not ipr.link_lookup(ifname=inlet):
             return None
-        return _shaper_netem(_qdisc_rows(ipr, host_ifname))
+        return _medium_netem(_qdisc_rows(ipr, inlet))
 
     netem = in_host_namespace(_op)
     if netem is None:
         return 0.0
     delay_ns = latency_ns(netem["options"])
     if delay_ns is None:
-        raise RuntimeError(f"cannot read the receive queue delay of {host_ifname}")
+        raise RuntimeError(f"cannot read the delay of the medium {inlet}")
     return delay_ns / 1_000_000.0
 
 
-def verify_contact(host_ifname: str, contact_id: str) -> Proof:
-    """Prove the contact a long-delay end's host-side veth carries."""
+def verify_contact(inlet: str, contact_id: str) -> Proof:
+    """Prove the contact a long-delay end carries."""
     try:
-        carried = contact_of(host_ifname)
+        carried = contact_of(inlet)
     except Exception as exc:
-        return Proof.fail(f"contact proof failed for {host_ifname}", str(exc))
-    evidence = (f"host_ifname={host_ifname}", f"contact={carried}", f"expected={contact_id}")
+        return Proof.fail(f"contact proof failed for {inlet}", str(exc))
+    evidence = (f"inlet={inlet}", f"contact={carried}", f"expected={contact_id}")
     if carried != contact_id:
-        return Proof.fail(f"host/{host_ifname} carries another contact", *evidence)
-    return Proof.ok(f"contact verified on host/{host_ifname}", *evidence)
+        return Proof.fail(f"host/{inlet} carries another contact", *evidence)
+    return Proof.ok(f"contact verified on host/{inlet}", *evidence)
 
 
 def verify_receive_shaping(host_ifname: str, *, receive_mbps: float) -> Proof:

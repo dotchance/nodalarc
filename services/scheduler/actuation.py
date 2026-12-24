@@ -63,9 +63,8 @@ class EndLossCounts:
 
 @dataclass(frozen=True, slots=True)
 class EndSurvey:
-    """What a long-delay end's kernel carries, as a Node Agent's survey read it: the contact on
-    its host-side veth ("" when none), whether its admission is stopped, and its receive
-    queue's delay in ms."""
+    """What a long-delay end's kernel carries, as a Node Agent's survey read it: its contact
+    ("" when none), whether its admission is stopped, and the delay in front of it in ms."""
 
     carried_contact_id: str
     admission_stopped: bool

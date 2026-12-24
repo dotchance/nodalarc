@@ -194,8 +194,7 @@ def purge_untransmitted(pid: int, ifname: str) -> Purge:
     enters or drops there, so the drop counter's rise is the count, exact. A packet dequeued
     before that operation has left the terminal and is in flight. Rejected alternatives: reading
     the queue length and then purging (packets leave in between, so the read is a sample), and
-    bringing the pod interface down (a veth's carrier loss reaches its peer, the host-side veth
-    holding this end's incoming delay queue).
+    bringing the pod interface down (its admin state belongs to the router).
 
     An interface whose leaf is already gone (a repeated stop) purges nothing. The transmit queue
     must be empty afterwards."""

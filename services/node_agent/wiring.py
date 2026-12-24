@@ -36,7 +36,7 @@ from pyroute2 import IPRoute
 from pyroute2.netlink.exceptions import NetlinkError
 
 from node_agent import admission, cni0_lockdown
-from node_agent.ground_bridge import create_terminal_veth
+from node_agent.ground_bridge import create_medium, create_terminal_veth
 from node_agent.mpls import configure_mpls_input, ensure_mpls_kernel_support
 from node_agent.namespace_ops import (
     _in_namespace,
@@ -495,6 +495,7 @@ def execute_wiring(
             configure_interface(pid, ifname, node_id)
             if hooked:
                 admission.install_stopped_hook(pid, ifname)
+                create_medium(node_id, ifname)
             if mpls:
                 try:
                     configure_mpls_input(

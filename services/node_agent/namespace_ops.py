@@ -252,20 +252,11 @@ def apply_receive_shaping(host_ifname: str, receive_mbps: float) -> None:
     """Shape what a pod interface receives: its terminal's receive rate.
 
     Every pod interface is fed through its host-side veth, so that veth's
-    egress is the pod interface's ingress. An interface links to one peer after another, and a
-    long-delay link leaves its receive delay queue under the rate class; a link that is not
-    long-delay carries its delay on the transmitting side, so that queue goes. The end carries no
-    contact then: the long-delay link closed, and its queue was counted at the close.
+    egress is the pod interface's ingress.
     """
 
     def _op(ipr: IPRoute) -> None:
-        links = ipr.link_lookup(ifname=host_ifname)
-        if not links:
-            raise FileNotFoundError(f"Host interface {host_ifname} not found")
-        for qdisc in interface_qdiscs(links[0]):
-            if qdisc["parent"] == _SHAPER_CLASS and qdisc.get_attr("TCA_KIND") == "netem":
-                ipr.tc("del", index=links[0], handle=qdisc["handle"], parent=_SHAPER_CLASS)
-        _rate_limit_egress(ipr, links[0], receive_mbps)
+        _rate_limit_egress(ipr, _host_device(ipr, host_ifname), receive_mbps)
 
     in_host_namespace(_op)
     log.debug("Applied receive shaping on host/%s: %sMbps", host_ifname, receive_mbps)
@@ -299,15 +290,15 @@ def update_delay(pid: int, ifname: str, delay_ms: float, transmit_mbps: float) -
 
 
 # ---------------------------------------------------------------------------
-# Long-delay link ends: the delay queue on the receiving side
+# Long-delay link ends: the delay queue in front of the receiving terminal
 # ---------------------------------------------------------------------------
 #
-# A long-delay direction's delay queue lives on the receiving end's host-side veth, whose egress
-# is the receiving pod interface's ingress; the transmitting pod interface keeps only the
-# terminal's rate. A packet that entered the queue is already on its way to that receiver, so a
-# transmitter given a new peer never hands it the old peer's packets, and stopping admission at
-# the transmitter leaves the queue to drain. Rejected alternative: the delay queue on the
-# transmitting interface, as local links have it. Measured in scratch namespaces: with the queue
+# A long-delay direction's packets wait in the receiving terminal's medium
+# (``ground_bridge.create_medium``), a device pair of NodalArc's own; the transmitting pod interface
+# keeps only the terminal's rate. A packet that entered the medium is already on its way to that
+# receiver, so a transmitter given a new peer never hands it the old peer's packets, and stopping
+# admission at the transmitter leaves the queue to drain. Rejected alternative: the delay queue on
+# the transmitting interface, as short links have it. Measured in scratch namespaces: with the queue
 # there, all 200 packets queued for peer A were delivered to peer B after the transmitter was
 # repointed; with one queue per contact on the receiving side, A received its 200 and B only its
 # own.
@@ -357,34 +348,27 @@ def apply_long_delay_transmit_shaping(pid: int, ifname: str, transmit_mbps: floa
     _in_namespace(pid, _op)
 
 
-def apply_receive_delay_queue(
-    host_ifname: str, receive_mbps: float, delay_ms: float, limit_packets: int, *, fresh: bool
-) -> None:
-    """Give a long-delay end's host-side veth its receive queue: the terminal's receive rate and
-    the delay of the direction the end receives, held in a queue of ``limit_packets``.
+def apply_medium_delay(inlet: str, delay_ms: float, limit_packets: int, *, fresh: bool) -> None:
+    """Give the medium in front of a long-delay end the delay of the direction the end receives,
+    held in a queue of ``limit_packets``.
 
-    ``fresh`` (the end carries no contact) starts a new queue: the end's last queue was emptied
-    at its close, and a new qdisc's counters count this contact alone. On a host-side veth that
-    lives for the session, keeping the old qdisc would add every earlier contact's drops to this
-    one's. A contact that reopens while the last one drains keeps the queue and its packets."""
+    ``fresh`` (the end carries no contact) starts a new queue: the last one was emptied at its
+    close, and a new qdisc's counters count this contact alone. A contact that reopens while the
+    last one drains keeps the queue and its packets."""
     delay_ns = delay_ms_to_netem_ns(delay_ms)
 
     def _op(ipr: IPRoute) -> None:
-        links = ipr.link_lookup(ifname=host_ifname)
-        if not links:
-            raise FileNotFoundError(f"Host interface {host_ifname} not found")
-        idx = links[0]
+        idx = _host_device(ipr, inlet)
         if fresh:
             root = next((q for q in interface_qdiscs(idx) if q["parent"] == TC_H_ROOT), None)
             if root is not None and root["handle"] != 0:
                 ipr.tc("del", index=idx, parent=TC_H_ROOT)
-        _rate_limit_egress(ipr, idx, receive_mbps)
         ipr.tc(
             "replace",
             kind="netem",
             index=idx,
             handle=_NETEM_HANDLE,
-            parent=_SHAPER_CLASS,
+            parent=TC_H_ROOT,
             delay_ns=delay_ns,
             limit=limit_packets,
         )
@@ -392,21 +376,19 @@ def apply_receive_delay_queue(
     in_host_namespace(_op)
 
 
-def update_receive_delay(host_ifname: str, delay_ms: float, limit_packets: int) -> None:
-    """Change a long-delay end's receive delay, and the queue limit sized for it. Every change
-    carries the limit, because pyroute2 sets a change that omits it to netem's default."""
+def update_medium_delay(inlet: str, delay_ms: float, limit_packets: int) -> None:
+    """Change the delay in front of a long-delay end, and the queue limit sized for it. Every
+    change carries the limit, because pyroute2 sets a change that omits it to netem's default.
+    Packets already waiting keep the delay they entered with."""
     delay_ns = delay_ms_to_netem_ns(delay_ms)
 
     def _op(ipr: IPRoute) -> None:
-        links = ipr.link_lookup(ifname=host_ifname)
-        if not links:
-            raise FileNotFoundError(f"Host interface {host_ifname} not found")
         ipr.tc(
             "change",
             kind="netem",
-            index=links[0],
+            index=_host_device(ipr, inlet),
             handle=_NETEM_HANDLE,
-            parent=_SHAPER_CLASS,
+            parent=TC_H_ROOT,
             delay_ns=delay_ns,
             limit=limit_packets,
         )
@@ -414,34 +396,18 @@ def update_receive_delay(host_ifname: str, delay_ms: float, limit_packets: int) 
     in_host_namespace(_op)
 
 
-def host_peer_of(pid: int, ifname: str) -> str:
-    """The host-side veth paired with a pod link interface, read from the kernel: a veth pod end
-    records its peer's index in the host namespace."""
-
-    def _pod(ipr: IPRoute) -> int:
-        links = ipr.link_lookup(ifname=ifname)
-        if not links:
-            raise FileNotFoundError(f"Interface {ifname} not found in ns({pid})")
-        (link,) = ipr.get_links(links[0])
-        peer = link.get_attr("IFLA_LINK")
-        if not peer:
-            raise RuntimeError(f"{ifname} in ns({pid}) names no peer device")
-        return int(peer)
-
-    peer_index = _in_namespace(pid, _pod)
-
-    def _host(ipr: IPRoute) -> str:
-        (link,) = ipr.get_links(peer_index)
-        return str(link.get_attr("IFLA_IFNAME"))
-
-    return in_host_namespace(_host)
+def _host_device(ipr: IPRoute, ifname: str) -> int:
+    links = ipr.link_lookup(ifname=ifname)
+    if not links:
+        raise FileNotFoundError(f"Host interface {ifname} not found")
+    return int(links[0])
 
 
 @dataclass(frozen=True, slots=True)
 class ContactTag:
-    """What a long-delay end's host-side veth records about the contact its queues belong to:
+    """What the medium in front of a long-delay end records about the contact its queue belongs to:
     the contact, and the counts already reported for it (packets its admission filter took,
-    drops of its receive queue, drops of its transmit rate queue). Each report from the end is
+    drops of its medium's queue, drops of its transmit rate queue). Each report from the end is
     the counts above these.
 
     The kernel keeps it, in the device's alias. Rejected alternative: keeping the reported counts
@@ -477,26 +443,27 @@ class ContactTag:
         )
 
 
-def tag_contact(host_ifname: str, tag: ContactTag | None) -> None:
-    """Record on a long-delay end's host-side veth the contact its receive queue belongs to (the
+def tag_contact(inlet: str, tag: ContactTag | None) -> None:
+    """Record on the medium in front of a long-delay end the contact its queue belongs to (the
     interface alias), so a stage for an earlier contact can never change a later one; None
     clears it. The kernel keeps it: a restarted Node Agent reads the contact from the device."""
 
     def _op(ipr: IPRoute) -> None:
-        links = ipr.link_lookup(ifname=host_ifname)
-        if not links:
-            raise FileNotFoundError(f"Host interface {host_ifname} not found")
-        ipr.link("set", index=links[0], ifalias="" if tag is None else tag.encoded())
+        ipr.link(
+            "set",
+            index=_host_device(ipr, inlet),
+            ifalias="" if tag is None else tag.encoded(),
+        )
 
     in_host_namespace(_op)
 
 
-def contact_tag(host_ifname: str) -> ContactTag | None:
-    """The contact a long-delay end's host-side veth carries; None when it carries none (its
-    alias empty) or the device is gone."""
+def contact_tag(inlet: str) -> ContactTag | None:
+    """The contact a long-delay end carries; None when it carries none (its alias empty) or the
+    device is gone."""
 
     def _op(ipr: IPRoute) -> ContactTag | None:
-        links = ipr.link_lookup(ifname=host_ifname)
+        links = ipr.link_lookup(ifname=inlet)
         if not links:
             return None
         (link,) = ipr.get_links(links[0])
@@ -506,9 +473,9 @@ def contact_tag(host_ifname: str) -> ContactTag | None:
     return in_host_namespace(_op)
 
 
-def contact_of(host_ifname: str) -> str | None:
-    """The contact id a long-delay end's host-side veth carries, None when it carries none."""
-    tag = contact_tag(host_ifname)
+def contact_of(inlet: str) -> str | None:
+    """The contact id a long-delay end carries, None when it carries none."""
+    tag = contact_tag(inlet)
     return tag.contact_id if tag is not None else None
 
 
@@ -533,7 +500,7 @@ def switch_off_host_ipv6(ifname: str) -> None:
     default, the server's own IPv6 stack gives each of them a link-local address and multicast
     groups and sends its own MLD reports and neighbour solicitations out of them into the
     emulated link, frames no emulated node sent; each write of a long-delay end's contact tag
-    made the server send two MLD reports into that end's receive delay queue. The emulated LAN
+    made the server send two MLD reports into that end's delay queue. The emulated LAN
     namespace keeps IPv6 off on every device for the same reason (``emulated_lan``). The pod-side
     ends keep IPv6. Rejected alternative: switching off only the reports a tag write triggers,
     which leaves the server's frames at every link's start. A cross-server link over an IPv6

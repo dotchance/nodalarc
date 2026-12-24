@@ -35,7 +35,7 @@ from nodalarc.runtime_naming import MANAGED_HOST_DEVICE_GROUP, vxlan_tunnel_name
 from node_agent import kernel_verifier
 from node_agent.ground_bridge import (
     _tc_mirred_remove,
-    install_redirect_pair,
+    install_redirect,
 )
 from node_agent.namespace_ops import (
     _get_host_ns_fd,
@@ -100,6 +100,7 @@ def _enter_host_namespace() -> None:
 
 def attach_cross_node_terminal(
     local_host_ifname: str,
+    deliver_to: str,
     local_ip: str,
     remote_ip: str,
     vni: int,
@@ -107,7 +108,9 @@ def attach_cross_node_terminal(
     """Connect this host's end of a cross-node pass, or reuse the proven one.
 
     The host port of the local terminal interface exists from wiring. A dedicated VXLAN
-    carries it to the peer host and tc mirred redirects join the two, both ways. The
+    carries it to the peer host, and tc mirred redirects join the two: what the terminal sends
+    goes into the tunnel, and what arrives goes to ``deliver_to``, the host port itself or, on a
+    long-delay pass, the inlet of the medium in front of it. The
     inventory covers the tunnel and the ingress side of both interfaces, so an occupied
     local interface is refused before anything is created. The path is not carrier: the pod
     interface gets it when ``ground_bridge.set_carrier`` raises the host port.
@@ -136,7 +139,7 @@ def attach_cross_node_terminal(
                         ipr, tunnel, vni=vni, local_ip=local_ip, remote_ip=remote_ip
                     ),
                     kernel_verifier.prove_link_mtu(ipr, tunnel, mtu=mtu),
-                    kernel_verifier.prove_mirred_redirect(ipr, tunnel, local_host_ifname),
+                    kernel_verifier.prove_mirred_redirect(ipr, tunnel, deliver_to),
                     kernel_verifier.prove_mirred_redirect(ipr, local_host_ifname, tunnel),
                     # Nothing is configured on reuse.
                     kernel_verifier.prove_link_admin_up(ipr, tunnel),
@@ -171,8 +174,8 @@ def attach_cross_node_terminal(
                     group=MANAGED_HOST_DEVICE_GROUP,
                 )
                 switch_off_host_ipv6(tunnel)
-                # Bidirectional tc mirred redirect: VXLAN ↔ host-side interface
-                install_redirect_pair(tunnel, local_host_ifname)
+                install_redirect(tunnel, deliver_to)
+                install_redirect(local_host_ifname, tunnel)
                 ipr.link("set", index=ipr.link_lookup(ifname=tunnel)[0], state="up")
 
     log.debug(

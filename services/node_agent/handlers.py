@@ -28,7 +28,13 @@ from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from nodalarc.proto import node_agent_pb2
-from nodalarc.runtime_naming import link_interface_mac, terminal_host_name, vxlan_tunnel_name
+from nodalarc.runtime_naming import (
+    MediumNames,
+    link_interface_mac,
+    medium_host_names,
+    terminal_host_name,
+    vxlan_tunnel_name,
+)
 from nodalarc.substrate.queue_sizing import queue_limit_packets
 
 from node_agent import (
@@ -163,7 +169,7 @@ class EntryOutcome:
     loss: node_agent_pb2.LinkEndLoss | None = None
     # A stage for a contact the end no longer carries: it changed nothing.
     superseded: bool = False
-    # A survey's report: (carried contact or "", admission stopped, receive queue delay in ms,
+    # A survey's report: (carried contact or "", admission stopped, delay of its medium in ms,
     # the carried contact's peer end "node/interface" or "").
     survey: tuple[str, bool, float, str] | None = None
 
@@ -414,6 +420,12 @@ def _end_host_ifname(entry) -> str:
     return terminal_host_name(entry.node_id, entry.interface_name)
 
 
+def _end_medium(entry) -> MediumNames:
+    """The device pair in front of an entry's own terminal, where a long-delay link's packets
+    wait on their way to it."""
+    return medium_host_names(entry.node_id, entry.interface_name)
+
+
 def _long_delay_entry(entry, handles: dict[str, NamespaceHandle]) -> bool:
     """Whether an entry names one end of a long-delay link: the manifest lists its peer among
     the node's long-delay peers. The class is the peer's, link by link."""
@@ -421,19 +433,19 @@ def _long_delay_entry(entry, handles: dict[str, NamespaceHandle]) -> bool:
     return handle is not None and handle.long_delay_access_peer(entry.peer_node_id)
 
 
-def _superseded(iface: node_agent_pb2.InterfaceDown, host_ifname: str) -> EntryOutcome | None:
+def _superseded(iface: node_agent_pb2.InterfaceDown, inlet: str) -> EntryOutcome | None:
     """The outcome of a stage for a contact this end no longer carries, or None when it carries
     that contact. A stage for an earlier contact changes nothing of the contact the end carries
     now. A close of an end that carries none repeats a close that already ran. A stop of an end
     that carries none cannot be proven: the end's contact is gone from the kernel."""
-    carried = namespace_ops.contact_of(host_ifname)
+    carried = namespace_ops.contact_of(inlet)
     if carried == iface.contact_id:
         return None
     end = f"{iface.node_id}/{iface.interface_name}"
     if not carried and iface.stage == node_agent_pb2.LINK_DOWN_STAGE_STOP_ADMISSION:
         return _fail(
             node_agent_pb2.NODE_AGENT_KERNEL_PROOF_FAILED,
-            f"{end} carries no contact (host-side {host_ifname} absent or untagged); the stop of "
+            f"{end} carries no contact ({inlet} absent or untagged); the stop of "
             f"contact {iface.contact_id} cannot be proven",
             dirty_kernel=True,
         )
@@ -442,15 +454,13 @@ def _superseded(iface: node_agent_pb2.InterfaceDown, host_ifname: str) -> EntryO
         if carried
         else f"{end} carries no contact: already closed"
     )
-    return replace(
-        _ok(kernel_verifier.Proof.ok(summary, f"host_ifname={host_ifname}")), superseded=True
-    )
+    return replace(_ok(kernel_verifier.Proof.ok(summary, f"inlet={inlet}")), superseded=True)
 
 
 def _since_reported(count: int, reported: int) -> int:
     """What a kernel counter counted since the end last reported it. A counter only grows, so a
     count below the reported value belongs to a counter created after the report (a new
-    admission filter, a fresh receive queue): all of it is new."""
+    admission filter, a fresh queue in its medium): all of it is new."""
     return count - reported if count >= reported else count
 
 
@@ -459,22 +469,22 @@ def _stop_long_delay_admission(
 ) -> EntryOutcome:
     """STOP_ADMISSION on a long-delay end: its transmitting interface admits nothing more, and
     what waited behind its rate shaper is purged and counted, never transmitted before the
-    contact ended. Its receive queue and delivery path stay, so packets already transmitted keep
+    contact ended. The medium in front of it stays, so packets already on their way to it keep
     arriving. The acknowledgement proves admission stopped and the transmit queue empty."""
     try:
         pid = _require_pid(iface.node_id, handles)
-        host_ifname = _end_host_ifname(iface)
-        superseded = _superseded(iface, host_ifname)
+        inlet = _end_medium(iface).inlet
+        superseded = _superseded(iface, inlet)
         if superseded is not None:
             return superseded
-        tag = namespace_ops.contact_tag(host_ifname)
+        tag = namespace_ops.contact_tag(inlet)
         if tag is None:
-            raise RuntimeError(f"{host_ifname} lost its contact tag during the stop")
+            raise RuntimeError(f"{inlet} lost its contact tag during the stop")
         admission.stop_admission(pid, iface.interface_name)
         purge = admission.purge_untransmitted(pid, iface.interface_name)
         # The transmit queue's drops are now reported up to the purge, and the purge itself.
         namespace_ops.tag_contact(
-            host_ifname,
+            inlet,
             replace(tag, transmit_dropped_reported=purge.dropped_before + purge.purged),
         )
         outcome = _combine_proofs(
@@ -482,7 +492,7 @@ def _stop_long_delay_admission(
             [
                 admission.verify_admission_hook(pid, iface.interface_name, stopped=True),
                 kernel_verifier.verify_transmit_queue_empty(pid, iface.interface_name),
-                kernel_verifier.verify_contact(host_ifname, iface.contact_id),
+                kernel_verifier.verify_contact(inlet, iface.contact_id),
             ],
         )
         return replace(
@@ -504,19 +514,19 @@ def _stop_long_delay_admission(
 def _close_long_delay_end(
     iface: node_agent_pb2.InterfaceDown, handles: dict[str, NamespaceHandle]
 ) -> EntryOutcome:
-    """CLOSE on a long-delay end: its receive queue is reset by bringing its host-side veth down,
-    and what the queue still held is counted exactly (both ends stopped admitting before the
-    close, so nothing enters it); then the end's link resources go. Reports what the end lost
-    since its contact's last report, from the counts its contact tag records."""
+    """CLOSE on a long-delay end: its carrier goes, the medium in front of it is emptied, and
+    what still waited there is counted exactly (both ends stopped admitting before the close, so
+    nothing enters it); then the end's link resources go. Reports what the end lost since its
+    contact's last report, from the counts its contact tag records."""
     try:
         pid = _require_pid(iface.node_id, handles)
-        host_ifname = _end_host_ifname(iface)
-        superseded = _superseded(iface, host_ifname)
+        inlet = _end_medium(iface).inlet
+        superseded = _superseded(iface, inlet)
         if superseded is not None:
             return superseded
-        tag = namespace_ops.contact_tag(host_ifname)
+        tag = namespace_ops.contact_tag(inlet)
         if tag is None:
-            raise RuntimeError(f"{host_ifname} lost its contact tag during the close")
+            raise RuntimeError(f"{inlet} lost its contact tag during the close")
         state = admission.read_admission(pid, iface.interface_name)
         if not state.stopped or state.taken is None:
             # The close counts what the queue holds while nothing enters it; with admission
@@ -527,14 +537,11 @@ def _close_long_delay_end(
                 dirty_kernel=True,
             )
         transmit_dropped = loss.QueueDevice(iface.interface_name, pid).counts().dropped
-        device = loss.QueueDevice(host_ifname, None)
+        ground_bridge.set_carrier(_end_host_ifname(iface), on=False)
+        device = loss.QueueDevice(inlet, None)
         before = device.counts()
-        (discarded,) = loss.counted_reset(
-            [device], lambda: ground_bridge.set_carrier(host_ifname, on=False)
-        )
-        outcome = _combine_proofs(
-            "long-delay end closed", _close_assigned_end(iface, handles, host_ifname)
-        )
+        (discarded,) = loss.counted_reset([device], lambda: ground_bridge.empty_medium(inlet))
+        outcome = _combine_proofs("long-delay end closed", _close_long_delay_path(iface, handles))
         return replace(
             outcome,
             loss=node_agent_pb2.LinkEndLoss(
@@ -577,17 +584,17 @@ def restore_access_neighbors(
 ) -> None:
     """Pin the peer's addresses again on an interface its router turned on. The kernel drops an
     interface's permanent neighbor entries when it is shut, and turning it on brings none back,
-    so a long-delay pass would lose its only way to resolve the peer. The host port's contact
-    names the peer; an interface with no long-delay contact has no pins."""
+    so a long-delay pass would lose its only way to resolve the peer. The end's contact names
+    the peer; an interface with no long-delay contact has no pins."""
     if not handles[node_id].carries_long_delay_access:
         return
-    host_ifname = terminal_host_name(node_id, ifname)
-    tag = namespace_ops.contact_tag(host_ifname)
+    inlet = medium_host_names(node_id, ifname).inlet
+    tag = namespace_ops.contact_tag(inlet)
     if tag is None:
         return
     peer_node_id, peer_ifname = tag.peer.split("/")
     _pin_access_neighbors(node_id, ifname, peer_node_id, peer_ifname, handles)
-    if namespace_ops.contact_of(host_ifname) != tag.contact_id:
+    if namespace_ops.contact_of(inlet) != tag.contact_id:
         # The pass ended meanwhile and removed its own pins before these were made.
         _unpin_access_neighbors(node_id, ifname, peer_node_id, peer_ifname, handles)
 
@@ -609,24 +616,22 @@ def _unpin_access_neighbors(
     return [kernel_verifier.verify_static_neighbors_absent(pid, ifname, neighbors.addresses)]
 
 
-def _close_assigned_end(
-    iface: node_agent_pb2.InterfaceDown,
-    handles: dict[str, NamespaceHandle],
-    host_ifname: str,
+def _close_long_delay_path(
+    iface: node_agent_pb2.InterfaceDown, handles: dict[str, NamespaceHandle]
 ) -> list[kernel_verifier.Proof]:
-    """The teardown of one end of a long-delay pass after its receive queue was reset: its
-    outgoing redirect goes (local: the host port's ingress redirect toward its peer;
-    cross-node: the tunnel), the contact is cleared from its host port (which lives for the session and serves its next
-    pass) and its pins are removed. The peer end keeps draining: its queue is on its own host
-    port."""
+    """The teardown of one end of a long-delay pass after its medium was emptied: its outgoing
+    direction goes (local: the redirect into the peer's medium; cross-node: the tunnel), the
+    contact is cleared and its pins are removed. The peer end keeps draining: what is on its way
+    to the peer waits in the peer's own medium."""
+    host_ifname = _end_host_ifname(iface)
     if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
         vxlan.detach_cross_node_terminal(host_ifname, iface.vni)
         proofs = [kernel_verifier.verify_vxlan_absent(iface.vni)]
     else:
-        peer_host = terminal_host_name(iface.peer_node_id, iface.peer_interface_name)
-        ground_bridge.remove_redirect(host_ifname, peer_host)
-        proofs = [kernel_verifier.verify_host_interface_state(host_ifname, admin_up=False)]
-    namespace_ops.tag_contact(host_ifname, None)
+        ground_bridge.remove_redirect(host_ifname)
+        proofs = []
+    proofs.append(kernel_verifier.verify_host_interface_state(host_ifname, admin_up=False))
+    namespace_ops.tag_contact(_end_medium(iface).inlet, None)
     proofs.extend(
         _unpin_access_neighbors(
             iface.node_id,
@@ -639,32 +644,28 @@ def _close_assigned_end(
     return proofs
 
 
-def _assigned_long_delay_stage(
+def _open_long_delay_end(
     iface: node_agent_pb2.InterfaceUp,
     handles: dict[str, NamespaceHandle],
     fence: RuntimeFence,
 ) -> EntryOutcome:
-    """PREPARE or OPEN of one end of a long-delay pass, on the terminal's pod interface and host
-    port. PREPARE stops admission before the
-    path can forward, joins the path (this end's direction of the redirect on one host, the
-    tunnel across hosts), builds the end's transmit shaping, receive queue and pins, and
-    records the contact. OPEN admits."""
+    """PREPARE or OPEN of one end of a long-delay pass. PREPARE stops admission before the path
+    can forward, joins this end's side of the path (what it sends goes into the peer's medium,
+    through the tunnel when the peer is on another host), builds the end's transmit shaping, the
+    delay in front of it and its pins, and records the contact. OPEN admits."""
     try:
         pid = _require_pid(iface.node_id, handles)
         host_ifname = _end_host_ifname(iface)
+        medium = _end_medium(iface)
         if iface.stage == node_agent_pb2.LINK_UP_STAGE_OPEN:
-            return _open_prepared_contact(pid, host_ifname, iface)
+            return _open_prepared_contact(pid, medium, iface)
         admission.stop_admission(pid, iface.interface_name)
         if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
             # Each end joins its own direction; the peer end's PREPARE joins the other, and the
             # barrier opens neither before both.
-            peer_host = terminal_host_name(iface.peer_node_id, iface.peer_interface_name)
-            ground_bridge.attach_terminal_end(host_ifname, peer_host)
-            path = [
-                kernel_verifier.verify_host_interface_state(host_ifname, admin_up=True),
-                kernel_verifier.verify_host_interface_state(peer_host, admin_up=True),
-                kernel_verifier.verify_mirred(host_ifname, peer_host),
-            ]
+            peer = medium_host_names(iface.peer_node_id, iface.peer_interface_name)
+            ground_bridge.install_redirect(host_ifname, peer.inlet)
+            path = [kernel_verifier.verify_mirred(host_ifname, peer.inlet)]
         else:
             from node_agent import substrate_monitor
 
@@ -672,11 +673,11 @@ def _assigned_long_delay_stage(
             substrate_monitor.require_fresh_measurement_for_remote_ip(iface.remote_node_ip)
             vxlan.attach_cross_node_terminal(
                 local_host_ifname=host_ifname,
+                deliver_to=medium.inlet,
                 local_ip=local_ip,
                 remote_ip=iface.remote_node_ip,
                 vni=iface.vni,
             )
-            ground_bridge.set_carrier(host_ifname, on=True)
             substrate_monitor.add_peer_ref(
                 substrate_monitor.PeerRef(
                     session_id=fence.session_id,
@@ -691,11 +692,17 @@ def _assigned_long_delay_stage(
                 kernel_verifier.verify_vxlan(
                     iface.vni, local_ip=local_ip, remote_ip=iface.remote_node_ip
                 ),
-                kernel_verifier.verify_mirred(tunnel, host_ifname),
+                kernel_verifier.verify_mirred(tunnel, medium.inlet),
                 kernel_verifier.verify_mirred(host_ifname, tunnel),
             ]
-        proofs, ended = _prepare_long_delay_contact(pid, host_ifname, iface)
-        proofs = [*path, *proofs]
+        path.append(kernel_verifier.verify_mirred(medium.outlet, host_ifname))
+        proofs, ended = _prepare_long_delay_contact(pid, host_ifname, medium, iface)
+        ground_bridge.set_carrier(host_ifname, on=True)
+        proofs = [
+            *path,
+            *proofs,
+            kernel_verifier.verify_host_interface_state(host_ifname, admin_up=True),
+        ]
         proofs.extend(
             _pin_access_neighbors(
                 iface.node_id,
@@ -950,24 +957,23 @@ def _local_pass_up(
         return _fail(node_agent_pb2.NODE_AGENT_KERNEL_MUTATION_FAILED, msg, dirty_kernel=True)
 
 
-def _update_long_delay_receive(entry: node_agent_pb2.LatencyEntry, pid: int) -> EntryOutcome:
-    """A long-delay end's delay change: the received direction's delay, and the queue limit sized
-    for it from the envelope, on its host-side veth. An update for a contact the end no longer
-    carries changes nothing."""
+def _update_long_delay_receive(entry: node_agent_pb2.LatencyEntry) -> EntryOutcome:
+    """A long-delay end's delay change: the delay in front of it, and the queue limit sized for
+    it. An update for a contact the end no longer carries changes nothing."""
     if not entry.contact_id or not entry.receive_latency_ms > 0:
         return _fail(
             node_agent_pb2.NODE_AGENT_INVALID_FIELD,
             f"long-delay SetLatency of {entry.node_id}/{entry.interface_name} needs its contact "
             "and the received delay",
         )
-    host_ifname = namespace_ops.host_peer_of(pid, entry.interface_name)
-    carried = namespace_ops.contact_of(host_ifname)
+    medium = _end_medium(entry)
+    carried = namespace_ops.contact_of(medium.inlet)
     if carried != entry.contact_id:
         return _ok(
             kernel_verifier.Proof.ok(
                 f"{entry.node_id}/{entry.interface_name} carries contact {carried}, not "
                 f"{entry.contact_id}: unchanged",
-                f"host_ifname={host_ifname}",
+                f"inlet={medium.inlet}",
             )
         )
     limit = _receive_limit(entry)
@@ -977,15 +983,12 @@ def _update_long_delay_receive(entry: node_agent_pb2.LatencyEntry, pid: int) -> 
         target=f"{entry.node_id}/{entry.interface_name}",
         steps=(
             OperationStep(
-                name="tc-netem-change-receive",
-                action=lambda: namespace_ops.update_receive_delay(
-                    host_ifname, entry.receive_latency_ms, limit
+                name="tc-netem-change-medium",
+                action=lambda: namespace_ops.update_medium_delay(
+                    medium.inlet, entry.receive_latency_ms, limit
                 ),
-                verify=lambda: kernel_verifier.verify_receive_delay_queue(
-                    host_ifname,
-                    receive_mbps=entry.rates.receive_mbps,
-                    delay_ms=entry.receive_latency_ms,
-                    limit=limit,
+                verify=lambda: kernel_verifier.verify_medium(
+                    *medium, delay_ms=entry.receive_latency_ms, limit=limit
                 ),
                 dirty_on_failure=True,
             ),
@@ -1014,7 +1017,7 @@ def _update_latency_entry(
         pm = handles
         pid = _require_pid(entry.node_id, pm)
         if _long_delay_entry(entry, pm):
-            return _update_long_delay_receive(entry, pid)
+            return _update_long_delay_receive(entry)
         plan = OperationPlan(
             operation_id=f"SetLatency:{entry.node_id}:{entry.interface_name}",
             operation_kind="SetLatency",
@@ -1251,7 +1254,7 @@ def _local_queue_sample(
 
 
 def _receive_limit(entry) -> int:
-    """The packet limit of a long-delay end's receive queue. The queue delays what the peer
+    """The packet limit of the queue in front of a long-delay end. It delays what the peer
     sends, so it is sized from the peer terminal's configured transmit rate (``peer_rates``) and
     the delay of the direction this end receives. Rejected alternative: this end's own receive
     rate, which sizes the queue for the wrong terminal when the two ends' rates differ."""
@@ -1261,12 +1264,12 @@ def _receive_limit(entry) -> int:
 
 
 def _prepare_long_delay_contact(
-    pid: int, host_ifname: str, iface: node_agent_pb2.InterfaceUp
+    pid: int, host_ifname: str, medium: MediumNames, iface: node_agent_pb2.InterfaceUp
 ) -> tuple[list[kernel_verifier.Proof], node_agent_pb2.LinkEndLoss | None]:
     """PREPARE a contact on a long-delay end, with its admission stopped first: the transmitting
-    pod interface's rate shaper and explicit leaf, the received direction's delay queue on the
-    host-side veth (sized from the peer terminal's transmit rate, ``_receive_limit``), and the
-    contact recorded on that veth.
+    pod interface's rate shaper and explicit leaf, the terminal's receive rate on its host port,
+    the received direction's delay in the medium in front of it (sized from the peer terminal's
+    transmit rate, ``_receive_limit``), and the contact recorded on that medium.
     Nothing crosses the link until OPEN. Returns the proofs, and on a reopen what the contact
     that ended lost at this end.
 
@@ -1289,7 +1292,7 @@ def _prepare_long_delay_contact(
     taken = admission.read_admission(pid, iface.interface_name).taken
     if taken is None:
         raise RuntimeError(f"admission on {iface.interface_name} did not stop")
-    tag = namespace_ops.contact_tag(host_ifname)
+    tag = namespace_ops.contact_tag(medium.inlet)
     namespace_ops.apply_long_delay_transmit_shaping(
         pid,
         iface.interface_name,
@@ -1298,24 +1301,25 @@ def _prepare_long_delay_contact(
     transmit_dropped = loss.QueueDevice(iface.interface_name, pid).counts().dropped
     ended: node_agent_pb2.LinkEndLoss | None = None
     if tag is not None and tag.contact_id != iface.contact_id:
-        dropped = loss.QueueDevice(host_ifname, None).counts().dropped
+        dropped = loss.QueueDevice(medium.inlet, None).counts().dropped
         ended = node_agent_pb2.LinkEndLoss(
             admission_taken=_since_reported(taken, tag.taken_reported),
             queue_dropped=_since_reported(dropped, tag.dropped_reported),
             transmit_dropped=_since_reported(transmit_dropped, tag.transmit_dropped_reported),
             discarded_exact=True,
         )
-    namespace_ops.apply_receive_delay_queue(
-        host_ifname, iface.rates.receive_mbps, iface.receive_latency_ms, limit, fresh=tag is None
+    namespace_ops.apply_receive_shaping(host_ifname, iface.rates.receive_mbps)
+    namespace_ops.apply_medium_delay(
+        medium.inlet, iface.receive_latency_ms, limit, fresh=tag is None
     )
     if tag is None or tag.contact_id != iface.contact_id:
         namespace_ops.tag_contact(
-            host_ifname,
+            medium.inlet,
             namespace_ops.ContactTag(
                 contact_id=iface.contact_id,
                 peer=f"{iface.peer_node_id}/{iface.peer_interface_name}",
                 taken_reported=taken,
-                dropped_reported=loss.QueueDevice(host_ifname, None).counts().dropped,
+                dropped_reported=loss.QueueDevice(medium.inlet, None).counts().dropped,
                 transmit_dropped_reported=transmit_dropped,
             ),
         )
@@ -1325,24 +1329,20 @@ def _prepare_long_delay_contact(
         kernel_verifier.verify_long_delay_transmit(
             pid, iface.interface_name, transmit_mbps=iface.rates.transmit_mbps
         ),
-        kernel_verifier.verify_receive_delay_queue(
-            host_ifname,
-            receive_mbps=iface.rates.receive_mbps,
-            delay_ms=iface.receive_latency_ms,
-            limit=limit,
-        ),
-        kernel_verifier.verify_contact(host_ifname, iface.contact_id),
+        kernel_verifier.verify_receive_shaping(host_ifname, receive_mbps=iface.rates.receive_mbps),
+        kernel_verifier.verify_medium(*medium, delay_ms=iface.receive_latency_ms, limit=limit),
+        kernel_verifier.verify_contact(medium.inlet, iface.contact_id),
     ], ended
 
 
 def _open_prepared_contact(
-    pid: int, host_ifname: str, iface: node_agent_pb2.InterfaceUp
+    pid: int, medium: MediumNames, iface: node_agent_pb2.InterfaceUp
 ) -> EntryOutcome:
     """OPEN a prepared long-delay contact: admit packets on the end. The end must carry the
-    contact with its shaping and receive queue as PREPARE built them; anything else refuses, so a
+    contact with its shaping and medium as PREPARE built them; anything else refuses, so a
     late OPEN never admits onto another contact. Reports what the stopped admission refused
     between PREPARE and OPEN. A repeated OPEN of an open contact changes and reports nothing."""
-    tag = namespace_ops.contact_tag(host_ifname)
+    tag = namespace_ops.contact_tag(medium.inlet)
     if tag is None or tag.contact_id != iface.contact_id:
         return _fail(
             node_agent_pb2.NODE_AGENT_KERNEL_PROOF_FAILED,
@@ -1355,12 +1355,7 @@ def _open_prepared_contact(
         kernel_verifier.verify_long_delay_transmit(
             pid, iface.interface_name, transmit_mbps=iface.rates.transmit_mbps
         ),
-        kernel_verifier.verify_receive_delay_queue(
-            host_ifname,
-            receive_mbps=iface.rates.receive_mbps,
-            delay_ms=iface.receive_latency_ms,
-            limit=limit,
-        ),
+        kernel_verifier.verify_medium(*medium, delay_ms=iface.receive_latency_ms, limit=limit),
     ]
     if not all(proof.verified for proof in prepared):
         return _combine_proofs("prepared contact not found for OPEN", prepared)
@@ -1370,16 +1365,16 @@ def _open_prepared_contact(
     refused = 0
     if frozen is not None:
         refused = _since_reported(frozen, tag.taken_reported)
-        namespace_ops.tag_contact(host_ifname, replace(tag, taken_reported=frozen))
+        namespace_ops.tag_contact(medium.inlet, replace(tag, taken_reported=frozen))
         admission.open_admission(pid, iface.interface_name)
         # The filter and its count are gone; the next stop's filter counts from 0.
-        namespace_ops.tag_contact(host_ifname, replace(tag, taken_reported=0))
+        namespace_ops.tag_contact(medium.inlet, replace(tag, taken_reported=0))
     outcome = _combine_proofs(
         "long-delay contact open",
         [
             *prepared,
             admission.verify_admission_hook(pid, iface.interface_name, stopped=False),
-            kernel_verifier.verify_contact(host_ifname, iface.contact_id),
+            kernel_verifier.verify_contact(medium.inlet, iface.contact_id),
         ],
     )
     return replace(
@@ -1508,6 +1503,7 @@ def handle_batch_link_up(
             local_pid = _require_pid(iface.node_id, pm)
             vxlan.attach_cross_node_terminal(
                 local_host_ifname=host_ifname,
+                deliver_to=host_ifname,
                 local_ip=local_ip,
                 remote_ip=iface.remote_node_ip,
                 vni=iface.vni,
@@ -1553,7 +1549,7 @@ def handle_batch_link_up(
             preparation_failed.add(_iface_key(iface))
 
     # Carrier stage: the path, the shaping, then carrier.
-    # - long-delay end: its stage (_assigned_long_delay_stage)
+    # - long-delay end: its stage (_open_long_delay_end)
     # - LOCAL link: both ends at once (_local_pass_up)
     # - CROSS_NODE link: attached and shaped above
     carrier_futures = {}
@@ -1561,9 +1557,7 @@ def handle_batch_link_up(
         if _iface_key(iface) in preparation_failed:
             continue
         if _long_delay_entry(iface, pm):
-            carrier_futures[_BATCH_POOL.submit(_assigned_long_delay_stage, iface, pm, fence)] = (
-                iface
-            )
+            carrier_futures[_BATCH_POOL.submit(_open_long_delay_end, iface, pm, fence)] = iface
         elif iface.locality == node_agent_pb2.LOCALITY_LOCAL:
             carrier_futures[_BATCH_POOL.submit(_local_pass_up, iface, pm)] = iface
 
@@ -1653,7 +1647,7 @@ def _survey_long_delay_end(
     handles: dict[str, NamespaceHandle] | None = None,
 ) -> EntryOutcome:
     """Read-only report of what a long-delay end carries: its contact, whether its admission
-    is stopped, and its receive queue's delay. A restarted Scheduler adopts it before it
+    is stopped, and the delay in front of it. A restarted Scheduler adopts it before it
     dispatches. A cross-node end whose pod interface is gone carries nothing."""
     try:
         if handles is None:
@@ -1666,18 +1660,18 @@ def _survey_long_delay_end(
                 node_agent_pb2.NODE_AGENT_INVALID_FIELD,
                 f"{entry.node_id}/{entry.interface_name} is not a long-delay end",
             )
-        host_ifname = _end_host_ifname(entry)
-        tag = namespace_ops.contact_tag(host_ifname)
+        medium = _end_medium(entry)
+        tag = namespace_ops.contact_tag(medium.inlet)
         carried = tag.contact_id if tag is not None else ""
         stopped = False
         if carried:
             stopped = admission.read_admission(pid, entry.interface_name).stopped
-        delay_ms = kernel_verifier.receive_queue_delay_ms(host_ifname) if carried else 0.0
+        delay_ms = kernel_verifier.medium_delay_ms(medium.inlet) if carried else 0.0
         return replace(
             _ok(
                 kernel_verifier.Proof.ok(
                     f"{entry.node_id}/{entry.interface_name} surveyed",
-                    f"host_ifname={host_ifname}",
+                    f"inlet={medium.inlet}",
                     f"contact={carried or None}",
                     f"admission_stopped={stopped}",
                     f"receive_delay_ms={delay_ms}",
@@ -1696,8 +1690,8 @@ def _verify_long_delay_inventory_entry(
     handles: dict[str, NamespaceHandle] | None = None,
 ) -> EntryOutcome:
     """Read-only proof of a long-delay end, in the stage its contact is in: open
-    or draining (the contact on the host-side veth, admission open or stopped, the rate shaper,
-    the received direction's delay queue), or closed (the end carries no contact)."""
+    or draining (the contact, admission open or stopped, the rate shaper, the receive rate and
+    the delay in front of it), or closed (the end carries no contact)."""
     try:
         if handles is None:
             raise ValueError("handles is None — wiring not complete?")
@@ -1707,9 +1701,9 @@ def _verify_long_delay_inventory_entry(
                 node_agent_pb2.NODE_AGENT_INVALID_FIELD,
                 f"{entry.node_id}/{entry.interface_name} is not a long-delay end",
             )
-        host_ifname = _end_host_ifname(entry)
+        medium = _end_medium(entry)
         if not entry.expected_admin_up:
-            carried = namespace_ops.contact_of(host_ifname)
+            carried = namespace_ops.contact_of(medium.inlet)
             if carried == entry.contact_id:
                 return _fail(
                     node_agent_pb2.NODE_AGENT_KERNEL_PROOF_FAILED,
@@ -1720,7 +1714,7 @@ def _verify_long_delay_inventory_entry(
             return _ok(
                 kernel_verifier.Proof.ok(
                     f"{entry.node_id}/{entry.interface_name} closed",
-                    f"host_ifname={host_ifname}",
+                    f"inlet={medium.inlet}",
                     f"contact={carried}",
                 )
             )
@@ -1728,7 +1722,7 @@ def _verify_long_delay_inventory_entry(
         return _combine_proofs(
             "long-delay end verified",
             [
-                kernel_verifier.verify_contact(host_ifname, entry.contact_id),
+                kernel_verifier.verify_contact(medium.inlet, entry.contact_id),
                 admission.verify_admission_hook(
                     pid, entry.interface_name, stopped=entry.expected_admission_stopped
                 ),
@@ -1739,11 +1733,11 @@ def _verify_long_delay_inventory_entry(
                     # A stop purged the leaf; an open or prepared contact holds it.
                     leaf=not entry.expected_admission_stopped,
                 ),
-                kernel_verifier.verify_receive_delay_queue(
-                    host_ifname,
-                    receive_mbps=entry.rates.receive_mbps,
-                    delay_ms=entry.receive_latency_ms,
-                    limit=limit,
+                kernel_verifier.verify_receive_shaping(
+                    _end_host_ifname(entry), receive_mbps=entry.rates.receive_mbps
+                ),
+                kernel_verifier.verify_medium(
+                    *medium, delay_ms=entry.receive_latency_ms, limit=limit
                 ),
             ],
         )

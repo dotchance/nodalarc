@@ -201,14 +201,14 @@ message InterfaceUp {
   // Rates of the terminal behind (node_id, interface_name).
   TerminalRates rates = 17;
   // Rates of the terminal behind (peer_node_id, peer_interface_name): on LOCAL
-  // entries that wire both ends, and on long-delay ends, whose receive-side
+  // entries that wire both ends, and on long-delay ends, whose incoming
   // queue is sized from the peer's transmit rate.
   TerminalRates peer_rates = 18;
   // LOCAL entries that wire both ends: the peer end's egress delay (the direction the peer
   // transmits). Unused on entries that act on one end.
   double peer_latency_ms = 19;
   // Long-delay ends: the contact this LinkUp opens (OME names contacts), and the delay of the
-  // direction this end receives, which its receive-side queue applies.
+  // direction this end receives, which the queue in front of it applies.
   string contact_id = 20;
   double receive_latency_ms = 21;
   LinkUpStage stage = 22;
@@ -246,12 +246,12 @@ message LatencyEntry {
   // The rates of the terminal behind this interface. The netem queue limit
   // follows its transmit rate times delay, so every delay change carries them.
   TerminalRates rates = 11;
-  // Long-delay ends: the contact whose receive-side queue this entry updates, and the delay of
+  // Long-delay ends: the contact whose incoming queue this entry updates, and the delay of
   // the direction this end receives.
   string contact_id = 12;
   double receive_latency_ms = 13;
   // Long-delay ends: the rates of the peer terminal, whose transmit rate sizes this end's
-  // receive-side queue together with receive_latency_ms. Unset on every other entry.
+  // incoming queue together with receive_latency_ms. Unset on every other entry.
   TerminalRates peer_rates = 14;
   // The node at the other end of the link. Whether this end is long-delay is a fact of the peer.
   string peer_node_id = 15;
@@ -311,7 +311,7 @@ message KernelInventoryEntry {
   string contact_id = 17;
   double receive_latency_ms = 18;
   bool expected_admission_stopped = 19;
-  // Long-delay ends only: report what the end carries (its contact, admission, receive queue)
+  // Long-delay ends only: report what the end carries (its contact, admission, incoming delay)
   // and prove nothing. A restarted Scheduler surveys every long-delay end before it dispatches.
   bool survey = 20;
 }
@@ -338,7 +338,7 @@ message KernelInventoryEntryResult {
   string proof_summary = 8;
   repeated string proof_evidence = 9;
   // A survey's report: the contact the end carries (empty: none), whether its admission is
-  // stopped, and the delay its receive queue holds (0: no receive queue).
+  // stopped, and the delay in front of it (0: none).
   string carried_contact_id = 10;
   bool admission_stopped = 11;
   double receive_latency_ms = 12;

@@ -449,9 +449,8 @@ def pass_inventory_requests(
 ) -> PassInventoryRequests:
     """The proof of each link one node chooses. A local pass is proven against the local pass
     layout (a delay queue on each pod interface). A long-delay pass that is up is proven by the
-    long-delay inventory (``long_delay_inventory_entries``): its ends still carrying the contact
-    hold it on their host-side veths, admission open or stopped, the transmit shaper and the
-    received direction's delay queue. Rejected alternative: the local proof for every pass, which
+    long-delay inventory (``long_delay_inventory_entries``): its ends still carrying the contact,
+    admission open or stopped, the transmit shaper and the delay in front of each. Rejected alternative: the local proof for every pass, which
     finds no pod-interface queue on a long-delay pass and marks its node dirty."""
     local_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
     long_delay_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
@@ -655,7 +654,7 @@ async def survey_assigned_terminals(
 ) -> ActuationResult:
     """Read what each terminal of a node with long-delay peers carries
     (KernelInventory with ``survey``): the contact, its peer end, whether admission is stopped,
-    the receive queue's delay. The peer of a link is what the survey finds, so each entry names
+    the delay in front of it. The peer of a link is what the survey finds, so each entry names
     its terminal only. Results are keyed by (node id, interface). Changes nothing."""
     entries_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
     keys: dict[tuple[str, str], set[InterfaceAck]] = {}
@@ -733,7 +732,7 @@ def long_delay_inventory_entries(
 ) -> tuple[dict[str, list[node_agent_pb2.KernelInventoryEntry]], set[InterfaceAck]]:
     """KernelInventory entries proving the named ends of a long-delay contact in the stage the
     Scheduler holds it in: open (admission open) or draining (admission stopped); either way
-    the contact on the host-side veth and the received direction's delay queue as commanded."""
+    the contact and the delay in front of the end as commanded."""
     if info.contact is None:
         raise ValueError(f"{pair} is a local link; its ends have no contact stage")
     if info.commanded_netem_ms is None:
@@ -762,7 +761,7 @@ def long_delay_inventory_entries(
             expected_admission_stopped=info.drain is not None,
         )
         entry.rates.CopyFrom(terminal_rates_message(interface_rates, nid, ifname))
-        # The peer's transmit rate sizes the receive queue the proof checks.
+        # The peer's transmit rate sizes the queue the proof checks.
         entry.peer_rates.CopyFrom(terminal_rates_message(interface_rates, peer_nid, peer_ifname))
         entries_by_agent.setdefault(agent, []).append(entry)
         ack_keys.add((agent, nid, ifname))
@@ -1076,8 +1075,8 @@ async def prepare_long_delay_contacts(
     wiring_generation: str,
     writer_epoch: int,
 ) -> tuple[LinkUpBatchPlan, ActuationResult]:
-    """PREPARE long-delay contacts at both ends: each end builds its shaping, receive queue and
-    neighbours with admission stopped, so nothing crosses the link yet. Publishes nothing; the
+    """PREPARE long-delay contacts at both ends: each end builds its shaping, the delay in front
+    of it and its neighbours with admission stopped, so nothing crosses the link yet. Publishes nothing; the
     plan returned is the one ``open_prepared_contacts`` admits."""
     sorted_pairs = sorted(pairs)
     for pair in sorted_pairs:

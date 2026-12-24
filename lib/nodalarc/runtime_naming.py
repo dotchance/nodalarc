@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable
+from typing import NamedTuple
 
 from nodalarc.vxlan import VNI_MAX, VNI_MIN
 
@@ -45,8 +46,28 @@ def terminal_host_name(node_id: str, ifname: str) -> str:
     alternative: a letter for the kind of node and the number cut from the interface name,
     which tied the host port to whether its node was a ground station or a satellite.
     """
+    return _terminal_device("t", node_id, ifname)
+
+
+class MediumNames(NamedTuple):
+    """The two ends of the device pair in front of a terminal that can carry a long-delay link.
+    What travels toward the terminal enters at ``inlet``, waits there for the light time, leaves
+    at ``outlet`` and reaches the terminal's host port."""
+
+    inlet: str
+    outlet: str
+
+
+def medium_host_names(node_id: str, ifname: str) -> MediumNames:
+    """The device pair in front of one terminal, named from the terminal like its host port."""
+    return MediumNames(
+        inlet=_terminal_device("i", node_id, ifname), outlet=_terminal_device("o", node_id, ifname)
+    )
+
+
+def _terminal_device(kind: str, node_id: str, ifname: str) -> str:
     digest = hashlib.blake2s(f"{node_id}/{ifname}".encode(), digest_size=7).hexdigest()
-    name = f"t{digest}"
+    name = f"{kind}{digest}"
     if len(name) > LINUX_IFNAME_MAX:
         raise ValueError(f"internal interface-name budget error for {name!r}")
     return name

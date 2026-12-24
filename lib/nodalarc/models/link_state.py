@@ -135,8 +135,8 @@ class LinkState(BaseModel):
 def contact_id(epoch_id: int, opened_at: datetime) -> str:
     """The name of one long-delay contact: the OME epoch and the sim time it opened. A seek starts
     a new epoch, so a contact that opens at the same sim time after a seek is a different contact.
-    The Node Agent records it on the receiving host-side veth and refuses to change a contact it
-    does not carry."""
+    The Node Agent records it on the device the receiving end's packets wait in, and refuses to
+    change a contact it does not carry."""
     return f"{epoch_id}@{opened_at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')}"
 
 

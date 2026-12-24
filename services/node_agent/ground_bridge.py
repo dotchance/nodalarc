@@ -3,8 +3,9 @@
 # Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
 """Host-side link infrastructure: wiring and runtime operations.
 
-The veth pair of every terminal interface, and the tc mirred redirect that joins two of them for
-a link. Used by both wiring.py (deploy-time) and handlers.py (runtime).
+The veth pair of every terminal interface, the device pair a long-delay link's packets wait in,
+and the tc mirred redirects that join them for a link. Used by both wiring.py (deploy-time) and
+handlers.py (runtime).
 
 tc mirred operations use pyroute2 native netlink tc calls (no subprocess).
 Namespace operations use _in_namespace() from namespace_ops.py (setns, no fork).
@@ -19,7 +20,11 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from nodalarc.runtime_naming import MANAGED_HOST_DEVICE_GROUP, terminal_host_name
+from nodalarc.runtime_naming import (
+    MANAGED_HOST_DEVICE_GROUP,
+    medium_host_names,
+    terminal_host_name,
+)
 from pyroute2 import IPRoute
 from pyroute2.netlink.rtnl import TC_H_INGRESS
 
@@ -147,41 +152,37 @@ def _tc_mirred_remove(ifname: str) -> None:
         ipr.close()
 
 
-def attach_terminal_end(own_host: str, peer_host: str) -> None:
-    """Join one end of a long-delay pass on one host: both host ports up, and this end's
-    redirect toward its peer (``own_host`` ingress to ``peer_host`` egress). Each end of a
-    long-delay pass installs and removes its own direction (``remove_redirect``), so a pass that
-    reopens while its other end still drains finds that end's direction in place. A redirect
-    already proven toward the peer is reused; any other occupant of the ingress side is refused
-    and nothing is replaced."""
-    with _ports_locked(own_host, peer_host):
+def install_redirect(src: str, dst: str) -> None:
+    """Send everything that arrives at one host device out of another, or reuse the redirect
+    already proven to do so. Any other occupant of the ingress side is refused and nothing is
+    replaced. Each direction of a long-delay pass is installed and removed by itself, so a pass
+    that reopens while its other end still drains finds that end's direction in place."""
+    with _ports_locked(src):
         with IPRoute() as ipr:
-            for name in (own_host, peer_host):
-                idx = ipr.link_lookup(ifname=name)
-                if not idx:
+            for name in (src, dst):
+                if not ipr.link_lookup(ifname=name):
                     raise FileNotFoundError(f"{name} not found")
-                ipr.link("set", index=idx[0], state="up")
-            kind = kernel_verifier.ingress_qdisc_kind(ipr.link_lookup(ifname=own_host)[0])
+            kind = kernel_verifier.ingress_qdisc_kind(ipr.link_lookup(ifname=src)[0])
             proofs: tuple[kernel_verifier.Proof, ...] = ()
             if kind is not None:
-                proofs = (kernel_verifier.prove_mirred_redirect(ipr, own_host, peer_host),)
+                proofs = (kernel_verifier.prove_mirred_redirect(ipr, src, dst),)
             reuse = kernel_verifier.reuse_or_refuse(
-                subject=f"redirect {own_host}->{peer_host}",
+                subject=f"redirect {src}->{dst}",
                 absent=kind is None,
                 complete=kind is not None,
                 proofs=proofs,
-                evidence=(f"{own_host} ingress ({kind})",) if kind is not None else (),
+                evidence=(f"{src} ingress ({kind})",) if kind is not None else (),
             )
         if not reuse:
-            _tc_mirred_redirect(own_host, peer_host)
+            _tc_mirred_redirect(src, dst)
 
 
-def remove_redirect(own_host: str, peer_host: str) -> None:
-    """Remove one host port's outgoing redirect: the end of a long-delay pass that closed while
-    its peer still drains. The peer's redirect toward it stays until the peer closes.
-    Serialized with every attach and detach on either port."""
-    with _ports_locked(own_host, peer_host):
-        _tc_mirred_remove(own_host)
+def remove_redirect(src: str) -> None:
+    """Remove one host device's outgoing redirect: the end of a long-delay pass that closed. The
+    redirect of its peer stays until the peer closes. Serialized with every join and part of the
+    device."""
+    with _ports_locked(src):
+        _tc_mirred_remove(src)
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +295,56 @@ def create_terminal_veth(
 
     log.debug("Created terminal veth %s <-> %s in ns(%s) of %s", host_name, ifname, pid, node_id)
     return PodVeth(host_name, ifname, created=True)
+
+
+def create_medium(node_id: str, ifname: str, mtu: int | None = None) -> None:
+    """Create the device pair that packets on their way to one terminal wait in. Idempotent.
+
+    A packet that left the far terminal belongs to neither router, so it waits in a device of
+    NodalArc's own, and nothing either router does to its interface touches it. The pair is made
+    once with the terminal, for every terminal that can carry a long-delay link, and stays up for
+    as long as the terminal exists. ``medium_host_names`` says how a packet passes through it.
+    What leaves the outlet goes to the terminal's host port; if the router has shut its interface
+    by then, the packet is lost there, when it arrives.
+
+    Rejected alternatives: hold the packets in the sending router's interface, as a short link
+    does, or in the receiving terminal's host port. Shutting the router's interface takes the
+    carrier of the other end of the same veth pair, and the kernel then empties its queue. Of 100
+    packets on a 4 s path, none arrived when the router holding them was shut, and all 100
+    arrived from a device of its own.
+    """
+    if mtu is None:
+        from nodalarc.platform_config import get_platform_config
+
+        mtu = get_platform_config().veth_interface_mtu_bytes
+
+    medium = medium_host_names(node_id, ifname)
+    with IPRoute() as ipr:
+        if not ipr.link_lookup(ifname=medium.inlet):
+            ipr.link(
+                "add",
+                ifname=medium.inlet,
+                kind="veth",
+                mtu=mtu,
+                group=MANAGED_HOST_DEVICE_GROUP,
+                peer={"ifname": medium.outlet, "mtu": mtu, "group": MANAGED_HOST_DEVICE_GROUP},
+            )
+            for name in medium:
+                switch_off_host_ipv6(name)
+                ipr.link("set", index=ipr.link_lookup(ifname=name)[0], state="up")
+    install_redirect(medium.outlet, terminal_host_name(node_id, ifname))
+    log.debug("Created medium %s -> %s of %s/%s", *medium, node_id, ifname)
+
+
+def empty_medium(inlet: str) -> None:
+    """Discard what still waits in front of a terminal: its contact closed, and no packet of the
+    next one may meet a packet of the last. Turning the inlet off empties its queue."""
+    with IPRoute() as ipr:
+        found = ipr.link_lookup(ifname=inlet)
+        if not found:
+            raise FileNotFoundError(f"{inlet} not found")
+        ipr.link("set", index=found[0], state="down")
+        ipr.link("set", index=found[0], state="up")
 
 
 def _create_veth_into_pod(

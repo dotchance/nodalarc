@@ -135,9 +135,11 @@ def latency_shown_is_the_delay_packets_get(operator: Operator, shown: ShownNetwo
     and the fastest reply has to fall between the two readings. A reply can be late because the
     routers are busy (a session that just started); a delay that is wrong stays wrong. A late
     result is measured once more over three times as many replies before it counts.
+
+    A satellite in a low orbit serves a station for a few minutes, so the links are read again just
+    before they are pinged. A station whose link ends during its ping is measured on its next one.
     """
-    links = shown.routed_ground_links()
-    if not links:
+    if not shown.routed_ground_links():
         return ["the session shows no steady ground link that both ends route over"]
 
     def latency_now(key: tuple[str, str]) -> float | None:
@@ -146,55 +148,66 @@ def latency_shown_is_the_delay_packets_get(operator: Operator, shown: ShownNetwo
             return None
         return now["latency_a_to_b_ms"] + now["latency_b_to_a_ms"]
 
-    measured = 0
+    measured: set[str] = set()
     disagreements = []
-    for ground, satellite, link in links:
-        loopback = loopback_of(shown.nodes[satellite])
-        key = link_key(link)
-        with operator.terminal(ground) as terminal:
+    for _ in range(3):
+        now, measured_before = watch(operator, 4.0), frozenset(measured)
+        if {ground for ground, _, _ in now.routed_ground_links()} <= measured_before:
+            break
+        for ground, satellite, link in now.routed_ground_links():
+            if ground in measured_before:
+                continue
+            loopback = loopback_of(now.nodes[satellite])
+            key = link_key(link)
+            with operator.terminal(ground) as terminal:
 
-            def ping(seconds: float) -> tuple[list[float], float, float] | None:
-                before = latency_now(key)
-                replies = ping_reply_times_ms(
-                    terminal.run(f"ping {loopback}", interrupt_after=seconds)
-                )
-                after = latency_now(key)
-                if before is None or after is None:
-                    return None
-                return replies, min(before, after), max(before, after)
-
-            result = ping(5.0)
-            if result is not None and result[0]:
-                replies, low, high = result
-                if min(replies) > high + PROCESSING_ALLOWANCE_MS + MOVING_RANGE_ALLOWANCE * high:
-                    print(
-                        f"delay: {ground} -> {satellite}: round trip {min(replies):.3f} ms is "
-                        f"above {high:.3f} ms shown; measuring again over more replies"
+                def ping(seconds: float) -> tuple[list[float], float, float] | None:
+                    before = latency_now(key)
+                    replies = ping_reply_times_ms(
+                        terminal.run(f"ping {loopback}", interrupt_after=seconds)
                     )
-                    result = ping(15.0)
-        if result is None:
-            print(f"delay: {ground} -> {satellite}: the link ended during the ping; not measured")
-            continue
-        measured += 1
-        replies, low, high = result
-        if not replies:
-            disagreements.append(
-                f"{ground} -> {satellite} ({loopback}): NodalArc shows the link and the router "
-                f"reports the neighbor; ping gets no reply"
+                    after = latency_now(key)
+                    if before is None or after is None:
+                        return None
+                    return replies, min(before, after), max(before, after)
+
+                result = ping(5.0)
+                if result is not None and result[0]:
+                    replies, low, high = result
+                    if (
+                        min(replies)
+                        > high + PROCESSING_ALLOWANCE_MS + MOVING_RANGE_ALLOWANCE * high
+                    ):
+                        print(
+                            f"delay: {ground} -> {satellite}: round trip {min(replies):.3f} ms is "
+                            f"above {high:.3f} ms shown; measuring again over more replies"
+                        )
+                        result = ping(15.0)
+            if result is None:
+                print(
+                    f"delay: {ground} -> {satellite}: the link ended during the ping; not measured"
+                )
+                continue
+            measured.add(ground)
+            replies, low, high = result
+            if not replies:
+                disagreements.append(
+                    f"{ground} -> {satellite} ({loopback}): NodalArc shows the link and the router "
+                    f"reports the neighbor; ping gets no reply"
+                )
+                continue
+            allowance = PROCESSING_ALLOWANCE_MS + MOVING_RANGE_ALLOWANCE * high
+            print(
+                f"delay: {ground} -> {satellite}: round trip {min(replies):.3f} ms; "
+                f"shown {low:.3f} to {high:.3f} ms round trip during the ping"
             )
-            continue
-        allowance = PROCESSING_ALLOWANCE_MS + MOVING_RANGE_ALLOWANCE * high
-        print(
-            f"delay: {ground} -> {satellite}: round trip {min(replies):.3f} ms; "
-            f"shown {low:.3f} to {high:.3f} ms round trip during the ping"
-        )
-        if not low - allowance <= min(replies) <= high + allowance:
-            disagreements.append(
-                f"{ground} -> {satellite}: round trip {min(replies):.3f} ms; "
-                f"NodalArc shows {low:.3f} to {high:.3f} ms round trip during the ping"
-            )
+            if not low - allowance <= min(replies) <= high + allowance:
+                disagreements.append(
+                    f"{ground} -> {satellite}: round trip {min(replies):.3f} ms; "
+                    f"NodalArc shows {low:.3f} to {high:.3f} ms round trip during the ping"
+                )
     if not measured:
-        disagreements.append("every ground link ended while it was being measured")
+        disagreements.append("no ground link lasted long enough to be measured, in three tries")
     return disagreements
 
 

@@ -240,10 +240,24 @@ done
 # multicast configuration, and this launcher configures none, so it is not a
 # daemon the node keeps.
 unset 'IS_ION_NAME[cpsd]'
+# What /proc/<pid>/stat says after the program's name, which stands in
+# parentheses and may hold spaces: the state letter, the parent, and more.
+stat_of() {
+  local stat
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  echo "${stat##*) }"
+}
+# A daemon's parent is this process. A process with another parent is one a
+# daemon runs for itself: rfxclock runs ionwarn from a copy of itself, and for
+# a moment that copy carries rfxclock's name. Recorded as a daemon, its normal
+# end stopped the node (seen in half the starts of the Mars ION session).
 declare -A DAEMON=()
 for dir in /proc/[0-9]*; do
   pid=${dir#/proc/}
   [[ "$pid" != "$$" && "$pid" != "$RECEIVER" ]] || continue
+  stat=$(stat_of "$pid") || continue
+  read -r _ parent _ <<< "$stat"
+  [[ "$parent" == "$$" ]] || continue
   comm=$(cat "$dir/comm" 2>/dev/null) || continue
   [[ -n "${IS_ION_NAME[$comm]:-}" ]] && DAEMON[$pid]=$comm
 done
@@ -255,8 +269,7 @@ stop() { killm > /dev/null 2>&1; }
 # still answers kill -0; its state letter in /proc tells.
 alive() {
   local stat
-  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
-  stat=${stat##*) }
+  stat=$(stat_of "$1") || return 1
   [[ "${stat:0:1}" != "Z" ]]
 }
 trap 'stop; exit 143' TERM INT

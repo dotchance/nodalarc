@@ -33,7 +33,7 @@ Communication: decision engine / control plane -> dispatch queue -> actuator.
   structurally frozen intent. Override-caused removals get reason attribution and
   forced BBM classification at enqueue time.
 - **LinkStateSnapshot** is applied as replace-not-merge - eliminates window
-  boundary drift. Clears `_teardown_pairs` before rebuild.
+  boundary drift.
 - **Latency** is OME-authoritative in the live dispatch path. VisibilityEvents
   and LinkStateSnapshots carry `range_km` and one-way `latency_ms`; the
   Scheduler preserves those values, applies substrate compensation for

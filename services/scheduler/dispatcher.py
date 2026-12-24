@@ -518,10 +518,6 @@ class Dispatcher:
         self._override_pairs: dict[tuple[str, str], str] = {}
         self._override_nodes: dict[str, str] = {}
 
-        # Ground links currently in MBB teardown state (held for overlap).
-        # Used by the safety check to identify teardown-expired removals.
-        self._teardown_pairs: set[tuple[str, str]] = set()
-
         # Visibility batching state owned by the Scheduler epoch lifecycle.
         # Reverse seeks can legitimately make master sim_time decrease across
         # epochs; the epoch boundary resets these fields before new-epoch
@@ -548,7 +544,6 @@ class Dispatcher:
             for node_id in sorted(self._tracked_nodes)
         }
         self._stale_link_infos: dict[tuple[str, str], ActiveLinkInfo] = {}
-        self._pending_fold_diagnostics: list[dict] = []
         self._active_repair_tasks: set[asyncio.Task] = set()
         self._repair_original_states: dict[str, NodeActuationState] = {}
         self._max_kernel_verify_attempts = 5
@@ -694,7 +689,6 @@ class Dispatcher:
         """Clear OME-authority state that cannot cross a seek epoch boundary."""
         self._desired_links.clear()
         self._ome_view.clear()
-        self._teardown_pairs.clear()
         self._latest_decision_snapshot = None
         self._leaving_reasons.clear()
         self._pending_visibility_events.clear()
@@ -793,7 +787,6 @@ class Dispatcher:
             self._last_visibility_sim_time = tick_sim_time
             self._apply_events_to_desired(events)
             await self._assert_authority_subset_fail_loud("visibility-batch")
-            await self._publish_fold_diagnostics(tick_sim_time)
             await self._dispatch_queue.put(
                 self._build_dispatch_intent(sim_time=tick_sim_time, source="ome_event")
             )
@@ -2676,27 +2669,6 @@ class Dispatcher:
             self._last_recoverable_state_heartbeat_at = now
             await self._publish_recoverable_state_heartbeat(sim_time=sim_time)
 
-    async def _publish_fold_diagnostics(self, sim_time: datetime) -> None:
-        diagnostics = self._pending_fold_diagnostics
-        self._pending_fold_diagnostics = []
-        for item in diagnostics:
-            node_id = item.get("node_id")
-            pair = tuple(item.get("pair", ()))
-            details = self._actuation_details(
-                node_id=node_id,
-                operation="VisibilityEventFold",
-                failure_class=ActuationFailureClass.NONE,
-                affected_pairs={pair} if len(pair) == 2 else set(),
-                sim_time=sim_time,
-                reason=item.get("reason"),
-            )
-            await self._publish_scheduler_ops(
-                code=SchedulerOpsCode.OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR,
-                message=f"OME release dropped old ground pair {pair} without a confirmed successor",
-                level="warning",
-                details=details,
-            )
-
     # ------------------------------------------------------------------
     # Decision Engine: build desired state (pure computation, no I/O)
     # ------------------------------------------------------------------
@@ -2740,12 +2712,6 @@ class Dispatcher:
             )
 
             if vis.visible and vis.scheduled:
-                sched_state = vis.scheduling_state
-                if sched_state == "teardown":
-                    self._teardown_pairs.add(pair)
-                else:
-                    self._teardown_pairs.discard(pair)
-
                 if pair not in self._desired_links:
                     _pair, info = desired_link(
                         vis,
@@ -2763,22 +2729,8 @@ class Dispatcher:
                     self._desired_links[pair].sending, _heard = stated_directions(
                         vis, pair=pair, label="VisibilityEvent"
                     )
-            elif not vis.visible:
+            else:
                 self._desired_links.pop(pair, None)
-                self._teardown_pairs.discard(pair)
-            elif vis.visible and not vis.scheduled:
-                if pair in self._teardown_pairs:
-                    for node_id in self._choosing_nodes(pair):
-                        self._pending_fold_diagnostics.append(
-                            {
-                                "code": SchedulerOpsCode.OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR.value,
-                                "pair": pair,
-                                "node_id": node_id,
-                                "reason": "OME release event marked teardown pair visible but unscheduled; Scheduler respects OME authority",
-                            }
-                        )
-                self._desired_links.pop(pair, None)
-                self._teardown_pairs.discard(pair)
 
         return dict(self._desired_links)
 
@@ -2806,7 +2758,6 @@ class Dispatcher:
         self._last_snapshot_sim_time = snapshot.sim_time
         self._last_snapshot_epoch_id = snapshot.epoch_id
         desired: dict[tuple[str, str], ActiveLinkInfo] = {}
-        self._teardown_pairs.clear()
 
         # Snapshot is replace-not-merge for both _desired_links and
         # _ome_view captures the OME's stated
@@ -2845,10 +2796,6 @@ class Dispatcher:
                 authority_sequence=snapshot.snapshot_seq,
             )
             desired[pair] = info
-            if sched_state == "teardown":
-                self._teardown_pairs.add(pair)
-            else:
-                self._teardown_pairs.discard(pair)
 
         # Replace _desired_links entirely — snapshot is authoritative.
         # Replace _ome_view entirely for the same reason: it is the OME's

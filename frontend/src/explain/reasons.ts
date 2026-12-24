@@ -50,7 +50,6 @@ export const SCHEDULER_OPS_REGISTRY: Record<SchedulerOpsCode, SchedulerOpsRecord
   LINK_DOWN_FAILED: ops("LINK_DOWN_FAILED", "Link-down failed", "A link-down command failed.", "alarm"),
   LATENCY_UPDATE_FAILED: ops("LATENCY_UPDATE_FAILED", "Latency update failed", "A latency update failed.", "warning"),
   CARRIER_CHANGE_FAILED: ops("CARRIER_CHANGE_FAILED", "Carrier change failed", "One end of a link could not be given its carrier, or have it taken away.", "alarm"),
-  OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR: ops("OLD_PAIR_DROPPED_WITHOUT_SUCCESSOR", "Old pair dropped without successor", "The old ground pair was dropped before a successor was proven up.", "alarm"),
   ACTUATION_BLOCKED: ops("ACTUATION_BLOCKED", "Actuation blocked", "A clean actuation failure blocks new ground link changes for this station.", "warning"),
   ACTUATION_CLEAN: ops("ACTUATION_CLEAN", "Actuation clean", "The station's desired and kernel state match.", "info"),
   KERNEL_DIRTY: ops("KERNEL_DIRTY", "Kernel dirty", "Kernel state could not be proven clean.", "alarm"),

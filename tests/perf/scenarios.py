@@ -45,18 +45,20 @@ SCENARIOS: tuple[PerfScenario, ...] = (
         session_path="catalog/nodalarc/sessions/earth-leo-simple.yaml",
         steps=10,
         repetitions=3,
-        budget_step_p50_ms=5.0,
-        note="36-satellite LEO ring, no dwell policy — the small-session floor "
-        "(re-baselined 2026-06-11: measured 1.4 ms after the batch kernel)",
+        budget_step_p50_ms=25.0,
+        note="36-satellite LEO ring, no dwell policy: the small-session floor "
+        "(re-baselined 2026-12-24: measured 9.0 ms. The session has 14 ground stations "
+        "where it had 4, so 504 ground pairs are judged each tick instead of 144)",
     ),
     PerfScenario(
         name="leo-walker",
         session_path="catalog/nodalarc/sessions/earth-leo-walker.yaml",
         steps=8,
         repetitions=3,
-        budget_step_p50_ms=20.0,
+        budget_step_p50_ms=100.0,
         note="176-satellite Walker constellation, no dwell policy "
-        "(re-baselined 2026-06-11: measured 5.9 ms after the batch kernel)",
+        "(re-baselined 2026-12-24: measured 38 ms. The session has 14 ground stations "
+        "where it had 4, so 2,464 ground pairs are judged each tick instead of 704)",
     ),
     PerfScenario(
         name="geo-dwell",
@@ -75,12 +77,13 @@ SCENARIOS: tuple[PerfScenario, ...] = (
         session_path="catalog/nodalarc/sessions/earth-leo-heo-geo-luna-reachability.yaml",
         steps=6,
         repetitions=2,
-        budget_step_p50_ms=16.0,
+        budget_step_p50_ms=65.0,
         note=(
             "mixed LEO/MEO/HEO/GEO + Luna with dwell policies on HEO+GEO "
-            "(re-baselined 2026-06-11: measured 5.2 ms after dwell frontier, "
-            "allocator index, deferred wire build, and the batch kernel; 16 ms "
-            "is also the 60x wall budget at the 1 Hz tick)"
+            "(re-baselined 2026-12-24: measured 25 ms. The scenario now measures the "
+            "links between relays, which it left out before, and each direction of a "
+            "long-delay link is judged by itself. A 25 ms step at the 1 Hz tick allows "
+            "at most 40 times real time)"
         ),
     ),
 )

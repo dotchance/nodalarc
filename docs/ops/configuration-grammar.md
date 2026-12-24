@@ -44,7 +44,8 @@ The productions use the notation defined by ISO/IEC 14977 EBNF: `=` defines a
 production, `;` terminates it, `,` concatenates terms, `|` separates
 alternatives, `[...]` is optional, `{...}` repeats zero or more times, quoted
 text is a terminal, and `?...?` is a special sequence whose recognition is
-delegated to the named scalar validator.
+delegated to the named scalar validator. `(*...*)` is a remark. It says what a
+production or a key is for, in the words the Session Builder shows.
 
 YAML mappings are unordered, so applying a character-stream grammar directly
 to YAML source would incorrectly make field order significant. The EBNF below
@@ -174,15 +175,35 @@ ConfigurationDocument = BodyDocument
                       | SpaceNodeSetDocument
                       | Session ;
 
+(* A catalog file with one body. *)
+(* A planet or a moon. *)
 BodyDocument          = MappingBegin, "body", Body, MappingEnd ;
+(* A catalog file with one terminal. *)
+(* A radio or optical terminal that nodes can carry. *)
 TerminalDocument      = MappingBegin, "terminal", Terminal, MappingEnd ;
+(* A catalog file with one payload. *)
+(* A computer a node carries, such as a DTN host. *)
 PayloadDocument       = MappingBegin, "payload", Payload, MappingEnd ;
+(* A catalog file with one profile. *)
+(* Everything a node runs. *)
 ProfileDocument       = MappingBegin, "profile", Profile, MappingEnd ;
+(* A catalog file with one orbit. *)
+(* An orbit that satellites and constellations can use. *)
 OrbitDocument         = MappingBegin, "orbit", Orbit, MappingEnd ;
+(* A catalog file with one node model. *)
+(* A model of a satellite, a ground station or a host. *)
 NodeDocument          = MappingBegin, "node", Node, MappingEnd ;
+(* A catalog file with one site. *)
+(* A place on the ground, its local networks and its nodes. *)
 SiteDocument          = MappingBegin, "site", Site, MappingEnd ;
+(* A catalog file with one site set. *)
+(* Sites that a session uses together. *)
 SiteSetDocument       = MappingBegin, "site_set", SiteSet, MappingEnd ;
+(* A catalog file with one constellation. *)
+(* Many satellites of one model on evenly arranged orbits. *)
 ConstellationDocument = MappingBegin, "constellation", Constellation, MappingEnd ;
+(* A catalog file with one space node set. *)
+(* Satellites you place one by one. *)
 SpaceNodeSetDocument  = MappingBegin, "space_node_set", SpaceNodeSet, MappingEnd ;
 ```
 
@@ -194,14 +215,23 @@ family, and the complete transitive reference graph must be acyclic.
 ## Body
 
 ```ebnf
+(* A planet or a moon. *)
 Body = MappingBegin,
+       (* Name of the body. The same as the file's name. *)
        "id", Identifier,
+       (* Name the page shows. *)
        "display_name", String,
+       (* How strongly the body attracts, in km³/s². It sets how fast satellites go around. *)
        "gravitational_parameter_km3_s2", PositiveNumber,
+       (* Average radius. NodalArc uses it for how far a high site sees below its horizon. *)
        "mean_radius_km", PositiveNumber,
+       (* Radius at the equator. Orbit altitudes are counted from it. *)
        "equatorial_radius_km", PositiveNumber,
+       (* Radius at the poles. Both radii together give the shape that blocks links. *)
        "polar_radius_km", PositiveNumber,
+       (* Web address where the figures come from. *)
        "reference", Url,
+       (* Anything other users of this object should know. *)
        [ "notes", ( String | Null ) ],
        MappingEnd ;
 ```
@@ -209,41 +239,74 @@ Body = MappingBegin,
 ## Terminal
 
 ```ebnf
+(* How fast a terminal sends and receives, in Mbit/s. *)
 DirectionalBandwidth = MappingBegin,
+                       (* Rate at which the terminal sends. *)
                        "transmit", PositiveNumber,
+                       (* Rate at which the terminal receives. *)
                        "receive", PositiveNumber,
                        MappingEnd ;
 
+(* Radio signal of a terminal. NodalArc keeps it as information and computes nothing from it. *)
 RfSignal = MappingBegin,
+           (* Radio band, such as `ka` or `s`. *)
            "band", Identifier,
+           (* Carrier frequency, in hertz. *)
            "frequency_hz", PositiveNumber,
            MappingEnd ;
 
+(* Light a terminal uses. NodalArc keeps it as information and computes nothing from it. *)
 OpticalSignal = MappingBegin,
+                (* Wavelength, in nanometres. *)
                 "wavelength_nm", PositiveNumber,
                 MappingEnd ;
 
+(* A range of angles, in degrees. *)
 AngleRange = MappingBegin,
+             (* Smallest angle. *)
              "min", FiniteNumber,
+             (* Largest angle. *)
              "max", FiniteNumber,
              MappingEnd ;
 
+(* Where a terminal can point, and how fast it can turn. NodalArc makes one angle of the two ranges:
+   a cone around the direction the terminal faces, or a band around the satellite's horizontal for
+   links between satellites. *)
 TerminalLimits = MappingBegin,
+                 (* How far the terminal turns sideways. The wider of the two ranges is that angle,
+                    unless this one is a full circle. *)
                  "azimuth_deg", AngleRange,
+                 (* How far the terminal tilts up and down. With a full circle sideways, the lowest
+                    angle decides. *)
                  "elevation_deg", AngleRange,
+                 (* How fast the terminal can turn to follow a peer. Faster peers cannot be linked.
+                    *)
                  "max_tracking_rate_deg_s", PositiveNumber,
                  MappingEnd ;
 
+(* A radio or optical terminal, as a model that nodes can carry. It says what the hardware can do.
+   *)
 Terminal = MappingBegin,
+           (* Name of the terminal. The same as the file's name. *)
            "id", Identifier,
+           (* Name the page shows. *)
            "display_name", String,
+           (* Radio (`rf`) or `optical`. Only terminals of one medium link to each other. *)
            "medium", ( "rf" | "optical" ),
+           (* Radio band and frequency, or wavelength. *)
            "signal", ( RfSignal | OpticalSignal ),
+           (* How fast the terminal sends and receives. Link speed follows from it. *)
            "bandwidth_mbps", DirectionalBandwidth,
+           (* How many peers one terminal follows at once. NodalArc refuses a session that links a
+              terminal with more than 1. *)
            "tracking_capacity", PositiveInteger,
+           (* Farthest distance at which the terminal works. *)
            "max_range_km", PositiveNumber,
+           (* Where the terminal can point, and how fast it can turn. *)
            "limits", TerminalLimits,
+           (* Web address where the figures come from. *)
            "reference", Url,
+           (* Anything other users of this object should know. *)
            [ "notes", ( String | Null ) ],
            MappingEnd ;
 ```
@@ -266,13 +329,21 @@ terminal receives slower, its receive shaping limits what arrives.
 ## Payload
 
 ```ebnf
+(* A computer a node carries, such as a DTN host. It says what the computer is and what it runs. *)
 Payload = MappingBegin,
+          (* Name of the payload. The same as the file's name. *)
           "id", Identifier,
+          (* Name the page shows. *)
           [ "display_name", ( String | Null ) ],
+          (* `routed` forwards packets between networks. `host` only sends and receives its own. *)
           "forwarding", ( "routed" | "host" ),
+          (* Software the payload runs. *)
           "profile", ProfileRef,
+          (* Labels for people who browse the catalog. A session cannot select by them. *)
           [ "tags", ( Tags | Null ) ],
+          (* Web address where the figures come from. *)
           [ "reference", ( Url | Null ) ],
+          (* Anything other users of this object should know. *)
           [ "notes", ( String | Null ) ],
           MappingEnd ;
 ```
@@ -303,46 +374,71 @@ Capability = "AUDIT_WRITE" | "CHOWN" | "DAC_OVERRIDE" | "FOWNER" | "FSETID"
 
 CapabilitySequence = SequenceBegin, { Capability }, SequenceEnd ;
 
+(* Storage a container can write to. It is empty when the pod starts and gone when the pod ends. *)
 ProfileVolume = MappingBegin,
+                (* Name that mounts refer to. *)
                 "name", Identifier,
+                (* Only `ephemeral` exists: storage that lasts as long as the pod. *)
                 "kind", "ephemeral",
+                (* Where the data lives: in `memory`, or on the disk of the server (`node`). *)
                 "medium", ( "memory" | "node" ),
+                (* Most data it holds, in MiB. *)
                 "size_mi", PositiveInteger,
                 MappingEnd ;
 
 ProfileVolumeSequence = SequenceBegin, { ProfileVolume }, SequenceEnd ;
 
+(* Puts a volume into a container. *)
 ProfileMount = MappingBegin,
+               (* Name of the volume. *)
                "volume", Identifier,
+               (* Directory in the container where the volume appears. *)
                "path", MountPath,
+               (* Set it to true when the container must not write there. *)
                [ "read_only", Boolean ],
                MappingEnd ;
 
 ProfileMountSequence = SequenceBegin, { ProfileMount }, SequenceEnd ;
 
+(* An amount of processor time and memory. *)
 ResourceAmounts = MappingBegin,
+                  (* Processor time, in thousandths of a core. 500 is half a core. *)
                   "cpu_m", PositiveInteger,
+                  (* Memory, in MiB. *)
                   "memory_mi", PositiveInteger,
                   MappingEnd ;
 
+(* Processor time and memory a container gets. *)
 ProfileResources = MappingBegin,
+                   (* What is set aside for the container. Kubernetes places pods by it. *)
                    "requests", ResourceAmounts,
+                   (* Most the container may use. It is not below the request. *)
                    "limits", ResourceAmounts,
                    MappingEnd ;
 
+(* An address of one node of the session. Exactly one node may carry the tag. *)
 EnvValueFrom = MappingBegin,
+               (* Tag that this one node carries. *)
                "tag", Identifier,
+               (* Interface of that node whose address you want. *)
                "interface", Identifier,
+               (* `ipv4` or `ipv6`. *)
                "family", ( "ipv4" | "ipv6" ),
                MappingEnd ;
 
+(* An environment variable with a value you write. *)
 LiteralEnvEntry = MappingBegin,
+                  (* Name of the variable. *)
                   "name", EnvName,
+                  (* Value of the variable. *)
                   "value", String,
                   MappingEnd ;
 
+(* An environment variable that holds an address of a node in the session. *)
 ResolvedEnvEntry = MappingBegin,
+                   (* Name of the variable. *)
                    "name", EnvName,
+                   (* Node and interface whose address becomes the value. *)
                    "value_from", EnvValueFrom,
                    MappingEnd ;
 
@@ -350,58 +446,104 @@ EnvEntry = LiteralEnvEntry | ResolvedEnvEntry ;
 
 EnvSequence = SequenceBegin, { EnvEntry }, SequenceEnd ;
 
+(* Browser terminals reach the node through SSH. The image runs its own SSH server. *)
 SshTerminalSurface = MappingBegin,
+                     (* `ssh`: connect to the SSH server of the image. *)
                      "surface", "ssh",
+                     (* Directory where NodalArc puts the public key of the session, as
+                        `authorized_keys`. *)
                      "authorized_keys_path", MountPath,
                      MappingEnd ;
 
+(* Browser terminals start a command in the node's container. *)
 ExecTerminalSurface = MappingBegin,
+                      (* `exec`: start a command in the container. *)
                       "surface", "exec",
+                      (* Command to start, such as a shell. *)
                       "command", ArgvSequence,
                       MappingEnd ;
 
 ProfileTerminal = SshTerminalSurface | ExecTerminalSurface ;
 
+(* How NodalArc learns that a node works. *)
 ProfileReadiness = MappingBegin,
+                   (* Command that NodalArc runs in the container. The node is ready once the
+                      command succeeds. *)
                    "argv", ArgvSequence,
+                   (* Longest one try may take. *)
                    "timeout_seconds", PositiveInteger,
+                   (* Time between two tries. *)
                    "period_seconds", PositiveInteger,
                    MappingEnd ;
 
+(* Another container in the node's pod, beside the main one. *)
 ProfileSidecar = MappingBegin,
+                 (* Name of the container. *)
                  "name", Identifier,
+                 (* Registry that holds the image. Without it, the profile's own registry is used.
+                    *)
                  [ "registry", ( RegistryHost | Null ) ],
+                 (* Image, pinned by its digest. *)
                  "image", PinnedImage,
+                 (* Replaces the image's own start command. *)
                  [ "command", ( ArgvSequence | Null ) ],
+                 (* Arguments for the start command. *)
                  [ "args", ( ArgvSequence | Null ) ],
+                 (* Environment variables of the container. *)
                  [ "env", ( EnvSequence | Null ) ],
+                 (* Linux capabilities the container needs. All others are removed. *)
                  [ "capabilities", ( CapabilitySequence | Null ) ],
+                 (* `read_only`, or `ephemeral_writable` when the software must write to its own
+                    files. *)
                  [ "root_filesystem", ( "read_only" | "ephemeral_writable" ) ],
+                 (* Processor time and memory of the container. *)
                  "resources", ProfileResources,
+                 (* Volumes the container uses. *)
                  [ "mounts", ( ProfileMountSequence | Null ) ],
                  MappingEnd ;
 
 ProfileSidecarSequence = SequenceBegin, { ProfileSidecar }, SequenceEnd ;
 
+(* Everything a node runs: its image, its settings and its limits. *)
 Profile = MappingBegin,
+          (* Name of the profile. The same as the file's name. *)
           "id", Identifier,
+          (* Name the page shows. *)
           [ "display_name", ( String | Null ) ],
+          (* Module that writes the node's configuration for this image, such as `frr`. Without it,
+             NodalArc writes none. *)
           [ "adapter", ( Identifier | Null ) ],
+          (* Registry that holds the image. *)
           "registry", RegistryHost,
+          (* Image, pinned by its digest. *)
           "image", PinnedImage,
+          (* Replaces the image's own start command. *)
           [ "command", ( ArgvSequence | Null ) ],
+          (* Arguments for the start command. *)
           [ "args", ( ArgvSequence | Null ) ],
+          (* Environment variables of the container. *)
           [ "env", ( EnvSequence | Null ) ],
+          (* Linux capabilities the container needs. All others are removed. *)
           [ "capabilities", ( CapabilitySequence | Null ) ],
+          (* `read_only`, or `ephemeral_writable` when the software must write to its own files. *)
           [ "root_filesystem", ( "read_only" | "ephemeral_writable" ) ],
+          (* Directory where the files the adapter writes appear. It needs an adapter. *)
           [ "config_mount", ( MountPath | Null ) ],
+          (* Storage the containers can write to. *)
           [ "volumes", ( ProfileVolumeSequence | Null ) ],
+          (* Volumes the main container uses. *)
           [ "mounts", ( ProfileMountSequence | Null ) ],
+          (* Processor time and memory of the main container. *)
           "resources", ProfileResources,
+          (* How NodalArc learns that the node works. *)
           [ "readiness", ( ProfileReadiness | Null ) ],
+          (* How a browser terminal reaches the node. Without it, the node has none. *)
           [ "terminal", ( ProfileTerminal | Null ) ],
+          (* Further containers in the same pod. *)
           [ "sidecars", ( ProfileSidecarSequence | Null ) ],
+          (* Web address where the figures come from. *)
           [ "reference", ( Url | Null ) ],
+          (* Anything other users of this object should know. *)
           [ "notes", ( String | Null ) ],
           MappingEnd ;
 ```
@@ -468,42 +610,70 @@ per amount, for the profile and for every sidecar.
 ## Orbit
 
 ```ebnf
+(* Size and shape of an orbit, as orbital elements. *)
 OrbitElements = MappingBegin,
+                (* Half the longest diameter of the orbit. *)
                 "semi_major_axis_km", PositiveNumber,
+                (* How stretched the orbit is. 0 is a circle. *)
                 "eccentricity", FiniteNumber,
                 MappingEnd ;
 
+(* A circular orbit. *)
 CircularShape = MappingBegin,
+                (* Height above the equator's radius. *)
                 "altitude_km", PositiveNumber,
                 MappingEnd ;
 
+(* An orbit given by its lowest and highest points. *)
 PerigeeApogeeShape = MappingBegin,
+                     (* Height of the lowest point, above the equator's radius. *)
                      "perigee_altitude_km", PositiveNumber,
+                     (* Height of the highest point, above the equator's radius. *)
                      "apogee_altitude_km", PositiveNumber,
                      MappingEnd ;
 
 OrbitShape = CircularShape | PerigeeApogeeShape ;
 
+(* How an orbit lies in space. *)
 OrbitOrientation = MappingBegin,
+                   (* Tilt against the equator. 0 is over the equator, 90 is over the poles. *)
                    "inclination_deg", FiniteNumber,
+                   (* Direction in which the orbit crosses the equator northward, in degrees. *)
                    "raan_deg", FiniteNumber,
+                   (* Where the lowest point lies along the orbit, in degrees from the northward
+                      crossing. *)
                    "argument_of_perigee_deg", FiniteNumber,
                    MappingEnd ;
 
+(* Where a satellite is on its orbit at the epoch. *)
 OrbitPhase = MappingBegin,
+             (* Position along the orbit at the epoch, in degrees from the lowest point. *)
              "mean_anomaly_deg", FiniteNumber,
              MappingEnd ;
 
+(* An orbit that satellites and constellations can use. State its size as `elements` or as `shape`.
+   *)
 Orbit = MappingBegin,
+        (* Name of the orbit. The same as the file's name. *)
         "id", Identifier,
+        (* Body the orbit goes around. *)
         "central_body", BodyRef,
+        (* Time at which the position on the orbit holds. *)
         "epoch", AwareTimestamp,
+        (* Size and shape as orbital elements. Leave it out when you state `shape`. *)
         [ "elements", ( OrbitElements | Null ) ],
+        (* Size and shape as altitudes. Leave it out when you state `elements`. *)
         [ "shape", ( OrbitShape | Null ) ],
+        (* How the orbit lies in space. *)
         "orientation", OrbitOrientation,
+        (* Where the satellite is on the orbit at the epoch. *)
         "phase", OrbitPhase,
+        (* How NodalArc moves the satellite. `two_body` keeps the orbit fixed, `j2_mean_elements`
+           turns it as a flattened body does. `crtbp` is not supported yet. *)
         "propagator", ( "two_body" | "j2_mean_elements" | "crtbp" ),
+        (* Web address where the figures come from. *)
         "reference", Url,
+        (* Anything other users of this object should know. *)
         [ "notes", ( String | Null ) ],
         MappingEnd ;
 ```
@@ -520,44 +690,81 @@ placement is declared directly on a `SpaceNode`.
 ## Node
 
 ```ebnf
+(* A local network of a site or of a node. NodalArc picks its addresses. *)
 EthernetPort = MappingBegin,
+               (* Name of the network. On a node, its interface has this name too. *)
                "id", Identifier,
+               (* Labels for people who browse the catalog. A session cannot select by them. *)
                [ "tags", ( Tags | Null ) ],
                MappingEnd ;
 
+(* A satellite's terminal faces the ground of the body whose stations it serves. *)
 NadirBoresight = MappingBegin,
+                 (* `nadir`: faces the ground. *)
                  "mode", "nadir",
                  MappingEnd ;
 
+(* Terminals of one kind on a node. *)
 TerminalMount = MappingBegin,
+                (* Name of the mount. *)
                 "id", Identifier,
+                (* What the terminals are for: `access` between ground and space, `isl` inside a
+                   constellation, `crosslink` between constellations, `backbone` between relay
+                   tiers. *)
                 "role", ( "access" | "isl" | "crosslink" | "backbone" ),
+                (* Terminal model that is mounted. *)
                 "terminal", TerminalRef,
+                (* How many of them the node carries. Each one gets an interface of its own. *)
                 "count", PositiveInteger,
+                (* Direction the terminals face. Only `access` terminals of a satellite state it; on
+                   the ground, the site does. *)
                 [ "boresight", ( NadirBoresight | Null ) ],
+                (* Labels for people who browse the catalog. A session cannot select by them. *)
                 [ "tags", ( Tags | Null ) ],
                 MappingEnd ;
 
+(* A payload on a node. It becomes a pod of its own, on a local network of the node. *)
 PayloadMount = MappingBegin,
+               (* Name of the mount. *)
                "id", Identifier,
+               (* Payload that is mounted. *)
                "payload", PayloadRef,
+               (* Software to run here in place of the payload's own. *)
                [ "profile", ( ProfileRef | Null ) ],
+               (* How many copies the node carries. *)
                "count", PositiveInteger,
+               (* Local network of the node that the payload joins. *)
                "attach", Identifier,
+               (* Labels that selectors and environment variables can refer to. The payload's node
+                  carries them. *)
                [ "tags", ( Tags | Null ) ],
                MappingEnd ;
 
+(* A model of a satellite, a ground station or a host. It has no place and no addresses; a site, a
+   constellation or a space node set gives it both. *)
 Node = MappingBegin,
+       (* Name of the node model. The same as the file's name. *)
        "id", Identifier,
+       (* Name the page shows. *)
        [ "display_name", ( String | Null ) ],
+       (* `routed` forwards packets between networks. `host` only sends and receives its own.
+          `bridge` and `control_only` are not supported yet. *)
        "forwarding", ( "routed" | "host" | "bridge" | "control_only" ),
+       (* Software the node runs, unless its segment or its own entry states another. *)
        [ "profile", ( ProfileRef | Null ) ],
+       (* Local networks the node carries. *)
        "ethernet", SequenceBegin, { EthernetPort }, SequenceEnd,
+       (* Terminals the node carries. *)
        "terminals", SequenceBegin, { TerminalMount }, SequenceEnd,
+       (* Payloads the node carries. *)
        "payloads", SequenceBegin, { PayloadMount }, SequenceEnd,
+       (* Networks of the node that its router announces. *)
        [ "originated_prefixes", ( OriginatedPrefixes | Null ) ],
+       (* Labels for people who browse the catalog. A session cannot select by them. *)
        [ "tags", ( Tags | Null ) ],
+       (* Web address where the figures come from. *)
        [ "reference", ( Url | Null ) ],
+       (* Anything other users of this object should know. *)
        [ "notes", ( String | Null ) ],
        MappingEnd ;
 ```
@@ -614,16 +821,26 @@ FiniteTriple = SequenceBegin,
                FiniteNumber, FiniteNumber, FiniteNumber,
                SequenceEnd ;
 
+(* Position and speed of a satellite at one moment. Not supported yet. *)
 StateVector = MappingBegin,
+              (* Moment at which position and speed hold. *)
               "epoch", AwareTimestamp,
+              (* Coordinate frame of the numbers. *)
               "frame", Identifier,
+              (* Position as x, y and z. *)
               "position_km", FiniteTriple,
+              (* Speed as x, y and z. *)
               "velocity_km_s", FiniteTriple,
               MappingEnd ;
 
+(* Clock that nodes keep. *)
 SegmentClock = MappingBegin,
+               (* `session` follows the session's clock. `affine`, a clock that drifts, is not
+                  supported yet. *)
                [ "model", ( "session" | "affine" ) ],
+               (* How far the clock is ahead at the start, in seconds. Only for `affine`. *)
                [ "offset_s", ( FiniteNumber | Null ) ],
+               (* How fast the clock runs. 1 is right. Only for `affine`. *)
                [ "rate", ( PositiveNumber | Null ) ],
                MappingEnd ;
 ```
@@ -639,21 +856,33 @@ OriginationTargetSequence = SequenceBegin,
                             { OriginationTarget },
                             SequenceEnd ;
 
+(* Networks a router announces. Name local networks the router is on, or `default` for a default
+   route. *)
 OriginatedPrefixes = MappingBegin,
+                     (* Networks to announce over IPv4. *)
                      [ "ipv4", ( OriginationTargetSequence | Null ) ],
+                     (* Networks to announce over IPv6. Naming a local network here also gives it
+                        IPv6 addresses. *)
                      [ "ipv6", ( OriginationTargetSequence | Null ) ],
                      MappingEnd ;
 
+(* Prefer the satellite that stands highest in the sky. *)
 HighestElevationPolicy = MappingBegin,
+                         (* Takes no settings. Write `{}`. *)
                          "highest_elevation", EmptyMapping,
                          MappingEnd ;
 
+(* Prefer the satellite that stands lowest in the sky. *)
 LowestElevationPolicy = MappingBegin,
+                        (* Takes no settings. Write `{}`. *)
                         "lowest_elevation", EmptyMapping,
                         MappingEnd ;
 
+(* Prefer the satellite that stays in view longest. *)
 LongestRemainingPassPolicy = MappingBegin,
+                             (* How far ahead to look. *)
                              "longest_remaining_pass", MappingBegin,
+                             (* How many ticks ahead NodalArc looks for the end of a pass. *)
                              "lookahead_horizon_ticks", PositiveInteger,
                              MappingEnd,
                              MappingEnd ;
@@ -662,14 +891,22 @@ SelectionPolicy = HighestElevationPolicy
                 | LowestElevationPolicy
                 | LongestRemainingPassPolicy ;
 
+(* Keep the present satellite until a new one is clearly better. *)
 HysteresisPolicy = MappingBegin,
+                   (* How much better the new one must be. *)
                    "hysteresis", MappingBegin,
+                   (* How much better the new satellite must score than the present one. 1.1 is ten
+                      percent. *)
                    "discount_factor", PositiveNumber,
+                   (* Degrees above the lowest allowed elevation in which this advantage shrinks to
+                      nothing. *)
                    "mask_fade_range_deg", NonNegativeNumber,
                    MappingEnd,
                    MappingEnd ;
 
+(* Change to any satellite that is better. *)
 HardReleasePolicy = MappingBegin,
+                    (* Takes no settings. Write `{}`. *)
                     "hard_release", EmptyMapping,
                     MappingEnd ;
 
@@ -687,17 +924,38 @@ RankingOrder = SequenceBegin,
                RankingComponent, { RankingComponent },
                SequenceEnd ;
 
+(* How a ground station picks satellites and changes between them. A station that states one field
+   must end up with all of them. Without any, NodalArc picks the nearest satellites. *)
 GroundScheduling = MappingBegin,
+                   (* Which satellite the station prefers. *)
                    [ "selection_policy", ( SelectionPolicy | Null ) ],
+                   (* When the station leaves a satellite that still works for a better one. *)
                    [ "handover_policy", ( HandoverPolicy | Null ) ],
+                   (* `mbb` brings the new link up before the old one goes down. `bbm` takes the old
+                      one down first. *)
                    [ "handover_mode", ( "mbb" | "bbm" | Null ) ],
+                   (* How many ticks both links stay up in a handover. At least 1 with `mbb`, 0 with
+                      `bbm`. *)
                    [ "mbb_overlap_ticks", ( NonNegativeInteger | Null ) ],
+                   (* Terminals kept free for a handover. 1 with `mbb`, 0 with `bbm`. *)
                    [ "mbb_reserve", ( NonNegativeInteger | Null ) ],
+                   (* How many handovers a station makes at once. `all_at_once` is not supported
+                      yet. *)
                    [ "handover_concurrency", ( "one_at_a_time" | "all_at_once" | Null ) ],
+                   (* What decides, in order, when stations compete for a satellite. End the list
+                      with `lex_pair`, which settles ties by name. All stations state the same list.
+                      *)
                    [ "ranking_order", ( RankingOrder | Null ) ],
+                   (* Whether a much better satellite may cut a running handover short. Only `off`
+                      exists. *)
                    [ "mbb_preemption", ( "off" | Null ) ],
+                   (* What happens to the old link when the new satellite is lost during a handover.
+                      `hard_release` ends it, `soft_retain` keeps it if it still works. *)
                    [ "successor_abort_policy", ( "hard_release" | "soft_retain" | Null ) ],
+                   (* Whether a station may take a satellite from a station of another group. Only
+                      `off` exists. *)
                    [ "cross_tenant_displacement", ( "off" | Null ) ],
+                   (* How many ticks a `bbm` station waits for the new link. Only 1 is supported. *)
                    [ "bbm_acquire_timeout_ticks", ( NonNegativeInteger | Null ) ],
                    MappingEnd ;
 ```
@@ -718,35 +976,53 @@ then chooses as `visible_candidates` defines.
 ## Site
 
 ```ebnf
+(* How the facts of a site were checked. NodalArc keeps it as information. *)
 VerificationMetadata = MappingBegin,
+                       (* Who or what states the facts. *)
                        "source", String,
+                       (* Number of the filing or licence. *)
                        [ "filing", ( String | Null ) ],
+                       (* Web address where the figures come from. *)
                        [ "reference", ( Url | Null ) ],
+                       (* How sure the facts are, in a word of your own. *)
                        [ "confidence", ( Identifier | Null ) ],
+                       (* Anything other users of this object should know. *)
                        [ "notes", ( String | Null ) ],
                        MappingEnd ;
 
+(* A site that stands on a body and turns with it. *)
 BodyFixedFrame = MappingBegin,
+                 (* Body the site stands on. *)
                  "body_fixed", MappingBegin,
+                 (* Body the site stands on. *)
                  "body", BodyRef,
                  MappingEnd,
                  MappingEnd ;
 
+(* A site that moves with a point in space. Not supported yet. *)
 EphemerisAnchorFrame = MappingBegin,
+                       (* Point the site moves with. *)
                        "ephemeris_anchor", MappingBegin,
+                       (* Name of the point. *)
                        "frame", Identifier,
                        MappingEnd,
                        MappingEnd ;
 
+(* A place near a Lagrange point, given as a position and a speed. *)
 ConfiguredStateLagrange = MappingBegin,
+                          (* Position and speed at one moment. *)
                           "configured_state", StateVector,
                           MappingEnd ;
 
+(* A place at the Lagrange point itself. *)
 ApproximateLagrange = MappingBegin,
+                      (* Takes no settings. Write `{}`. *)
                       "lagrange_approximation", EmptyMapping,
                       MappingEnd ;
 
+(* A path near a Lagrange point, read from a file. *)
 ExternalEphemerisLagrange = MappingBegin,
+                            (* Path of the file, as `path`. *)
                             "external_ephemeris", MappingBegin,
                             "path", RelativeAssetPath,
                             MappingEnd,
@@ -756,20 +1032,30 @@ LagrangeEphemeris = ConfiguredStateLagrange
                   | ApproximateLagrange
                   | ExternalEphemerisLagrange ;
 
+(* Ties a node to a Lagrange point. *)
 LagrangeFrame = MappingBegin,
+                (* Which point, and how the node moves near it. *)
                 "lagrange", MappingBegin,
+                (* Heavier body of the pair. *)
                 "primary_body", BodyRef,
+                (* Lighter body of the pair. *)
                 "secondary_body", BodyRef,
+                (* Lagrange point, `l1` to `l5`. *)
                 "point", ( "l1" | "l2" | "l3" | "l4" | "l5" ),
+                (* How the node moves near the point. *)
                 "ephemeris", LagrangeEphemeris,
                 MappingEnd,
                 MappingEnd ;
 
 SiteFrame = BodyFixedFrame | LagrangeFrame | EphemerisAnchorFrame ;
 
+(* Where a site stands on its body. *)
 SiteLocation = MappingBegin,
+               (* Latitude, in degrees. North is positive. *)
                "lat_deg", FiniteNumber,
+               (* Longitude, in degrees. East is positive. *)
                "lon_deg", FiniteNumber,
+               (* Height above the body's ellipsoid, in metres. *)
                "alt_m", FiniteNumber,
                MappingEnd ;
 
@@ -777,19 +1063,32 @@ PortBindingMap = MappingBegin,
                  { Identifier, Identifier },
                  MappingEnd ;
 
+(* The terminal faces straight up from its site. *)
 LocalVerticalBoresight = MappingBegin,
+                         (* `local_vertical`: faces straight up. *)
                          "mode", "local_vertical",
                          MappingEnd ;
 
+(* The terminal faces one direction you state. *)
 ConfiguredTopocentricBoresight = MappingBegin,
+                                 (* `configured_topocentric`: faces one direction. *)
                                  "mode", "configured_topocentric",
+                                 (* Compass direction the terminal faces, in degrees from north
+                                    through east. *)
                                  "azimuth_deg", FiniteNumber,
+                                 (* Angle above the horizon at which the terminal faces, in degrees.
+                                    *)
                                  "elevation_deg", FiniteNumber,
                                  MappingEnd ;
 
+(* The terminal can face any direction inside a window of the sky. *)
 SteerableEnvelopeBoresight = MappingBegin,
+                             (* `steerable_envelope`: faces anywhere inside a window. *)
                              "mode", "steerable_envelope",
+                             (* Compass directions of the window, in degrees from north through
+                                east. *)
                              "azimuth_deg", AngleRange,
+                             (* Angles above the horizon of the window, in degrees. *)
                              "elevation_deg", AngleRange,
                              MappingEnd ;
 
@@ -797,22 +1096,39 @@ Boresight = LocalVerticalBoresight
           | ConfiguredTopocentricBoresight
           | SteerableEnvelopeBoresight ;
 
+(* What the terminals can do at this site, where it is less than their model states. *)
 TerminalCapabilities = MappingBegin,
+                       (* Lower rates than the model's. *)
                        [ "bandwidth_mbps", ( DirectionalBandwidth | Null ) ],
+                       (* Fewer peers at once than the model's. *)
                        [ "tracking_capacity", ( PositiveInteger | Null ) ],
+                       (* Shorter range than the model's. *)
                        [ "max_range_km", ( PositiveNumber | Null ) ],
+                       (* Narrower pointing or slower turning than the model's. *)
                        [ "limits", ( TerminalLimits | Null ) ],
+                       (* Direction the terminals face at this site. Every `access` terminal on the
+                          ground needs one. *)
                        [ "boresight", ( Boresight | Null ) ],
                        MappingEnd ;
 
+(* Terminals of one mount that a site installs. *)
 TerminalInstallation = MappingBegin,
+                       (* Number of terminals, at most as many as the node model mounts. *)
                        "installed_count", PositiveInteger,
+                       (* What the terminals can do here, where it is less than their model states.
+                          *)
                        [ "capabilities", ( TerminalCapabilities | Null ) ],
+                       (* Labels for people who browse the catalog. A session cannot select by them.
+                          *)
                        [ "tags", ( Tags | Null ) ],
                        MappingEnd ;
 
+(* How many copies of a payload a site installs. *)
 PayloadInstallation = MappingBegin,
+                      (* Number of copies, at most as many as the node model mounts. *)
                       "installed_count", PositiveInteger,
+                      (* Labels that selectors and environment variables can refer to. The payload's
+                         node carries them. *)
                       [ "tags", ( Tags | Null ) ],
                       MappingEnd ;
 
@@ -824,29 +1140,56 @@ PayloadInstallationMap = MappingBegin,
                          { Identifier, PayloadInstallation },
                          MappingEnd ;
 
+(* A node installed at a site. *)
 SiteNode = MappingBegin,
+           (* Name of the node at this site. *)
            "id", Identifier,
+           (* Name the page shows. *)
            [ "display_name", ( String | Null ) ],
+           (* Node model that is installed. *)
            "node", NodeRef,
+           (* Software this node runs, in place of its model's or its segment's. *)
            [ "profile", ( ProfileRef | Null ) ],
+           (* Terminals installed here, by the name of their mount. A mount you leave out is not
+              installed. *)
            "terminals", TerminalInstallationMap,
+           (* Payloads installed here, by the name of their mount. *)
            "payloads", PayloadInstallationMap,
+           (* Which local network of the site each Ethernet port joins. Every port of the model
+              needs one. *)
            "interfaces", PortBindingMap,
+           (* Networks of the site that this router announces. *)
            [ "originated_prefixes", ( OriginatedPrefixes | Null ) ],
+           (* Group the station belongs to when stations compete for satellites. Without it, the
+              group is `default`. *)
            [ "tenant_id", ( Identifier | Null ) ],
+           (* Rank of the station when stations compete for a satellite. A lower number goes first,
+              and 10 is the usual one. *)
            [ "service_priority", ( PositiveInteger | Null ) ],
+           (* How this station picks and changes satellites. It overrides its segment's settings
+              field by field. *)
            [ "scheduling", ( GroundScheduling | Null ) ],
+           (* Labels that selectors and environment variables can refer to. *)
            [ "tags", ( Tags | Null ) ],
            MappingEnd ;
 
+(* A place on the ground, its local networks and the nodes installed there. *)
 Site = MappingBegin,
+       (* Name of the site. The same as the file's name. *)
        "id", Identifier,
+       (* Name the page shows. *)
        [ "display_name", ( String | Null ) ],
+       (* How the facts of the site were checked. *)
        [ "verified", ( VerificationMetadata | Null ) ],
+       (* Local networks of the site. *)
        "ethernet", SequenceBegin, EthernetPort, { EthernetPort }, SequenceEnd,
+       (* Labels that selectors can refer to. All nodes of the site carry them. *)
        [ "tags", ( Tags | Null ) ],
+       (* Nodes installed at the site. *)
        "nodes", SequenceBegin, SiteNode, { SiteNode }, SequenceEnd,
+       (* Body the site stands on. *)
        "frame", SiteFrame,
+       (* Where the site stands on its body. *)
        [ "location", ( SiteLocation | Null ) ],
        MappingEnd ;
 ```
@@ -888,12 +1231,19 @@ identity, or storage-isolation boundary.
 ## Site set
 
 ```ebnf
+(* Sites that a session uses together. *)
 SiteSet = MappingBegin,
+          (* Name of the site set. The same as the file's name. *)
           "id", Identifier,
+          (* Name the page shows. *)
           [ "display_name", ( String | Null ) ],
+          (* Sites of the set. Each appears once. *)
           "sites", SequenceBegin, SiteRef, { SiteRef }, SequenceEnd,
+          (* Labels for people who browse the catalog. A session cannot select by them. *)
           [ "tags", ( Tags | Null ) ],
+          (* Web address where the figures come from. *)
           [ "reference", ( Url | Null ) ],
+          (* Anything other users of this object should know. *)
           [ "notes", ( String | Null ) ],
           MappingEnd ;
 ```
@@ -903,13 +1253,21 @@ Site references are unique within a site set.
 ## Constellation
 
 ```ebnf
+(* Orbital planes of a constellation. *)
 PlaneParams = MappingBegin,
+              (* Number of planes. *)
               "count", PositiveInteger,
+              (* Angle between one plane and the next, around the body's axis. *)
               "raan_spacing_deg", NonNegativeNumber,
               MappingEnd ;
 
+(* How satellites are spread along their planes. Within a plane they are always evenly spaced. *)
 Phasing = MappingBegin,
+          (* `evenly_spaced_mean_anomaly` is for a single plane, `walker_delta` and `walker_star`
+             are for several. The plane spacing you state decides where the planes lie. *)
           "mode", ( "walker_delta" | "walker_star" | "evenly_spaced_mean_anomaly" ),
+          (* How far each plane's satellites are ahead of the plane before, in degrees along the
+             orbit. Constellations with several planes need it. *)
           [ "phase_offset_deg", ( FiniteNumber | Null ) ],
           MappingEnd ;
 
@@ -921,24 +1279,43 @@ IdentifierSequence = SequenceBegin,
                      Identifier, { Identifier },
                      SequenceEnd ;
 
+(* Gives a tag to some satellites of a constellation. Without a plane, a slot or a name, all of them
+   get it. With planes and slots together, both must match. *)
 NodeTagRule = MappingBegin,
+              (* Tag to give. *)
               "tag", Identifier,
+              (* Orbital planes whose satellites get it. The first plane is 0. *)
               [ "planes", ( NonNegativeIntegerSequence | Null ) ],
+              (* Positions in a plane whose satellites get it. The first position is 0. *)
               [ "slots", ( NonNegativeIntegerSequence | Null ) ],
+              (* Satellites that get it, by name, such as `sat-p00s03`. State no planes or slots
+                 beside it. *)
               [ "node_ids", ( IdentifierSequence | Null ) ],
               MappingEnd ;
 
+(* Many satellites of one model on evenly arranged orbits. *)
 Constellation = MappingBegin,
+                (* Name of the constellation. The same as the file's name. *)
                 "id", Identifier,
+                (* Name the page shows. *)
                 [ "display_name", ( String | Null ) ],
+                (* Node model of every satellite. *)
                 "node", NodeRef,
+                (* Orbit of the first satellite. The others are placed from it. *)
                 "orbit", OrbitRef,
+                (* How many orbital planes there are, and how far apart. *)
                 "planes", PlaneParams,
+                (* Number of satellites in each plane. *)
                 "slots_per_plane", PositiveInteger,
+                (* How satellites are spread along their planes. *)
                 "phasing", Phasing,
+                (* Tags for some or all satellites. *)
                 "node_tags", SequenceBegin, { NodeTagRule }, SequenceEnd,
+                (* Labels that selectors can refer to. All satellites carry them. *)
                 [ "tags", ( Tags | Null ) ],
+                (* Web address where the figures come from. *)
                 [ "reference", ( Url | Null ) ],
+                (* Anything other users of this object should know. *)
                 [ "notes", ( String | Null ) ],
                 MappingEnd ;
 ```
@@ -957,26 +1334,43 @@ planes and a non-null `phase_offset_deg`.
 ## Space node set
 
 ```ebnf
+(* A real satellite's published orbit data. Works for satellites of Earth. *)
 Sgp4TlePlacement = MappingBegin,
+                   (* Body the satellite goes around. It is Earth. *)
                    "central_body", BodyRef,
+                   (* First line of the two-line element set. *)
                    "line_1", String,
+                   (* Second line of the two-line element set. *)
                    "line_2", String,
                    MappingEnd ;
 
+(* One satellite. State its path as an orbit or as published orbit data. *)
 SpaceNode = MappingBegin,
+            (* Name of the satellite in its set. *)
             "id", Identifier,
+            (* Node model of the satellite. *)
             "node", NodeRef,
+            (* Software this satellite runs, in place of its model's or its segment's. *)
             [ "profile", ( ProfileRef | Null ) ],
+            (* Orbit the satellite flies. *)
             [ "orbit", ( OrbitRef | Null ) ],
+            (* Published orbit data of a real satellite. *)
             [ "sgp4_tle", ( Sgp4TlePlacement | Null ) ],
+            (* Position and speed at one moment. Not supported yet. *)
             [ "state_vector", ( StateVector | Null ) ],
+            (* Labels that selectors and environment variables can refer to. *)
             [ "tags", ( Tags | Null ) ],
+            (* Clock of this satellite, in place of its segment's. *)
             [ "clock", ( SegmentClock | Null ) ],
             MappingEnd ;
 
+(* Satellites you place one by one. *)
 SpaceNodeSet = MappingBegin,
+               (* Name of the set. The same as the file's name. *)
                "id", Identifier,
+               (* Satellites of the set. *)
                "nodes", SequenceBegin, SpaceNode, { SpaceNode }, SequenceEnd,
+               (* Labels for people who browse the catalog. A session cannot select by them. *)
                [ "tags", ( Tags | Null ) ],
                MappingEnd ;
 ```
@@ -993,62 +1387,103 @@ segment clock, or the default `session` clock when neither is declared.
 ## Session and segments
 
 ```ebnf
+(* Name and description of the session. *)
 SessionMeta = MappingBegin,
+              (* Name of the session. The same as the file's name. *)
               "name", Identifier,
+              (* Name the page shows. *)
               [ "display_name", ( String | Null ) ],
+              (* What the session is for, in your own words. *)
               [ "description", ( String | Null ) ],
               MappingEnd ;
 
+(* Where the nodes of a ground segment stand. *)
 GroundPlacement = MappingBegin,
+                  (* Site set whose sites the segment uses. *)
                   "from_site_set", SiteSetRef,
                   MappingEnd ;
 
+(* Settings for every ground station of a segment. *)
 GroundApply = MappingBegin,
+              (* How the stations pick and change satellites. *)
               [ "scheduling", ( GroundScheduling | Null ) ],
+              (* Networks the stations' routers announce. *)
               [ "originated_prefixes", ( OriginatedPrefixes | Null ) ],
+              (* Labels that selectors can refer to. All nodes of the segment carry them. *)
               [ "tags", ( Tags | Null ) ],
               MappingEnd ;
 
+(* Which site an override is for. *)
 GroundOverrideMatch = MappingBegin,
+                      (* Name of the site. *)
                       "site", Identifier,
                       MappingEnd ;
 
+(* Settings for one site, in place of the segment's. *)
 GroundOverride = MappingBegin,
+                 (* Site the override is for. *)
                  "match", GroundOverrideMatch,
+                 (* Further labels for the nodes of this site. *)
                  [ "tags", ( Tags | Null ) ],
+                 (* Replaces the segment's scheduling at this site. *)
                  [ "scheduling", ( GroundScheduling | Null ) ],
+                 (* Replaces the networks the segment has this site announce. *)
                  [ "originated_prefixes", ( OriginatedPrefixes | Null ) ],
                  MappingEnd ;
 
+(* A part of the session that is in space: a constellation or a set of satellites. *)
 SpaceSegment = MappingBegin,
+               (* Name of the segment. Node names begin with it. *)
                "id", Identifier,
+               (* Name the page shows. *)
                [ "display_name", ( String | Null ) ],
+               (* Labels that selectors can refer to. All nodes of the segment carry them. *)
                [ "tags", ( Tags | Null ) ],
+               (* Clock of these nodes. Without it, they follow the session's. *)
                [ "clock", ( SegmentClock | Null ) ],
+               (* Software every node of the segment runs, in place of its model's. *)
                [ "profile", ( ProfileRef | Null ) ],
+               (* Constellation or space node set that supplies the satellites. *)
                "source", SpaceSourceRef,
                MappingEnd ;
 
+(* A part of the session that is on the ground: the sites of a site set. *)
 GroundSegment = MappingBegin,
+                (* Name of the segment. *)
                 "id", Identifier,
+                (* Name the page shows. *)
                 [ "display_name", ( String | Null ) ],
+                (* Labels that selectors can refer to. All nodes of the segment carry them. *)
                 [ "tags", ( Tags | Null ) ],
+                (* Clock of these nodes. Without it, they follow the session's. *)
                 [ "clock", ( SegmentClock | Null ) ],
+                (* Software every node of the segment runs, in place of its model's. *)
                 [ "profile", ( ProfileRef | Null ) ],
+                (* Where the nodes stand. *)
                 "placement", GroundPlacement,
+                (* Settings for every station of the segment. *)
                 [ "apply", ( GroundApply | Null ) ],
+                (* Settings for single sites, in place of the segment's. *)
                 [ "overrides", ( GroundOverrideSequence | Null ) ],
                 MappingEnd ;
 
 GroundOverrideSequence = SequenceBegin, { GroundOverride }, SequenceEnd ;
 
+(* A node at a Lagrange point. Not supported yet: NodalArc refuses a session that has one. *)
 LagrangeSegment = MappingBegin,
+                  (* Name of the segment. *)
                   "id", Identifier,
+                  (* Name the page shows. *)
                   [ "display_name", ( String | Null ) ],
+                  (* Labels that selectors can refer to. All nodes of the segment carry them. *)
                   [ "tags", ( Tags | Null ) ],
+                  (* Clock of these nodes. Without it, they follow the session's. *)
                   [ "clock", ( SegmentClock | Null ) ],
+                  (* Software every node of the segment runs, in place of its model's. *)
                   [ "profile", ( ProfileRef | Null ) ],
+                  (* Node model placed there. *)
                   "node", NodeRef,
+                  (* Lagrange point the node is at. *)
                   "frame", LagrangeFrame,
                   MappingEnd ;
 
@@ -1157,14 +1592,24 @@ A selector is an explicit set expression. A mapping or sequence does not imply
 AND or OR; only `all`, `any`, and `not` compose sets.
 
 ```ebnf
+(* Which nodes something is about: an end of a link rule, a routing domain or an address pool. State
+   exactly one field. ``all``, ``any`` and ``not`` combine other selectors. *)
 NodeSelector = MappingBegin,
+               (* Nodes that match every selector in the list. *)
                [ "all", ( NodeSelectorSequence | Null ) ],
+               (* Nodes that match at least one selector in the list. *)
                [ "any", ( NodeSelectorSequence | Null ) ],
+               (* Every node that does not match this selector. *)
                [ "not", ( NodeSelector | Null ) ],
+               (* Nodes of this segment, or of this placement group inside a segment. *)
                [ "segment", ( Identifier | Null ) ],
+               (* Nodes that carry this tag. *)
                [ "tag", ( Identifier | Null ) ],
+               (* Nodes with this name inside their segment. *)
                [ "node", ( Identifier | Null ) ],
+               (* Satellites in this orbital plane. The first plane is 0. *)
                [ "plane", ( NonNegativeInteger | Null ) ],
+               (* Satellites at this position in their orbital plane. The first position is 0. *)
                [ "slot", ( NonNegativeInteger | Null ) ],
                MappingEnd ;
 
@@ -1172,12 +1617,23 @@ NodeSelectorSequence = SequenceBegin,
                        NodeSelector, { NodeSelector },
                        SequenceEnd ;
 
+(* Which terminals of the selected nodes a link rule uses. State exactly one field. ``all``, ``any``
+   and ``not`` combine other selectors. *)
 TerminalSelector = MappingBegin,
+                   (* Terminals that match every selector in the list. *)
                    [ "all", ( TerminalSelectorSequence | Null ) ],
+                   (* Terminals that match at least one selector in the list. *)
                    [ "any", ( TerminalSelectorSequence | Null ) ],
+                   (* Every terminal that does not match this selector. *)
                    [ "not", ( TerminalSelector | Null ) ],
+                   (* Terminals the node model mounts for this use: `access` between ground and
+                      space, `isl` inside a constellation, `crosslink` between constellations,
+                      `backbone` between relay tiers. *)
                    [ "role", ( "access" | "isl" | "crosslink" | "backbone" | Null ) ],
+                   (* Radio (`rf`) or `optical` terminals. Both ends of a link use the same medium.
+                      *)
                    [ "medium", ( "rf" | "optical" | Null ) ],
+                   (* Terminals of the mount with this name on the node model. *)
                    [ "mount", ( Identifier | Null ) ],
                    MappingEnd ;
 
@@ -1185,31 +1641,52 @@ TerminalSelectorSequence = SequenceBegin,
                            TerminalSelector, { TerminalSelector },
                            SequenceEnd ;
 
+(* One end of a link rule: which nodes, and which of their terminals. *)
 Endpoint = MappingBegin,
+           (* Nodes at this end of the link. *)
            "select", NodeSelector,
+           (* Terminals these nodes use for the link. *)
            "terminal", TerminalSelector,
+           (* How high above the horizon a satellite must stand before a ground station links to it.
+              Only the ground end of an access rule takes it, and a higher limit of the site still
+              applies. *)
            [ "min_elevation_deg", ( FiniteNumber | Null ) ],
            MappingEnd ;
 
 EndpointPair = SequenceBegin, Endpoint, Endpoint, SequenceEnd ;
 
+(* Any node of one end may link to any node of the other. Links come and go as nodes move. *)
 VisibleCandidatesTopology = MappingBegin,
+                            (* `visible_candidates`: links come and go as nodes move. *)
                             "mode", "visible_candidates",
+                            (* The most links each node holds at once on this rule. Without it, a
+                               node holds as many as its matching terminals allow. *)
                             [ "n", ( PositiveInteger | Null ) ],
                             MappingEnd ;
 
+(* Fixed neighbors, picked by distance when the session starts. Use it inside a constellation whose
+   satellites keep their neighbors. *)
 NearestStartTopology = MappingBegin,
+                       (* `nearest_start`: neighbors are picked once, when the session starts. *)
                        "mode", "nearest_start",
+                       (* The most neighbors each node gets. NodalArc picks the nearest ones at the
+                          session's start and keeps them for the whole session. *)
                        "n", PositiveInteger,
                        MappingEnd ;
 
+(* Two nodes that may link. *)
 ExplicitPair = MappingBegin,
+               (* One node, by its name inside its segment. *)
                "a", Identifier,
+               (* The other node, by its name inside its segment. *)
                "b", Identifier,
                MappingEnd ;
 
+(* Pairs you list yourself. No other pair links on the rule. *)
 ExplicitPairsTopology = MappingBegin,
+                        (* `explicit_pairs`: only the pairs you list may link. *)
                         "mode", "explicit_pairs",
+                        (* Pairs that may link. List each pair once, in either order. *)
                         "pairs", SequenceBegin, ExplicitPair, { ExplicitPair }, SequenceEnd,
                         MappingEnd ;
 
@@ -1224,18 +1701,33 @@ MaxLinksPerNodeMap = MappingBegin,
 
 MaxLinksPerNode = PositiveInteger | MaxLinksPerNodeMap ;
 
+(* Limits on a link rule besides those of its terminals. *)
 LinkRuleConstraints = MappingBegin,
+                      (* The most pairs this rule may give any node, as one number or one per
+                         segment. NodalArc refuses a session whose rule gives a node more. *)
                       [ "max_links_per_node", ( MaxLinksPerNode | Null ) ],
+                      (* The longest link this rule allows. Not supported yet: NodalArc refuses a
+                         session that states it. *)
                       [ "max_range_km", ( PositiveNumber | Null ) ],
+                      (* Link only nodes that see each other. Not supported yet: NodalArc refuses a
+                         session that states it. *)
                       [ "require_mutual_visibility", ( Boolean | Null ) ],
                       MappingEnd ;
 
+(* Which nodes may link to which, and with which terminals. Physics still decides when a link is
+   possible. *)
 LinkRule = MappingBegin,
+           (* A name for the rule. Each rule of a session has its own. *)
            "id", Identifier,
+           (* Set it to false to keep a rule in the file without using it. *)
            [ "enabled", Boolean ],
+           (* The two ends of the link. *)
            "endpoints", EndpointPair,
+           (* Which nodes of one end may link to which nodes of the other. *)
            "topology", LinkTopology,
+           (* Further limits on the rule. *)
            [ "constraints", ( LinkRuleConstraints | Null ) ],
+           (* Labels of your own. NodalArc keeps them and does nothing with them. *)
            [ "tags", ( Tags | Null ) ],
            MappingEnd ;
 ```
@@ -1365,12 +1857,21 @@ and the link history without substitution:
 ## Addressing
 
 ```ebnf
+(* Gives some nodes their addresses from a range you state. *)
 AddressPoolAssignment = MappingBegin,
+                        (* Name of the assignment. *)
                         "id", Identifier,
+                        (* Nodes that get an address. *)
                         "applies_to", NodeSelector,
+                        (* IPv4 range to take addresses from. State this one, the IPv6 range or
+                           both. *)
                         [ "ipv4_pool", ( IPv4Network | Null ) ],
+                        (* IPv6 range to take addresses from. *)
                         [ "ipv6_pool", ( IPv6Network | Null ) ],
+                        (* Prefix length of each address. Loopback addresses need it. *)
                         [ "prefix_length", ( PositiveInteger | Null ) ],
+                        (* Order in which nodes get addresses. Only `by_node_order` is supported,
+                           and it is what you get without this field. *)
                         [ "allocation", ( "by_node_order"
                                         | "by_attach_index"
                                         | "by_plane_slot"
@@ -1382,9 +1883,13 @@ AddressPoolAssignmentSequence = SequenceBegin,
                                 { AddressPoolAssignment },
                                 SequenceEnd ;
 
+(* Address ranges you want nodes to use. NodalArc picks addresses for everything you leave out. *)
 Addressing = MappingBegin,
+             (* Ranges for the loopback addresses of nodes. *)
              [ "loopbacks", ( AddressPoolAssignmentSequence | Null ) ],
+             (* Ranges for the two ends of links. Not supported yet. *)
              [ "point_to_point", ( AddressPoolAssignmentSequence | Null ) ],
+             (* Ranges for local networks on the ground. Not supported yet. *)
              [ "terrestrial_prefixes", ( AddressPoolAssignmentSequence | Null ) ],
              MappingEnd ;
 ```
@@ -1413,36 +1918,55 @@ default route through the same gateway as its IPv4 default route.
 ## Routing
 
 ```ebnf
+(* Turns on MPLS forwarding in a routing domain. Takes no settings: write `{}`. *)
 MplsCapability = EmptyMapping ;
 
+(* Turns on segment routing in a routing domain. *)
 SegmentRoutingCapability = MappingBegin,
+                           (* How segments travel in packets. Only `mpls` exists. *)
                            "data_plane", "mpls",
                            MappingEnd ;
 
 MplsDataPlaneSequence = SequenceBegin, { "mpls" }, SequenceEnd ;
 
+(* Turns on traffic engineering information in a routing domain. *)
 TrafficEngineeringCapability = MappingBegin,
+                               (* Data planes the information is for. Only `mpls` exists. *)
                                [ "data_planes", ( MplsDataPlaneSequence | Null ) ],
                                MappingEnd ;
 
+(* What a routing domain does besides plain IP routing. Only IS-IS and OSPF take it. *)
 RoutingCapabilities = MappingBegin,
+                      (* MPLS forwarding. *)
                       [ "mpls", ( MplsCapability | Null ) ],
+                      (* Segment routing. *)
                       [ "segment_routing", ( SegmentRoutingCapability | Null ) ],
+                      (* Traffic engineering information. *)
                       [ "traffic_engineering", ( TrafficEngineeringCapability | Null ) ],
                       MappingEnd ;
 
+(* Puts satellites or ground stations into one area. *)
 AreaMapping = MappingBegin,
+              (* Orbital planes whose satellites belong to the area. The first plane is 0. *)
               [ "planes", ( NonNegativeIntegerSequence | Null ) ],
+              (* Ground stations that belong to the area, by name, or `all`. *)
               [ "ground_stations", ( "all" | IdentifierSequence | Null ) ],
+              (* Number of the area: `49.0001` for IS-IS, `0.0.0.0` for OSPF. *)
               "area_id", RoutingAreaId,
               MappingEnd ;
 
 AreaMappingSequence = SequenceBegin, { AreaMapping }, SequenceEnd ;
 
+(* How routers of a domain are divided into areas. OSPF works with one area only. *)
 AreaAssignment = MappingBegin,
+                 (* `flat` puts all routers in one area, `per_plane` makes one per orbital plane,
+                    `stripe` one per group of planes. `explicit` uses the areas you list. *)
                  "strategy", ( "flat" | "per_plane" | "stripe" | "explicit" ),
+                 (* Area of ground stations. With `flat`, it is the area of every router. *)
                  [ "gs_area_id", ( RoutingAreaId | Null ) ],
+                 (* How many neighboring planes share an area. Only for `stripe`. *)
                  [ "planes_per_stripe", ( PositiveInteger | Null ) ],
+                 (* Areas you list yourself. Only for `explicit`. *)
                  [ "assignments", ( AreaMappingSequence | Null ) ],
                  MappingEnd ;
 ```
@@ -1481,59 +2005,104 @@ targets are invalid. An explicitly unmapped ground node uses `gs_area_id` or
 the protocol default.
 
 ```ebnf
+(* How long a router waits before it computes routes again after a change. Short waits react faster,
+   long ones save work while links change often. *)
 SpfThrottle = MappingBegin,
+              (* Wait after the first change. *)
               [ "init_delay_ms", NonNegativeInteger ],
+              (* Wait after further changes that follow soon. *)
               [ "short_delay_ms", NonNegativeInteger ],
+              (* Wait while changes keep coming. *)
               [ "long_delay_ms", NonNegativeInteger ],
+              (* Quiet time after which the router starts again with the first wait. IS-IS only,
+                 2000 without it. *)
               [ "holddown_ms", ( NonNegativeInteger | Null ) ],
+              (* Time in which changes count as one event. IS-IS only, 500 without it. *)
               [ "time_to_learn_ms", ( NonNegativeInteger | Null ) ],
               MappingEnd ;
 
+(* BFD, which finds a dead neighbor faster than routing hellos do. *)
 BfdConfig = MappingBegin,
+            (* Set it to true to use BFD in this domain. *)
             [ "enabled", Boolean ],
+            (* How many packets in a row must be missing before the neighbor counts as dead. *)
             [ "detect_multiplier", PositiveInteger ],
+            (* Shortest time between packets this router is ready to receive. *)
             [ "rx_interval_ms", PositiveInteger ],
+            (* Shortest time between packets this router sends. *)
             [ "tx_interval_ms", PositiveInteger ],
             MappingEnd ;
 
+(* Timers of IS-IS or OSPF in one domain. *)
 RoutingTimers = MappingBegin,
+                (* Seconds between two hellos. *)
                 [ "hello_interval_s", PositiveInteger ],
+                (* Seconds without a hello after which a neighbor counts as gone. Longer than the
+                   hello interval. *)
                 [ "hold_interval_s", PositiveInteger ],
+                (* How long a router waits before it computes routes again. *)
                 [ "spf", SpfThrottle ],
+                (* BFD settings. *)
                 [ "bfd", BfdConfig ],
                 MappingEnd ;
 
+(* Routers that run one routing protocol together. *)
 RoutingDomain = MappingBegin,
+                (* Name of the domain. *)
                 "id", Identifier,
+                (* `isis`, `ospf` or `static`. `bgp` is not supported yet. *)
                 "protocol", ( "isis" | "ospf" | "bgp" | "static" ),
+                (* MPLS, segment routing and traffic engineering. *)
                 [ "capabilities", ( RoutingCapabilities | Null ) ],
+                (* Nodes of the domain. A node that matches any selector belongs to it. *)
                 "selectors", SequenceBegin, NodeSelector, { NodeSelector }, SequenceEnd,
+                (* How the routers are divided into areas. Only for IS-IS and OSPF. *)
                 [ "area_assignment", ( AreaAssignment | Null ) ],
+                (* Protocol timers. Only for IS-IS and OSPF. *)
                 [ "timers", ( RoutingTimers | Null ) ],
                 MappingEnd ;
 
+(* Announces the networks another domain's routers announce themselves. *)
 AggregateOf = MappingBegin,
+              (* Only `originated` exists: the networks that routers of the `from` domain originate.
+                 *)
               "aggregate_of", "originated",
               MappingEnd ;
 
 IpNetworkSequence = SequenceBegin, { IpNetwork }, SequenceEnd ;
 
+(* Networks of one domain that another one gets routes to. *)
 ExportRule = MappingBegin,
+             (* Domain whose networks are announced. *)
              "from", Identifier,
+             (* Domain that gets the routes. *)
              "to", Identifier,
+             (* Networks to announce: a list you write, or those the domain originates. *)
              "prefixes", ( IpNetworkSequence | AggregateOf ),
+             (* Set it to true to announce the loopback address of every router in the `from` domain
+                as well. *)
              [ "export_node_loopbacks", ( Boolean | Null ) ],
+             (* Next hop or interface of the routes. `peer_loopback`, also used without this field,
+                is the loopback of the router at the other end of the link. *)
              [ "install_via", ( "peer_loopback" | NonEmptyToken | Null ) ],
              MappingEnd ;
 
+(* Joins two routing domains across one link rule. *)
 RoutingBoundary = MappingBegin,
+                  (* Link rule whose links join the two domains. *)
                   "over", Identifier,
+                  (* `static_ip` joins them with static routes. `bgp` and `dtn_bundle` are not
+                     supported yet. *)
                   "adapter", ( "static_ip" | "bgp" | "dtn_bundle" ),
+                  (* What each domain announces to the other. *)
                   "export", SequenceBegin, ExportRule, { ExportRule }, SequenceEnd,
                   MappingEnd ;
 
+(* Which routers run which protocol. Without it, every router runs IS-IS in one domain. *)
 Routing = MappingBegin,
+          (* Routing domains of the session. *)
           "domains", SequenceBegin, RoutingDomain, { RoutingDomain }, SequenceEnd,
+          (* Where two domains meet. *)
           [ "boundaries", ( RoutingBoundarySequence | Null ) ],
           MappingEnd ;
 
@@ -1580,36 +2149,65 @@ node runs a routing workload, the session runs no routing.
 ## Simulation, time, and dispatch
 
 ```ebnf
+(* Most pairs of nodes that link rules may produce. It protects you from a rule that selects far
+   more than you meant. *)
 CandidateLimits = MappingBegin,
+                  (* Most pairs one rule may produce. *)
                   "max_pairs_per_rule", PositiveInteger,
+                  (* Most pairs all rules together may produce. *)
                   "max_pairs_per_tick", PositiveInteger,
                   MappingEnd ;
 
+(* How NodalArc works out the session's links. *)
 Simulation = MappingBegin,
+             (* Most pairs of nodes that link rules may produce. A session with several segments and
+                a link rule needs it. *)
              [ "candidate_limits", ( CandidateLimits | Null ) ],
+             (* `terminal_physics` applies every limit of a terminal. `geometry_only` ignores them
+                and asks only whether the satellite is in view, high enough. *)
              [ "ground_link_model", ( "geometry_only" | "terminal_physics" ) ],
+             (* Set it to true when you choose `geometry_only`, to say you know that terminal limits
+                are ignored. *)
              [ "acknowledge_geometry_only", Boolean ],
              MappingEnd ;
 
+(* When the session starts, and how its clock runs. *)
 TimeConfig = MappingBegin,
+             (* Date and time at which simulated time starts. *)
              "start_time", AwareTimestamp,
+             (* Simulated seconds between two looks at the geometry. *)
              "step_seconds", PositiveNumber,
+             (* How fast simulated time runs when the session starts. 1 is real time, 10 is ten
+                times faster. *)
              "compression", PositiveNumber,
              MappingEnd ;
 
+(* How links get their delay. *)
 Dispatch = MappingBegin,
+           (* Only `ome` exists: delays come from the computed geometry. *)
            "latency_authority", "ome",
+           (* How many ticks old a computed delay may be when it is applied. 3 without this block.
+              *)
            "max_latency_age_ticks", PositiveInteger,
            MappingEnd ;
 
+(* A session: what is in it, what may link, how it routes and when it starts. *)
 Session = MappingBegin,
+          (* Name and description. *)
           "session", SessionMeta,
+          (* Satellites and ground sites of the session. *)
           "segments", SequenceBegin, Segment, { Segment }, SequenceEnd,
+          (* Which nodes may link to which. *)
           [ "link_rules", ( LinkRuleSequence | Null ) ],
+          (* Address ranges you want nodes to use. *)
           [ "addressing", ( Addressing | Null ) ],
+          (* Which routers run which protocol. Without it, every router runs IS-IS in one domain. *)
           [ "routing", ( Routing | Null ) ],
+          (* How NodalArc works out the links. *)
           [ "simulation", ( Simulation | Null ) ],
+          (* When the session starts, and how its clock runs. *)
           "time", TimeConfig,
+          (* How links get their delay. *)
           [ "dispatch", ( Dispatch | Null ) ],
           MappingEnd ;
 

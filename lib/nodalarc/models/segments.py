@@ -41,11 +41,25 @@ class TagsMixin(BaseModel):
 
 
 class SegmentClock(BaseModel):
+    """Clock that nodes keep."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    model: Literal["session", "affine"] = "session"
-    offset_s: FiniteFloat | None = None
-    rate: PositiveFiniteFloat | None = None
+    model: Literal["session", "affine"] = Field(
+        default="session",
+        description=(
+            "`session` follows the session's clock. `affine`, a clock that drifts, is not "
+            "supported yet."
+        ),
+    )
+    offset_s: FiniteFloat | None = Field(
+        default=None,
+        description="How far the clock is ahead at the start, in seconds. Only for `affine`.",
+    )
+    rate: PositiveFiniteFloat | None = Field(
+        default=None,
+        description="How fast the clock runs. 1 is right. Only for `affine`.",
+    )
 
     @model_validator(mode="after")
     def _validate_clock(self) -> SegmentClock:
@@ -58,18 +72,22 @@ class SegmentClock(BaseModel):
 
 
 class OriginatedPrefixes(BaseModel):
-    """Routing injection intent for a placed node, expressed symbolically.
-
-    Each entry names a declared Ethernet segment the node is bound or
-    attached to, resolving to that segment's allocated subnet in the list's
-    address family, or the token ``default`` for the default route. No
-    literal prefix appears in configuration.
-    """
+    """Networks a router announces. Name local networks the router is on, or `default` for a
+    default route."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    ipv4: tuple[OriginationTarget, ...] | None = None
-    ipv6: tuple[OriginationTarget, ...] | None = None
+    ipv4: tuple[OriginationTarget, ...] | None = Field(
+        default=None,
+        description="Networks to announce over IPv4.",
+    )
+    ipv6: tuple[OriginationTarget, ...] | None = Field(
+        default=None,
+        description=(
+            "Networks to announce over IPv6. Naming a local network here also gives it IPv6 "
+            "addresses."
+        ),
+    )
 
     @model_validator(mode="after")
     def _not_empty(self) -> OriginatedPrefixes:
@@ -79,9 +97,13 @@ class OriginatedPrefixes(BaseModel):
 
 
 class HighestElevationPolicy(BaseModel):
+    """Prefer the satellite that stands highest in the sky."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    highest_elevation: dict
+    highest_elevation: dict = Field(
+        description="Takes no settings. Write `{}`.",
+    )
 
     @model_validator(mode="after")
     def _empty(self) -> HighestElevationPolicy:
@@ -91,9 +113,13 @@ class HighestElevationPolicy(BaseModel):
 
 
 class LowestElevationPolicy(BaseModel):
+    """Prefer the satellite that stands lowest in the sky."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    lowest_elevation: dict
+    lowest_elevation: dict = Field(
+        description="Takes no settings. Write `{}`.",
+    )
 
     @model_validator(mode="after")
     def _empty(self) -> LowestElevationPolicy:
@@ -103,37 +129,63 @@ class LowestElevationPolicy(BaseModel):
 
 
 class LongestRemainingPassParams(BaseModel):
+    """Settings of `longest_remaining_pass`."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    lookahead_horizon_ticks: PositiveInteger
+    lookahead_horizon_ticks: PositiveInteger = Field(
+        description="How many ticks ahead NodalArc looks for the end of a pass.",
+    )
 
 
 class LongestRemainingPassPolicy(BaseModel):
+    """Prefer the satellite that stays in view longest."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    longest_remaining_pass: LongestRemainingPassParams
+    longest_remaining_pass: LongestRemainingPassParams = Field(
+        description="How far ahead to look.",
+    )
 
 
 SelectionPolicy = HighestElevationPolicy | LowestElevationPolicy | LongestRemainingPassPolicy
 
 
 class HysteresisParams(BaseModel):
+    """How much better a new satellite must be."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    discount_factor: PositiveFiniteFloat
-    mask_fade_range_deg: NonNegativeFiniteFloat
+    discount_factor: PositiveFiniteFloat = Field(
+        description=(
+            "How much better the new satellite must score than the present one. 1.1 is ten percent."
+        ),
+    )
+    mask_fade_range_deg: NonNegativeFiniteFloat = Field(
+        description=(
+            "Degrees above the lowest allowed elevation in which this advantage shrinks to nothing."
+        ),
+    )
 
 
 class HysteresisPolicy(BaseModel):
+    """Keep the present satellite until a new one is clearly better."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    hysteresis: HysteresisParams
+    hysteresis: HysteresisParams = Field(
+        description="How much better the new one must be.",
+    )
 
 
 class HardReleasePolicy(BaseModel):
+    """Change to any satellite that is better."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    hard_release: dict
+    hard_release: dict = Field(
+        description="Takes no settings. Write `{}`.",
+    )
 
     @model_validator(mode="after")
     def _empty(self) -> HardReleasePolicy:
@@ -154,19 +206,70 @@ RankingComponent = Literal[
 
 
 class GroundScheduling(BaseModel):
+    """How a ground station picks satellites and changes between them. A station that states one
+    field must end up with all of them. Without any, NodalArc picks the nearest satellites."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    selection_policy: SelectionPolicy | None = None
-    handover_policy: HandoverPolicy | None = None
-    handover_mode: Literal["mbb", "bbm"] | None = None
-    mbb_overlap_ticks: NonNegativeInteger | None = None
-    mbb_reserve: NonNegativeInteger | None = None
-    handover_concurrency: Literal["one_at_a_time", "all_at_once"] | None = None
-    ranking_order: tuple[RankingComponent, ...] | None = Field(default=None, min_length=1)
-    mbb_preemption: Literal["off"] | None = None
-    successor_abort_policy: Literal["hard_release", "soft_retain"] | None = None
-    cross_tenant_displacement: Literal["off"] | None = None
-    bbm_acquire_timeout_ticks: NonNegativeInteger | None = None
+    selection_policy: SelectionPolicy | None = Field(
+        default=None,
+        description="Which satellite the station prefers.",
+    )
+    handover_policy: HandoverPolicy | None = Field(
+        default=None,
+        description="When the station leaves a satellite that still works for a better one.",
+    )
+    handover_mode: Literal["mbb", "bbm"] | None = Field(
+        default=None,
+        description=(
+            "`mbb` brings the new link up before the old one goes down. `bbm` takes the old one "
+            "down first."
+        ),
+    )
+    mbb_overlap_ticks: NonNegativeInteger | None = Field(
+        default=None,
+        description="How many ticks both links stay up in a handover. At least 1 with `mbb`, 0 with `bbm`.",
+    )
+    mbb_reserve: NonNegativeInteger | None = Field(
+        default=None,
+        description="Terminals kept free for a handover. 1 with `mbb`, 0 with `bbm`.",
+    )
+    handover_concurrency: Literal["one_at_a_time", "all_at_once"] | None = Field(
+        default=None,
+        description="How many handovers a station makes at once. `all_at_once` is not supported yet.",
+    )
+    ranking_order: tuple[RankingComponent, ...] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "What decides, in order, when stations compete for a satellite. End the list with "
+            "`lex_pair`, which settles ties by name. All stations state the same list."
+        ),
+    )
+    mbb_preemption: Literal["off"] | None = Field(
+        default=None,
+        description=(
+            "Whether a much better satellite may cut a running handover short. Only `off` exists."
+        ),
+    )
+    successor_abort_policy: Literal["hard_release", "soft_retain"] | None = Field(
+        default=None,
+        description=(
+            "What happens to the old link when the new satellite is lost during a handover. "
+            "`hard_release` ends it, `soft_retain` keeps it if it still works."
+        ),
+    )
+    cross_tenant_displacement: Literal["off"] | None = Field(
+        default=None,
+        description=(
+            "Whether a station may take a satellite from a station of another group. Only `off` "
+            "exists."
+        ),
+    )
+    bbm_acquire_timeout_ticks: NonNegativeInteger | None = Field(
+        default=None,
+        description="How many ticks a `bbm` station waits for the new link. Only 1 is supported.",
+    )
 
     @model_validator(mode="after")
     def _validate_scheduling(self) -> GroundScheduling:
@@ -179,11 +282,22 @@ class GroundScheduling(BaseModel):
 
 
 class GroundApply(BaseModel):
+    """Settings for every ground station of a segment."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    scheduling: GroundScheduling | None = None
-    originated_prefixes: OriginatedPrefixes | None = None
-    tags: tuple[Identifier, ...] | None = None
+    scheduling: GroundScheduling | None = Field(
+        default=None,
+        description="How the stations pick and change satellites.",
+    )
+    originated_prefixes: OriginatedPrefixes | None = Field(
+        default=None,
+        description="Networks the stations' routers announce.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All nodes of the segment carry them.",
+    )
 
     @model_validator(mode="after")
     def _unique_tags(self) -> GroundApply:
@@ -192,18 +306,35 @@ class GroundApply(BaseModel):
 
 
 class GroundOverrideMatch(BaseModel):
+    """Which site an override is for."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    site: Identifier
+    site: Identifier = Field(
+        description="Name of the site.",
+    )
 
 
 class GroundOverride(BaseModel):
+    """Settings for one site, in place of the segment's."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    match: GroundOverrideMatch
-    tags: tuple[Identifier, ...] | None = None
-    scheduling: GroundScheduling | None = None
-    originated_prefixes: OriginatedPrefixes | None = None
+    match: GroundOverrideMatch = Field(
+        description="Site the override is for.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Further labels for the nodes of this site.",
+    )
+    scheduling: GroundScheduling | None = Field(
+        default=None,
+        description="Replaces the segment's scheduling at this site.",
+    )
+    originated_prefixes: OriginatedPrefixes | None = Field(
+        default=None,
+        description="Replaces the networks the segment has this site announce.",
+    )
 
     @model_validator(mode="after")
     def _unique_tags(self) -> GroundOverride:
@@ -212,20 +343,42 @@ class GroundOverride(BaseModel):
 
 
 class GroundPlacement(BaseModel):
+    """Where the nodes of a ground segment stand."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    from_site_set: SiteSetRef
+    from_site_set: SiteSetRef = Field(
+        description="Site set whose sites the segment uses.",
+    )
 
 
 class SpaceSegment(BaseModel):
+    """A part of the session that is in space: a constellation or a set of satellites."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", title="Space segment")
 
-    id: Identifier
-    display_name: str | None = None
-    tags: tuple[Identifier, ...] | None = None
-    clock: SegmentClock | None = None
-    profile: ProfileRef | None = None
-    source: SpaceSourceRef
+    id: Identifier = Field(
+        description="Name of the segment. Node names begin with it.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All nodes of the segment carry them.",
+    )
+    clock: SegmentClock | None = Field(
+        default=None,
+        description="Clock of these nodes. Without it, they follow the session's.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software every node of the segment runs, in place of its model's.",
+    )
+    source: SpaceSourceRef = Field(
+        description="Constellation or space node set that supplies the satellites.",
+    )
 
     @model_validator(mode="after")
     def _unique_tags(self) -> SpaceSegment:
@@ -234,16 +387,40 @@ class SpaceSegment(BaseModel):
 
 
 class GroundSegment(BaseModel):
+    """A part of the session that is on the ground: the sites of a site set."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", title="Ground segment")
 
-    id: Identifier
-    display_name: str | None = None
-    tags: tuple[Identifier, ...] | None = None
-    clock: SegmentClock | None = None
-    profile: ProfileRef | None = None
-    placement: GroundPlacement
-    apply: GroundApply | None = None
-    overrides: tuple[GroundOverride, ...] | None = None
+    id: Identifier = Field(
+        description="Name of the segment.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All nodes of the segment carry them.",
+    )
+    clock: SegmentClock | None = Field(
+        default=None,
+        description="Clock of these nodes. Without it, they follow the session's.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software every node of the segment runs, in place of its model's.",
+    )
+    placement: GroundPlacement = Field(
+        description="Where the nodes stand.",
+    )
+    apply: GroundApply | None = Field(
+        default=None,
+        description="Settings for every station of the segment.",
+    )
+    overrides: tuple[GroundOverride, ...] | None = Field(
+        default=None,
+        description="Settings for single sites, in place of the segment's.",
+    )
 
     @model_validator(mode="after")
     def _validate_ground(self) -> GroundSegment:
@@ -259,24 +436,42 @@ class GroundSegment(BaseModel):
 
 
 class StateVector(BaseModel):
+    """Position and speed at one moment."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    epoch: AwareTimestamp
-    frame: Identifier
-    position_km: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
-    velocity_km_s: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    epoch: AwareTimestamp = Field(
+        description="Moment at which position and speed hold.",
+    )
+    frame: Identifier = Field(
+        description="Coordinate frame of the numbers.",
+    )
+    position_km: tuple[FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="Position as x, y and z.",
+    )
+    velocity_km_s: tuple[FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="Speed as x, y and z.",
+    )
 
 
 class ConfiguredStateLagrange(BaseModel):
+    """A place near a Lagrange point, given as a position and a speed."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    configured_state: StateVector
+    configured_state: StateVector = Field(
+        description="Position and speed at one moment.",
+    )
 
 
 class ApproximateLagrange(BaseModel):
+    """A place at the Lagrange point itself."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    lagrange_approximation: dict
+    lagrange_approximation: dict = Field(
+        description="Takes no settings. Write `{}`.",
+    )
 
     @model_validator(mode="after")
     def _empty(self) -> ApproximateLagrange:
@@ -286,9 +481,13 @@ class ApproximateLagrange(BaseModel):
 
 
 class ExternalEphemerisLagrange(BaseModel):
+    """A path near a Lagrange point, read from a file."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    external_ephemeris: dict[str, RelativeAssetPath]
+    external_ephemeris: dict[str, RelativeAssetPath] = Field(
+        description="Path of the file, as `path`.",
+    )
 
     @model_validator(mode="after")
     def _path_only(self) -> ExternalEphemerisLagrange:
@@ -301,30 +500,64 @@ LagrangeEphemeris = ConfiguredStateLagrange | ApproximateLagrange | ExternalEphe
 
 
 class LagrangeFrameBody(BaseModel):
+    """Which Lagrange point, of which two bodies."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    primary_body: BodyRef
-    secondary_body: BodyRef
-    point: LagrangePoint
-    ephemeris: LagrangeEphemeris
+    primary_body: BodyRef = Field(
+        description="Heavier body of the pair.",
+    )
+    secondary_body: BodyRef = Field(
+        description="Lighter body of the pair.",
+    )
+    point: LagrangePoint = Field(
+        description="Lagrange point, `l1` to `l5`.",
+    )
+    ephemeris: LagrangeEphemeris = Field(
+        description="How the node moves near the point.",
+    )
 
 
 class LagrangeFrame(BaseModel):
+    """Ties a node to a Lagrange point."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    lagrange: LagrangeFrameBody
+    lagrange: LagrangeFrameBody = Field(
+        description="Which point, and how the node moves near it.",
+    )
 
 
 class LagrangeSegment(BaseModel):
+    """A node at a Lagrange point. Not supported yet: NodalArc refuses a session that has one."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", title="Lagrange segment")
 
-    id: Identifier
-    display_name: str | None = None
-    tags: tuple[Identifier, ...] | None = None
-    clock: SegmentClock | None = None
-    profile: ProfileRef | None = None
-    node: NodeRef
-    frame: LagrangeFrame
+    id: Identifier = Field(
+        description="Name of the segment.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All nodes of the segment carry them.",
+    )
+    clock: SegmentClock | None = Field(
+        default=None,
+        description="Clock of these nodes. Without it, they follow the session's.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software every node of the segment runs, in place of its model's.",
+    )
+    node: NodeRef = Field(
+        description="Node model placed there.",
+    )
+    frame: LagrangeFrame = Field(
+        description="Lagrange point the node is at.",
+    )
 
     @model_validator(mode="after")
     def _unique_tags(self) -> LagrangeSegment:

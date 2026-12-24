@@ -136,6 +136,19 @@ function ReferenceFamilySelect({
   );
 }
 
+/** What a field is for, in the words of the grammar model. Backquotes mark the values to write. */
+function described(control: BuilderControl): ReactNode {
+  return control.description
+    ?.split("`")
+    .map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part));
+}
+
+function FieldDescription({ control }: { control: BuilderControl }) {
+  return control.description ? (
+    <div className="builder-site-derived">{described(control)}</div>
+  ) : null;
+}
+
 function ScalarEditor({
   control,
   disabled,
@@ -163,13 +176,16 @@ function ScalarEditor({
 
   if (control.scalar_kind === "boolean") {
     return (
-      <CheckboxField
-        label={control.label}
-        checked={control.value === true}
-        onChange={(value) => {
-          void mutate([{ operation: "set_scalar", control_id: control.control_id, value }]);
-        }}
-      />
+      <div className="builder-inspector-stack">
+        <CheckboxField
+          label={control.label}
+          checked={control.value === true}
+          onChange={(value) => {
+            void mutate([{ operation: "set_scalar", control_id: control.control_id, value }]);
+          }}
+        />
+        <FieldDescription control={control} />
+      </div>
     );
   }
 
@@ -196,6 +212,7 @@ function ScalarEditor({
             }}
           />
         ))}
+        <FieldDescription control={control} />
       </div>
     );
   }
@@ -243,7 +260,13 @@ function ScalarEditor({
       />
       {(control.description || constraints || invalid) && (
         <div className={invalid ? "builder-warning" : "builder-site-derived"}>
-          {invalid ?? [control.description, constraints].filter(Boolean).join(" · ")}
+          {invalid ?? (
+            <>
+              {described(control)}
+              {control.description && constraints && " · "}
+              {constraints}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -278,6 +301,7 @@ function ChoiceEditor({
           label: branch.label,
         }))}
       />
+      <FieldDescription control={control} />
       {selected?.control && render(selected.control, 1)}
     </div>
   );
@@ -299,7 +323,7 @@ function SequenceEditor({
     && control.max_items !== undefined
     && items.length >= control.max_items;
   return (
-    <EditorCard title={control.label} summary={control.description ?? undefined} open>
+    <EditorCard title={control.label} summary={described(control)} open>
       {items.length === 0 && (
         <div className="builder-zone-empty">No entries.</div>
       )}
@@ -425,7 +449,7 @@ function MapEditor({
     && control.max_entries !== undefined
     && entries.length >= control.max_entries;
   return (
-    <EditorCard title={control.label} summary={control.description ?? undefined} open>
+    <EditorCard title={control.label} summary={described(control)} open>
       {entries.length === 0 && <div className="builder-zone-empty">No entries.</div>}
       {entries.map((entry, index) => (
         <EditorCard
@@ -590,7 +614,7 @@ export function GraphicalControlTreeEditor({
         <EditorCard
           key={control.json_pointer}
           title={control.label}
-          summary={control.description ?? undefined}
+          summary={described(control)}
           open
         >
           {contents}

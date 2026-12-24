@@ -41,11 +41,8 @@ LinkMedium = Literal["rf", "optical", "terrestrial", "mixed"]
 
 
 class NodeSelector(BaseModel):
-    """Set expression over resolved nodes.
-
-    Exactly one field is allowed. ``all`` is intersection, ``any`` is union, and
-    ``not`` is complement relative to the selector universe.
-    """
+    """Which nodes something is about: an end of a link rule, a routing domain or an address pool.
+    State exactly one field. ``all``, ``any`` and ``not`` combine other selectors."""
 
     model_config = ConfigDict(
         frozen=True,
@@ -54,14 +51,34 @@ class NodeSelector(BaseModel):
         validate_by_name=False,
     )
 
-    all: tuple[NodeSelector, ...] | None = Field(default=None, min_length=1)
-    any: tuple[NodeSelector, ...] | None = Field(default=None, min_length=1)
-    not_: NodeSelector | None = Field(default=None, alias="not")
-    segment: Identifier | None = None
-    tag: Identifier | None = None
-    node: Identifier | None = None
-    plane: NonNegativeInteger | None = None
-    slot: NonNegativeInteger | None = None
+    all: tuple[NodeSelector, ...] | None = Field(
+        default=None,
+        min_length=1,
+        description="Nodes that match every selector in the list.",
+    )
+    any: tuple[NodeSelector, ...] | None = Field(
+        default=None,
+        min_length=1,
+        description="Nodes that match at least one selector in the list.",
+    )
+    not_: NodeSelector | None = Field(
+        default=None, alias="not", description="Every node that does not match this selector."
+    )
+    segment: Identifier | None = Field(
+        default=None,
+        description="Nodes of this segment, or of this placement group inside a segment.",
+    )
+    tag: Identifier | None = Field(default=None, description="Nodes that carry this tag.")
+    node: Identifier | None = Field(
+        default=None, description="Nodes with this name inside their segment."
+    )
+    plane: NonNegativeInteger | None = Field(
+        default=None, description="Satellites in this orbital plane. The first plane is 0."
+    )
+    slot: NonNegativeInteger | None = Field(
+        default=None,
+        description="Satellites at this position in their orbital plane. The first position is 0.",
+    )
 
     @model_validator(mode="after")
     def _exactly_one_operator(self) -> NodeSelector:
@@ -76,7 +93,8 @@ class NodeSelector(BaseModel):
 
 
 class TerminalSelector(BaseModel):
-    """Set expression over terminal mounts on the already-selected node set."""
+    """Which terminals of the selected nodes a link rule uses. State exactly one field. ``all``,
+    ``any`` and ``not`` combine other selectors."""
 
     model_config = ConfigDict(
         frozen=True,
@@ -85,12 +103,34 @@ class TerminalSelector(BaseModel):
         validate_by_name=False,
     )
 
-    all: tuple[TerminalSelector, ...] | None = Field(default=None, min_length=1)
-    any: tuple[TerminalSelector, ...] | None = Field(default=None, min_length=1)
-    not_: TerminalSelector | None = Field(default=None, alias="not")
-    role: MountRole | None = None
-    medium: TerminalMedium | None = None
-    mount: Identifier | None = None
+    all: tuple[TerminalSelector, ...] | None = Field(
+        default=None,
+        min_length=1,
+        description="Terminals that match every selector in the list.",
+    )
+    any: tuple[TerminalSelector, ...] | None = Field(
+        default=None,
+        min_length=1,
+        description="Terminals that match at least one selector in the list.",
+    )
+    not_: TerminalSelector | None = Field(
+        default=None, alias="not", description="Every terminal that does not match this selector."
+    )
+    role: MountRole | None = Field(
+        default=None,
+        description=(
+            "Terminals the node model mounts for this use: `access` between ground and space, `isl` "
+            "inside a constellation, `crosslink` between constellations, `backbone` between relay "
+            "tiers."
+        ),
+    )
+    medium: TerminalMedium | None = Field(
+        default=None,
+        description="Radio (`rf`) or `optical` terminals. Both ends of a link use the same medium.",
+    )
+    mount: Identifier | None = Field(
+        default=None, description="Terminals of the mount with this name on the node model."
+    )
 
     @model_validator(mode="after")
     def _exactly_one_operator(self) -> TerminalSelector:
@@ -105,38 +145,63 @@ class TerminalSelector(BaseModel):
 
 
 class Endpoint(BaseModel):
-    """One endpoint of a link rule."""
+    """One end of a link rule: which nodes, and which of their terminals."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    select: NodeSelector
-    terminal: TerminalSelector
-    min_elevation_deg: Annotated[FiniteFloat, Field(ge=0, le=90)] | None = None
+    select: NodeSelector = Field(description="Nodes at this end of the link.")
+    terminal: TerminalSelector = Field(description="Terminals these nodes use for the link.")
+    min_elevation_deg: Annotated[FiniteFloat, Field(ge=0, le=90)] | None = Field(
+        default=None,
+        description=(
+            "How high above the horizon a satellite must stand before a ground station links to "
+            "it. Only the ground end of an access rule takes it, and a higher limit of the site "
+            "still applies."
+        ),
+    )
 
 
 class VisibleCandidatesTopology(BaseModel):
-    """Every pair the endpoints select is a candidate; which usable ones link is chosen as the
-    geometry changes. ``n`` is the most links a node holds at once on the rule; without it a
-    node holds as many as its matched terminals allow."""
+    """Any node of one end may link to any node of the other. Links come and go as nodes move."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    mode: Literal["visible_candidates"]
-    n: PositiveInteger | None = None
+    mode: Literal["visible_candidates"] = Field(
+        description="`visible_candidates`: links come and go as nodes move."
+    )
+    n: PositiveInteger | None = Field(
+        default=None,
+        description=(
+            "The most links each node holds at once on this rule. Without it, a node holds as many "
+            "as its matching terminals allow."
+        ),
+    )
 
 
 class NearestStartTopology(BaseModel):
+    """Fixed neighbors, picked by distance when the session starts. Use it inside a constellation
+    whose satellites keep their neighbors."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    mode: Literal["nearest_start"]
-    n: PositiveInteger
+    mode: Literal["nearest_start"] = Field(
+        description="`nearest_start`: neighbors are picked once, when the session starts."
+    )
+    n: PositiveInteger = Field(
+        description=(
+            "The most neighbors each node gets. NodalArc picks the nearest ones at the session's "
+            "start and keeps them for the whole session."
+        )
+    )
 
 
 class ExplicitPair(BaseModel):
+    """Two nodes that may link."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    a: Identifier
-    b: Identifier
+    a: Identifier = Field(description="One node, by its name inside its segment.")
+    b: Identifier = Field(description="The other node, by its name inside its segment.")
 
     @model_validator(mode="after")
     def _no_self_pair(self) -> ExplicitPair:
@@ -146,10 +211,16 @@ class ExplicitPair(BaseModel):
 
 
 class ExplicitPairsTopology(BaseModel):
+    """Pairs you list yourself. No other pair links on the rule."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    mode: Literal["explicit_pairs"]
-    pairs: tuple[ExplicitPair, ...] = Field(min_length=1)
+    mode: Literal["explicit_pairs"] = Field(
+        description="`explicit_pairs`: only the pairs you list may link."
+    )
+    pairs: tuple[ExplicitPair, ...] = Field(
+        min_length=1, description="Pairs that may link. List each pair once, in either order."
+    )
 
     @model_validator(mode="after")
     def _unique_undirected_pairs(self) -> ExplicitPairsTopology:
@@ -175,15 +246,35 @@ if {
 
 
 class LinkRuleConstraints(BaseModel):
+    """Limits on a link rule besides those of its terminals."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     max_links_per_node: (
         PositiveInteger
         | Annotated[dict[Identifier, PositiveInteger], AfterValidator(FrozenDict)]
         | None
-    ) = None
-    max_range_km: PositiveFiniteFloat | None = None
-    require_mutual_visibility: StrictBoolean | None = None
+    ) = Field(
+        default=None,
+        description=(
+            "The most pairs this rule may give any node, as one number or one per segment. "
+            "NodalArc refuses a session whose rule gives a node more."
+        ),
+    )
+    max_range_km: PositiveFiniteFloat | None = Field(
+        default=None,
+        description=(
+            "The longest link this rule allows. Not supported yet: NodalArc refuses a session that "
+            "states it."
+        ),
+    )
+    require_mutual_visibility: StrictBoolean | None = Field(
+        default=None,
+        description=(
+            "Link only nodes that see each other. Not supported yet: NodalArc refuses a session "
+            "that states it."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_per_segment_caps(self) -> LinkRuleConstraints:
@@ -199,16 +290,26 @@ class LinkRuleConstraints(BaseModel):
 
 
 class LinkRule(BaseModel):
-    """A declared permission for two node groups to form physical links."""
+    """Which nodes may link to which, and with which terminals. Physics still decides when a link
+    is possible."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
-    id: Identifier
-    enabled: StrictBoolean = True
-    endpoints: tuple[Endpoint, Endpoint]
-    topology: LinkTopology
-    constraints: LinkRuleConstraints | None = None
-    tags: tuple[Identifier, ...] | None = None
+    id: Identifier = Field(description="A name for the rule. Each rule of a session has its own.")
+    enabled: StrictBoolean = Field(
+        default=True, description="Set it to false to keep a rule in the file without using it."
+    )
+    endpoints: tuple[Endpoint, Endpoint] = Field(description="The two ends of the link.")
+    topology: LinkTopology = Field(
+        description="Which nodes of one end may link to which nodes of the other."
+    )
+    constraints: LinkRuleConstraints | None = Field(
+        default=None, description="Further limits on the rule."
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels of your own. NodalArc keeps them and does nothing with them.",
+    )
 
     @model_validator(mode="after")
     def _unique_tags(self) -> LinkRule:

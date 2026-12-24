@@ -661,6 +661,12 @@ button.builder-card-head:hover .builder-card-title {
   color: var(--text-dim);
 }
 
+/* A value to write, named in a field's description. */
+.builder-site-derived code,
+.builder-card-summary code {
+  color: var(--text-primary);
+}
+
 .builder-paste {
   width: 100%;
   font-family: var(--font-mono);

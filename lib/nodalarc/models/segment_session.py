@@ -37,24 +37,55 @@ type RoutingBoundaryAdapter = Literal["static_ip", "bgp", "dtn_bundle"]
 
 
 class SessionMeta(BaseModel):
+    """Name and description of the session."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    name: Identifier
-    display_name: str | None = None
-    description: str | None = None
+    name: Identifier = Field(
+        description="Name of the session. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    description: str | None = Field(
+        default=None,
+        description="What the session is for, in your own words.",
+    )
 
 
 class AddressPoolAssignment(BaseModel):
+    """Gives some nodes their addresses from a range you state."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: Identifier
-    applies_to: NodeSelector
-    ipv4_pool: Ipv4Network | None = None
-    ipv6_pool: Ipv6Network | None = None
-    prefix_length: PositiveInteger | None = None
+    id: Identifier = Field(
+        description="Name of the assignment.",
+    )
+    applies_to: NodeSelector = Field(
+        description="Nodes that get an address.",
+    )
+    ipv4_pool: Ipv4Network | None = Field(
+        default=None,
+        description="IPv4 range to take addresses from. State this one, the IPv6 range or both.",
+    )
+    ipv6_pool: Ipv6Network | None = Field(
+        default=None,
+        description="IPv6 range to take addresses from.",
+    )
+    prefix_length: PositiveInteger | None = Field(
+        default=None,
+        description="Prefix length of each address. Loopback addresses need it.",
+    )
     allocation: (
         Literal["by_node_order", "by_attach_index", "by_plane_slot", "by_ground_index"] | None
-    ) = None
+    ) = Field(
+        default=None,
+        description=(
+            "Order in which nodes get addresses. Only `by_node_order` is supported, and it is what "
+            "you get without this field."
+        ),
+    )
 
     @model_validator(mode="after")
     def _has_pool(self) -> AddressPoolAssignment:
@@ -75,35 +106,69 @@ class AddressPoolAssignment(BaseModel):
 
 
 class Addressing(BaseModel):
+    """Address ranges you want nodes to use. NodalArc picks addresses for everything you leave
+    out."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    loopbacks: tuple[AddressPoolAssignment, ...] | None = None
-    point_to_point: tuple[AddressPoolAssignment, ...] | None = None
-    terrestrial_prefixes: tuple[AddressPoolAssignment, ...] | None = None
+    loopbacks: tuple[AddressPoolAssignment, ...] | None = Field(
+        default=None,
+        description="Ranges for the loopback addresses of nodes.",
+    )
+    point_to_point: tuple[AddressPoolAssignment, ...] | None = Field(
+        default=None,
+        description="Ranges for the two ends of links. Not supported yet.",
+    )
+    terrestrial_prefixes: tuple[AddressPoolAssignment, ...] | None = Field(
+        default=None,
+        description="Ranges for local networks on the ground. Not supported yet.",
+    )
 
 
 class MplsCapability(BaseModel):
+    """Turns on MPLS forwarding in a routing domain. Takes no settings: write `{}`."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class SegmentRoutingCapability(BaseModel):
+    """Turns on segment routing in a routing domain."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    data_plane: Literal["mpls"]
+    data_plane: Literal["mpls"] = Field(
+        description="How segments travel in packets. Only `mpls` exists.",
+    )
 
 
 class TrafficEngineeringCapability(BaseModel):
+    """Turns on traffic engineering information in a routing domain."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    data_planes: tuple[Literal["mpls"], ...] | None = None
+    data_planes: tuple[Literal["mpls"], ...] | None = Field(
+        default=None,
+        description="Data planes the information is for. Only `mpls` exists.",
+    )
 
 
 class RoutingCapabilities(BaseModel):
+    """What a routing domain does besides plain IP routing. Only IS-IS and OSPF take it."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    mpls: MplsCapability | None = None
-    segment_routing: SegmentRoutingCapability | None = None
-    traffic_engineering: TrafficEngineeringCapability | None = None
+    mpls: MplsCapability | None = Field(
+        default=None,
+        description="MPLS forwarding.",
+    )
+    segment_routing: SegmentRoutingCapability | None = Field(
+        default=None,
+        description="Segment routing.",
+    )
+    traffic_engineering: TrafficEngineeringCapability | None = Field(
+        default=None,
+        description="Traffic engineering information.",
+    )
 
 
 RoutingAreaId = Annotated[
@@ -113,13 +178,23 @@ RoutingAreaId = Annotated[
 
 
 class AreaMapping(BaseModel):
+    """Puts satellites or ground stations into one area."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    planes: Annotated[tuple[NonNegativeInteger, ...], Field(min_length=1)] | None = None
+    planes: Annotated[tuple[NonNegativeInteger, ...], Field(min_length=1)] | None = Field(
+        default=None,
+        description="Orbital planes whose satellites belong to the area. The first plane is 0.",
+    )
     ground_stations: (
         Literal["all"] | Annotated[tuple[Identifier, ...], Field(min_length=1)] | None
-    ) = None
-    area_id: RoutingAreaId
+    ) = Field(
+        default=None,
+        description="Ground stations that belong to the area, by name, or `all`.",
+    )
+    area_id: RoutingAreaId = Field(
+        description="Number of the area: `49.0001` for IS-IS, `0.0.0.0` for OSPF.",
+    )
 
     @model_validator(mode="after")
     def _targets_something(self) -> AreaMapping:
@@ -141,12 +216,28 @@ class AreaMapping(BaseModel):
 
 
 class AreaAssignment(BaseModel):
+    """How routers of a domain are divided into areas. OSPF works with one area only."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    strategy: Literal["flat", "per_plane", "stripe", "explicit"]
-    gs_area_id: RoutingAreaId | None = None
-    planes_per_stripe: PositiveInteger | None = None
-    assignments: tuple[AreaMapping, ...] | None = None
+    strategy: Literal["flat", "per_plane", "stripe", "explicit"] = Field(
+        description=(
+            "`flat` puts all routers in one area, `per_plane` makes one per orbital plane, "
+            "`stripe` one per group of planes. `explicit` uses the areas you list."
+        ),
+    )
+    gs_area_id: RoutingAreaId | None = Field(
+        default=None,
+        description="Area of ground stations. With `flat`, it is the area of every router.",
+    )
+    planes_per_stripe: PositiveInteger | None = Field(
+        default=None,
+        description="How many neighboring planes share an area. Only for `stripe`.",
+    )
+    assignments: tuple[AreaMapping, ...] | None = Field(
+        default=None,
+        description="Areas you list yourself. Only for `explicit`.",
+    )
 
     @model_validator(mode="after")
     def _variant_fields(self) -> AreaAssignment:
@@ -162,39 +253,83 @@ class AreaAssignment(BaseModel):
 
 
 class SpfThrottle(BaseModel):
-    """IETF SPF backoff values in milliseconds (IS-IS spf-delay-ietf; OSPF
-    maps init/short/long onto its throttle triple). The IS-IS-only holddown
-    and learning fields receive runtime defaults during resolution."""
+    """How long a router waits before it computes routes again after a change. Short waits react
+    faster, long ones save work while links change often."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    init_delay_ms: NonNegativeInteger = 50
-    short_delay_ms: NonNegativeInteger = 200
-    long_delay_ms: NonNegativeInteger = 1000
-    holddown_ms: NonNegativeInteger | None = None
-    time_to_learn_ms: NonNegativeInteger | None = None
+    init_delay_ms: NonNegativeInteger = Field(
+        default=50,
+        description="Wait after the first change.",
+    )
+    short_delay_ms: NonNegativeInteger = Field(
+        default=200,
+        description="Wait after further changes that follow soon.",
+    )
+    long_delay_ms: NonNegativeInteger = Field(
+        default=1000,
+        description="Wait while changes keep coming.",
+    )
+    holddown_ms: NonNegativeInteger | None = Field(
+        default=None,
+        description=(
+            "Quiet time after which the router starts again with the first wait. IS-IS only, 2000 "
+            "without it."
+        ),
+    )
+    time_to_learn_ms: NonNegativeInteger | None = Field(
+        default=None,
+        description="Time in which changes count as one event. IS-IS only, 500 without it.",
+    )
 
 
 class BfdConfig(BaseModel):
+    """BFD, which finds a dead neighbor faster than routing hellos do."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    enabled: StrictBoolean = False
-    detect_multiplier: PositiveInteger = 3
-    rx_interval_ms: PositiveInteger = 300
-    tx_interval_ms: PositiveInteger = 300
+    enabled: StrictBoolean = Field(
+        default=False,
+        description="Set it to true to use BFD in this domain.",
+    )
+    detect_multiplier: PositiveInteger = Field(
+        default=3,
+        description="How many packets in a row must be missing before the neighbor counts as dead.",
+    )
+    rx_interval_ms: PositiveInteger = Field(
+        default=300,
+        description="Shortest time between packets this router is ready to receive.",
+    )
+    tx_interval_ms: PositiveInteger = Field(
+        default=300,
+        description="Shortest time between packets this router sends.",
+    )
 
 
 class RoutingTimers(BaseModel):
-    """Per-domain IGP timer tuning. Protocol-neutral where the concept is
-    shared; the renderer maps values per protocol. An omitted field takes its
-    grammar default."""
+    """Timers of IS-IS or OSPF in one domain."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    hello_interval_s: PositiveInteger = 1
-    hold_interval_s: PositiveInteger = 3
-    spf: SpfThrottle = SpfThrottle()
-    bfd: BfdConfig = BfdConfig()
+    hello_interval_s: PositiveInteger = Field(
+        default=1,
+        description="Seconds between two hellos.",
+    )
+    hold_interval_s: PositiveInteger = Field(
+        default=3,
+        description=(
+            "Seconds without a hello after which a neighbor counts as gone. Longer than the hello "
+            "interval."
+        ),
+    )
+    spf: SpfThrottle = Field(
+        default=SpfThrottle(),
+        description="How long a router waits before it computes routes again.",
+    )
+    bfd: BfdConfig = Field(
+        default=BfdConfig(),
+        description="BFD settings.",
+    )
 
     @model_validator(mode="after")
     def _hold_exceeds_hello(self) -> RoutingTimers:
@@ -213,14 +348,32 @@ class RoutingTimers(BaseModel):
 
 
 class RoutingDomain(BaseModel):
+    """Routers that run one routing protocol together."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: Identifier
-    protocol: RoutingProtocol
-    capabilities: RoutingCapabilities | None = None
-    selectors: tuple[NodeSelector, ...] = Field(min_length=1)
-    area_assignment: AreaAssignment | None = None
-    timers: RoutingTimers | None = None
+    id: Identifier = Field(
+        description="Name of the domain.",
+    )
+    protocol: RoutingProtocol = Field(
+        description="`isis`, `ospf` or `static`. `bgp` is not supported yet.",
+    )
+    capabilities: RoutingCapabilities | None = Field(
+        default=None,
+        description="MPLS, segment routing and traffic engineering.",
+    )
+    selectors: tuple[NodeSelector, ...] = Field(
+        min_length=1,
+        description="Nodes of the domain. A node that matches any selector belongs to it.",
+    )
+    area_assignment: AreaAssignment | None = Field(
+        default=None,
+        description="How the routers are divided into areas. Only for IS-IS and OSPF.",
+    )
+    timers: RoutingTimers | None = Field(
+        default=None,
+        description="Protocol timers. Only for IS-IS and OSPF.",
+    )
 
     @model_validator(mode="after")
     def _protocol_specific_fields(self) -> RoutingDomain:
@@ -278,37 +431,79 @@ def _validate_protocol_area_id(protocol: str, area_id: str) -> None:
 
 
 class AggregateOf(BaseModel):
-    """Resolver-derived prefix set: the from-domain's
-    originated prefixes, per address family the boundary can install."""
+    """Announces the networks another domain's routers announce themselves."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    aggregate_of: Literal["originated"]
+    aggregate_of: Literal["originated"] = Field(
+        description="Only `originated` exists: the networks that routers of the `from` domain originate.",
+    )
 
 
 class ExportRule(BaseModel):
+    """Networks of one domain that another one gets routes to."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    from_: Identifier = Field(alias="from")
-    to: Identifier
-    prefixes: tuple[Ipv4Network | Ipv6Network, ...] | AggregateOf
-    export_node_loopbacks: StrictBoolean | None = None
-    install_via: Literal["peer_loopback"] | NonEmptyReference | None = None
+    from_: Identifier = Field(
+        alias="from",
+        description="Domain whose networks are announced.",
+    )
+    to: Identifier = Field(
+        description="Domain that gets the routes.",
+    )
+    prefixes: tuple[Ipv4Network | Ipv6Network, ...] | AggregateOf = Field(
+        description="Networks to announce: a list you write, or those the domain originates.",
+    )
+    export_node_loopbacks: StrictBoolean | None = Field(
+        default=None,
+        description=(
+            "Set it to true to announce the loopback address of every router in the `from` domain "
+            "as well."
+        ),
+    )
+    install_via: Literal["peer_loopback"] | NonEmptyReference | None = Field(
+        default=None,
+        description=(
+            "Next hop or interface of the routes. `peer_loopback`, also used without this field, is "
+            "the loopback of the router at the other end of the link."
+        ),
+    )
 
 
 class RoutingBoundary(BaseModel):
+    """Joins two routing domains across one link rule."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    over: Identifier
-    adapter: RoutingBoundaryAdapter
-    export: tuple[ExportRule, ...] = Field(min_length=1)
+    over: Identifier = Field(
+        description="Link rule whose links join the two domains.",
+    )
+    adapter: RoutingBoundaryAdapter = Field(
+        description=(
+            "`static_ip` joins them with static routes. `bgp` and `dtn_bundle` are not supported "
+            "yet."
+        ),
+    )
+    export: tuple[ExportRule, ...] = Field(
+        min_length=1,
+        description="What each domain announces to the other.",
+    )
 
 
 class Routing(BaseModel):
+    """Which routers run which protocol. Without it, every router runs IS-IS in one domain."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    domains: tuple[RoutingDomain, ...] = Field(min_length=1)
-    boundaries: tuple[RoutingBoundary, ...] | None = None
+    domains: tuple[RoutingDomain, ...] = Field(
+        min_length=1,
+        description="Routing domains of the session.",
+    )
+    boundaries: tuple[RoutingBoundary, ...] | None = Field(
+        default=None,
+        description="Where two domains meet.",
+    )
 
     @model_validator(mode="after")
     def _unique_domains(self) -> Routing:
@@ -319,18 +514,45 @@ class Routing(BaseModel):
 
 
 class CandidateLimits(BaseModel):
+    """Most pairs of nodes that link rules may produce. It protects you from a rule that selects
+    far more than you meant."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    max_pairs_per_rule: PositiveInteger
-    max_pairs_per_tick: PositiveInteger
+    max_pairs_per_rule: PositiveInteger = Field(
+        description="Most pairs one rule may produce.",
+    )
+    max_pairs_per_tick: PositiveInteger = Field(
+        description="Most pairs all rules together may produce.",
+    )
 
 
 class Simulation(BaseModel):
+    """How NodalArc works out the session's links."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    candidate_limits: CandidateLimits | None = None
-    ground_link_model: Literal["geometry_only", "terminal_physics"] = "terminal_physics"
-    acknowledge_geometry_only: StrictBoolean = False
+    candidate_limits: CandidateLimits | None = Field(
+        default=None,
+        description=(
+            "Most pairs of nodes that link rules may produce. A session with several segments and "
+            "a link rule needs it."
+        ),
+    )
+    ground_link_model: Literal["geometry_only", "terminal_physics"] = Field(
+        default="terminal_physics",
+        description=(
+            "`terminal_physics` applies every limit of a terminal. `geometry_only` ignores them "
+            "and asks only whether the satellite is in view, high enough."
+        ),
+    )
+    acknowledge_geometry_only: StrictBoolean = Field(
+        default=False,
+        description=(
+            "Set it to true when you choose `geometry_only`, to say you know that terminal limits "
+            "are ignored."
+        ),
+    )
 
     @model_validator(mode="after")
     def _geometry_only_is_explicit(self) -> Simulation:
@@ -345,33 +567,72 @@ class Simulation(BaseModel):
 
 
 class TimeConfig(BaseModel):
+    """When the session starts, and how its clock runs."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    start_time: AwareTimestamp
-    step_seconds: PositiveFiniteFloat
-    compression: PositiveFiniteFloat
+    start_time: AwareTimestamp = Field(
+        description="Date and time at which simulated time starts.",
+    )
+    step_seconds: PositiveFiniteFloat = Field(
+        description="Simulated seconds between two looks at the geometry.",
+    )
+    compression: PositiveFiniteFloat = Field(
+        description=(
+            "How fast simulated time runs when the session starts. 1 is real time, 10 is ten times "
+            "faster."
+        ),
+    )
 
 
 class Dispatch(BaseModel):
+    """How links get their delay."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    latency_authority: Literal["ome"]
-    max_latency_age_ticks: PositiveInteger
+    latency_authority: Literal["ome"] = Field(
+        description="Only `ome` exists: delays come from the computed geometry.",
+    )
+    max_latency_age_ticks: PositiveInteger = Field(
+        description="How many ticks old a computed delay may be when it is applied. 3 without this block.",
+    )
 
 
 class SegmentSessionConfig(BaseModel):
-    """Deployable catalog session."""
+    """A session: what is in it, what may link, how it routes and when it starts."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    session: SessionMeta
-    segments: tuple[Segment, ...] = Field(min_length=1)
-    link_rules: tuple[LinkRule, ...] | None = None
-    addressing: Addressing | None = None
-    routing: Routing | None = None
-    simulation: Simulation | None = None
-    time: TimeConfig
-    dispatch: Dispatch | None = None
+    session: SessionMeta = Field(
+        description="Name and description.",
+    )
+    segments: tuple[Segment, ...] = Field(
+        min_length=1,
+        description="Satellites and ground sites of the session.",
+    )
+    link_rules: tuple[LinkRule, ...] | None = Field(
+        default=None,
+        description="Which nodes may link to which.",
+    )
+    addressing: Addressing | None = Field(
+        default=None,
+        description="Address ranges you want nodes to use.",
+    )
+    routing: Routing | None = Field(
+        default=None,
+        description="Which routers run which protocol. Without it, every router runs IS-IS in one domain.",
+    )
+    simulation: Simulation | None = Field(
+        default=None,
+        description="How NodalArc works out the links.",
+    )
+    time: TimeConfig = Field(
+        description="When the session starts, and how its clock runs.",
+    )
+    dispatch: Dispatch | None = Field(
+        default=None,
+        description="How links get their delay.",
+    )
 
     @model_validator(mode="after")
     def _unique_ids(self) -> SegmentSessionConfig:

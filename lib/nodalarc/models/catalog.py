@@ -88,37 +88,78 @@ class _FrozenModel(BaseModel):
 
 
 class Body(_FrozenModel):
-    id: Identifier
-    display_name: str
-    gravitational_parameter_km3_s2: PositiveFiniteFloat
-    mean_radius_km: PositiveFiniteFloat
-    equatorial_radius_km: PositiveFiniteFloat
-    polar_radius_km: PositiveFiniteFloat
-    reference: Url
-    notes: str | None = None
+    """A planet or a moon."""
+
+    id: Identifier = Field(
+        description="Name of the body. The same as the file's name.",
+    )
+    display_name: str = Field(
+        description="Name the page shows.",
+    )
+    gravitational_parameter_km3_s2: PositiveFiniteFloat = Field(
+        description="How strongly the body attracts, in km³/s². It sets how fast satellites go around.",
+    )
+    mean_radius_km: PositiveFiniteFloat = Field(
+        description="Average radius. NodalArc uses it for how far a high site sees below its horizon.",
+    )
+    equatorial_radius_km: PositiveFiniteFloat = Field(
+        description="Radius at the equator. Orbit altitudes are counted from it.",
+    )
+    polar_radius_km: PositiveFiniteFloat = Field(
+        description="Radius at the poles. Both radii together give the shape that blocks links.",
+    )
+    reference: Url = Field(
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
 
 class DirectionalBandwidth(_FrozenModel):
-    transmit: PositiveFiniteFloat
-    receive: PositiveFiniteFloat
+    """How fast a terminal sends and receives, in Mbit/s."""
+
+    transmit: PositiveFiniteFloat = Field(
+        description="Rate at which the terminal sends.",
+    )
+    receive: PositiveFiniteFloat = Field(
+        description="Rate at which the terminal receives.",
+    )
 
 
 class RfSignal(_FrozenModel):
+    """Radio signal of a terminal. NodalArc keeps it as information and computes nothing from it."""
+
     model_config = ConfigDict(title="RF signal")
 
-    band: Identifier
-    frequency_hz: PositiveFiniteFloat
+    band: Identifier = Field(
+        description="Radio band, such as `ka` or `s`.",
+    )
+    frequency_hz: PositiveFiniteFloat = Field(
+        description="Carrier frequency, in hertz.",
+    )
 
 
 class OpticalSignal(_FrozenModel):
+    """Light a terminal uses. NodalArc keeps it as information and computes nothing from it."""
+
     model_config = ConfigDict(title="Optical signal")
 
-    wavelength_nm: PositiveFiniteFloat
+    wavelength_nm: PositiveFiniteFloat = Field(
+        description="Wavelength, in nanometres.",
+    )
 
 
 class AngleRange(_FrozenModel):
-    min: FiniteFloat
-    max: FiniteFloat
+    """A range of angles, in degrees."""
+
+    min: FiniteFloat = Field(
+        description="Smallest angle.",
+    )
+    max: FiniteFloat = Field(
+        description="Largest angle.",
+    )
 
     @model_validator(mode="after")
     def _ordered(self) -> AngleRange:
@@ -128,45 +169,112 @@ class AngleRange(_FrozenModel):
 
 
 class TerminalLimits(_FrozenModel):
-    azimuth_deg: AngleRange
-    elevation_deg: AngleRange
-    max_tracking_rate_deg_s: PositiveFiniteFloat
+    """Where a terminal can point, and how fast it can turn. NodalArc makes one angle of the two
+    ranges: a cone around the direction the terminal faces, or a band around the satellite's
+    horizontal for links between satellites."""
+
+    azimuth_deg: AngleRange = Field(
+        description=(
+            "How far the terminal turns sideways. The wider of the two ranges is that angle, "
+            "unless this one is a full circle."
+        ),
+    )
+    elevation_deg: AngleRange = Field(
+        description=(
+            "How far the terminal tilts up and down. With a full circle sideways, the lowest "
+            "angle decides."
+        ),
+    )
+    max_tracking_rate_deg_s: PositiveFiniteFloat = Field(
+        description="How fast the terminal can turn to follow a peer. Faster peers cannot be linked.",
+    )
 
 
 class LocalVerticalBoresight(_FrozenModel):
-    mode: Literal["local_vertical"]
+    """The terminal faces straight up from its site."""
+
+    mode: Literal["local_vertical"] = Field(
+        description="`local_vertical`: faces straight up.",
+    )
 
 
 class ConfiguredTopocentricBoresight(_FrozenModel):
-    mode: Literal["configured_topocentric"]
-    azimuth_deg: FiniteFloat
-    elevation_deg: FiniteFloat
+    """The terminal faces one direction you state."""
+
+    mode: Literal["configured_topocentric"] = Field(
+        description="`configured_topocentric`: faces one direction.",
+    )
+    azimuth_deg: FiniteFloat = Field(
+        description="Compass direction the terminal faces, in degrees from north through east.",
+    )
+    elevation_deg: FiniteFloat = Field(
+        description="Angle above the horizon at which the terminal faces, in degrees.",
+    )
 
 
 class SteerableEnvelopeBoresight(_FrozenModel):
-    mode: Literal["steerable_envelope"]
-    azimuth_deg: AngleRange
-    elevation_deg: AngleRange
+    """The terminal can face any direction inside a window of the sky."""
+
+    mode: Literal["steerable_envelope"] = Field(
+        description="`steerable_envelope`: faces anywhere inside a window.",
+    )
+    azimuth_deg: AngleRange = Field(
+        description="Compass directions of the window, in degrees from north through east.",
+    )
+    elevation_deg: AngleRange = Field(
+        description="Angles above the horizon of the window, in degrees.",
+    )
 
 
 Boresight = LocalVerticalBoresight | ConfiguredTopocentricBoresight | SteerableEnvelopeBoresight
 
 
 class NadirBoresight(_FrozenModel):
-    mode: Literal["nadir"]
+    """A satellite's terminal faces the ground of the body whose stations it serves."""
+
+    mode: Literal["nadir"] = Field(
+        description="`nadir`: faces the ground.",
+    )
 
 
 class Terminal(_FrozenModel):
-    id: Identifier
-    display_name: str
-    medium: TerminalMedium
-    signal: RfSignal | OpticalSignal
-    bandwidth_mbps: DirectionalBandwidth
-    tracking_capacity: PositiveInteger
-    max_range_km: PositiveFiniteFloat
-    limits: TerminalLimits
-    reference: Url
-    notes: str | None = None
+    """A radio or optical terminal, as a model that nodes can carry. It says what the hardware
+    can do."""
+
+    id: Identifier = Field(
+        description="Name of the terminal. The same as the file's name.",
+    )
+    display_name: str = Field(
+        description="Name the page shows.",
+    )
+    medium: TerminalMedium = Field(
+        description="Radio (`rf`) or `optical`. Only terminals of one medium link to each other.",
+    )
+    signal: RfSignal | OpticalSignal = Field(
+        description="Radio band and frequency, or wavelength.",
+    )
+    bandwidth_mbps: DirectionalBandwidth = Field(
+        description="How fast the terminal sends and receives. Link speed follows from it.",
+    )
+    tracking_capacity: PositiveInteger = Field(
+        description=(
+            "How many peers one terminal follows at once. NodalArc refuses a session that links a "
+            "terminal with more than 1."
+        ),
+    )
+    max_range_km: PositiveFiniteFloat = Field(
+        description="Farthest distance at which the terminal works.",
+    )
+    limits: TerminalLimits = Field(
+        description="Where the terminal can point, and how fast it can turn.",
+    )
+    reference: Url = Field(
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _signal_matches_medium(self) -> Terminal:
@@ -178,21 +286,37 @@ class Terminal(_FrozenModel):
 
 
 class OrbitElements(_FrozenModel):
-    semi_major_axis_km: PositiveFiniteFloat
-    eccentricity: Annotated[FiniteFloat, Field(ge=0, lt=1)]
+    """Size and shape of an orbit, as orbital elements."""
+
+    semi_major_axis_km: PositiveFiniteFloat = Field(
+        description="Half the longest diameter of the orbit.",
+    )
+    eccentricity: Annotated[FiniteFloat, Field(ge=0, lt=1)] = Field(
+        description="How stretched the orbit is. 0 is a circle.",
+    )
 
 
 class CircularShape(_FrozenModel):
+    """A circular orbit."""
+
     model_config = ConfigDict(title="Circular orbit")
 
-    altitude_km: PositiveFiniteFloat
+    altitude_km: PositiveFiniteFloat = Field(
+        description="Height above the equator's radius.",
+    )
 
 
 class PerigeeApogeeShape(_FrozenModel):
+    """An orbit given by its lowest and highest points."""
+
     model_config = ConfigDict(title="Elliptical orbit")
 
-    perigee_altitude_km: PositiveFiniteFloat
-    apogee_altitude_km: PositiveFiniteFloat
+    perigee_altitude_km: PositiveFiniteFloat = Field(
+        description="Height of the lowest point, above the equator's radius.",
+    )
+    apogee_altitude_km: PositiveFiniteFloat = Field(
+        description="Height of the highest point, above the equator's radius.",
+    )
 
     @model_validator(mode="after")
     def _ordered(self) -> PerigeeApogeeShape:
@@ -205,26 +329,67 @@ OrbitShape = CircularShape | PerigeeApogeeShape
 
 
 class OrbitOrientation(_FrozenModel):
-    inclination_deg: FiniteFloat
-    raan_deg: FiniteFloat
-    argument_of_perigee_deg: FiniteFloat
+    """How an orbit lies in space."""
+
+    inclination_deg: FiniteFloat = Field(
+        description="Tilt against the equator. 0 is over the equator, 90 is over the poles.",
+    )
+    raan_deg: FiniteFloat = Field(
+        description="Direction in which the orbit crosses the equator northward, in degrees.",
+    )
+    argument_of_perigee_deg: FiniteFloat = Field(
+        description="Where the lowest point lies along the orbit, in degrees from the northward crossing.",
+    )
 
 
 class OrbitPhase(_FrozenModel):
-    mean_anomaly_deg: FiniteFloat
+    """Where a satellite is on its orbit at the epoch."""
+
+    mean_anomaly_deg: FiniteFloat = Field(
+        description="Position along the orbit at the epoch, in degrees from the lowest point.",
+    )
 
 
 class Orbit(_FrozenModel):
-    id: Identifier
-    central_body: BodyRef
-    epoch: AwareTimestamp
-    elements: OrbitElements | None = None
-    shape: OrbitShape | None = None
-    orientation: OrbitOrientation
-    phase: OrbitPhase
-    propagator: Propagator
-    reference: Url
-    notes: str | None = None
+    """An orbit that satellites and constellations can use. State its size as `elements` or as
+    `shape`."""
+
+    id: Identifier = Field(
+        description="Name of the orbit. The same as the file's name.",
+    )
+    central_body: BodyRef = Field(
+        description="Body the orbit goes around.",
+    )
+    epoch: AwareTimestamp = Field(
+        description="Time at which the position on the orbit holds.",
+    )
+    elements: OrbitElements | None = Field(
+        default=None,
+        description="Size and shape as orbital elements. Leave it out when you state `shape`.",
+    )
+    shape: OrbitShape | None = Field(
+        default=None,
+        description="Size and shape as altitudes. Leave it out when you state `elements`.",
+    )
+    orientation: OrbitOrientation = Field(
+        description="How the orbit lies in space.",
+    )
+    phase: OrbitPhase = Field(
+        description="Where the satellite is on the orbit at the epoch.",
+    )
+    propagator: Propagator = Field(
+        description=(
+            "How NodalArc moves the satellite. `two_body` keeps the orbit fixed, "
+            "`j2_mean_elements` turns it as a flattened body does. `crtbp` is not supported yet."
+        ),
+    )
+    reference: Url = Field(
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _exactly_one_form(self) -> Orbit:
@@ -234,20 +399,34 @@ class Orbit(_FrozenModel):
 
 
 class Payload(_FrozenModel):
-    """A carried compute environment: what it is and what it runs.
+    """A computer a node carries, such as a DTN host. It says what the computer is and what it
+    runs."""
 
-    A payload declares no Ethernet ports, no terminal mounts, and no payload
-    mounts, so payload composition cannot recurse. Where it attaches is its
-    mount's decision.
-    """
-
-    id: Identifier
-    display_name: str | None = None
-    forwarding: Literal["routed", "host"]
-    profile: ProfileRef
-    tags: tuple[Identifier, ...] | None = None
-    reference: Url | None = None
-    notes: str | None = None
+    id: Identifier = Field(
+        description="Name of the payload. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    forwarding: Literal["routed", "host"] = Field(
+        description="`routed` forwards packets between networks. `host` only sends and receives its own.",
+    )
+    profile: ProfileRef = Field(
+        description="Software the payload runs.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
 
 LinuxCapability = Literal[
@@ -302,26 +481,58 @@ def _validate_mount_conflicts(paths: list[str], *, owner: str) -> None:
 
 
 class ProfileVolume(_FrozenModel):
-    name: Identifier
-    kind: Literal["ephemeral"]
-    medium: Literal["memory", "node"]
-    size_mi: PositiveInteger
+    """Storage a container can write to. It is empty when the pod starts and gone when the pod
+    ends."""
+
+    name: Identifier = Field(
+        description="Name that mounts refer to.",
+    )
+    kind: Literal["ephemeral"] = Field(
+        description="Only `ephemeral` exists: storage that lasts as long as the pod.",
+    )
+    medium: Literal["memory", "node"] = Field(
+        description="Where the data lives: in `memory`, or on the disk of the server (`node`).",
+    )
+    size_mi: PositiveInteger = Field(
+        description="Most data it holds, in MiB.",
+    )
 
 
 class ProfileMount(_FrozenModel):
-    volume: Identifier
-    path: MountPath
-    read_only: StrictBoolean = False
+    """Puts a volume into a container."""
+
+    volume: Identifier = Field(
+        description="Name of the volume.",
+    )
+    path: MountPath = Field(
+        description="Directory in the container where the volume appears.",
+    )
+    read_only: StrictBoolean = Field(
+        default=False,
+        description="Set it to true when the container must not write there.",
+    )
 
 
 class ProfileResourceAmounts(_FrozenModel):
-    cpu_m: PositiveInteger
-    memory_mi: PositiveInteger
+    """An amount of processor time and memory."""
+
+    cpu_m: PositiveInteger = Field(
+        description="Processor time, in thousandths of a core. 500 is half a core.",
+    )
+    memory_mi: PositiveInteger = Field(
+        description="Memory, in MiB.",
+    )
 
 
 class ProfileResources(_FrozenModel):
-    requests: ProfileResourceAmounts
-    limits: ProfileResourceAmounts
+    """Processor time and memory a container gets."""
+
+    requests: ProfileResourceAmounts = Field(
+        description="What is set aside for the container. Kubernetes places pods by it.",
+    )
+    limits: ProfileResourceAmounts = Field(
+        description="Most the container may use. It is not below the request.",
+    )
 
     @model_validator(mode="after")
     def _limits_cover_requests(self) -> ProfileResources:
@@ -333,21 +544,39 @@ class ProfileResources(_FrozenModel):
 
 
 class EnvValueFrom(_FrozenModel):
-    """One resolved fact: the address of the single node carrying the tag."""
+    """An address of one node of the session. Exactly one node may carry the tag."""
 
-    tag: Identifier
-    interface: Identifier
-    family: AddressFamily
+    tag: Identifier = Field(
+        description="Tag that this one node carries.",
+    )
+    interface: Identifier = Field(
+        description="Interface of that node whose address you want.",
+    )
+    family: AddressFamily = Field(
+        description="`ipv4` or `ipv6`.",
+    )
 
 
 class LiteralEnvEntry(_FrozenModel):
-    name: EnvName
-    value: str
+    """An environment variable with a value you write."""
+
+    name: EnvName = Field(
+        description="Name of the variable.",
+    )
+    value: str = Field(
+        description="Value of the variable.",
+    )
 
 
 class ResolvedEnvEntry(_FrozenModel):
-    name: EnvName
-    value_from: EnvValueFrom
+    """An environment variable that holds an address of a node in the session."""
+
+    name: EnvName = Field(
+        description="Name of the variable.",
+    )
+    value_from: EnvValueFrom = Field(
+        description="Node and interface whose address becomes the value.",
+    )
 
 
 EnvEntry = LiteralEnvEntry | ResolvedEnvEntry
@@ -360,13 +589,25 @@ def _validate_env_names(entries: tuple[EnvEntry, ...], *, owner: str) -> None:
 
 
 class SshTerminalSurface(_FrozenModel):
-    surface: Literal["ssh"]
-    authorized_keys_path: MountPath
+    """Browser terminals reach the node through SSH. The image runs its own SSH server."""
+
+    surface: Literal["ssh"] = Field(
+        description="`ssh`: connect to the SSH server of the image.",
+    )
+    authorized_keys_path: MountPath = Field(
+        description="Directory where NodalArc puts the public key of the session, as `authorized_keys`.",
+    )
 
 
 class ExecTerminalSurface(_FrozenModel):
-    surface: Literal["exec"]
-    command: tuple[str, ...]
+    """Browser terminals start a command in the node's container."""
+
+    surface: Literal["exec"] = Field(
+        description="`exec`: start a command in the container.",
+    )
+    command: tuple[str, ...] = Field(
+        description="Command to start, such as a shell.",
+    )
 
     @model_validator(mode="after")
     def _argv_rules(self) -> ExecTerminalSurface:
@@ -378,9 +619,20 @@ ProfileTerminal = SshTerminalSurface | ExecTerminalSurface
 
 
 class ProfileReadiness(_FrozenModel):
-    argv: tuple[str, ...]
-    timeout_seconds: PositiveInteger
-    period_seconds: PositiveInteger
+    """How NodalArc learns that a node works."""
+
+    argv: tuple[str, ...] = Field(
+        description=(
+            "Command that NodalArc runs in the container. The node is ready once the command "
+            "succeeds."
+        ),
+    )
+    timeout_seconds: PositiveInteger = Field(
+        description="Longest one try may take.",
+    )
+    period_seconds: PositiveInteger = Field(
+        description="Time between two tries.",
+    )
 
     @model_validator(mode="after")
     def _argv_rules(self) -> ProfileReadiness:
@@ -389,16 +641,45 @@ class ProfileReadiness(_FrozenModel):
 
 
 class ProfileSidecar(_FrozenModel):
-    name: Identifier
-    registry: RegistryHost | None = None
-    image: PinnedImage
-    command: tuple[str, ...] | None = None
-    args: tuple[str, ...] | None = None
-    env: tuple[EnvEntry, ...] = ()
-    capabilities: tuple[LinuxCapability, ...] = ()
-    root_filesystem: RootFilesystem = "read_only"
-    resources: ProfileResources
-    mounts: tuple[ProfileMount, ...] = ()
+    """Another container in the node's pod, beside the main one."""
+
+    name: Identifier = Field(
+        description="Name of the container.",
+    )
+    registry: RegistryHost | None = Field(
+        default=None,
+        description="Registry that holds the image. Without it, the profile's own registry is used.",
+    )
+    image: PinnedImage = Field(
+        description="Image, pinned by its digest.",
+    )
+    command: tuple[str, ...] | None = Field(
+        default=None,
+        description="Replaces the image's own start command.",
+    )
+    args: tuple[str, ...] | None = Field(
+        default=None,
+        description="Arguments for the start command.",
+    )
+    env: tuple[EnvEntry, ...] = Field(
+        default=(),
+        description="Environment variables of the container.",
+    )
+    capabilities: tuple[LinuxCapability, ...] = Field(
+        default=(),
+        description="Linux capabilities the container needs. All others are removed.",
+    )
+    root_filesystem: RootFilesystem = Field(
+        default="read_only",
+        description="`read_only`, or `ephemeral_writable` when the software must write to its own files.",
+    )
+    resources: ProfileResources = Field(
+        description="Processor time and memory of the container.",
+    )
+    mounts: tuple[ProfileMount, ...] = Field(
+        default=(),
+        description="Volumes the container uses.",
+    )
 
     @model_validator(mode="after")
     def _sidecar_rules(self) -> ProfileSidecar:
@@ -415,25 +696,83 @@ class ProfileSidecar(_FrozenModel):
 
 
 class Profile(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    adapter: Identifier | None = None
-    registry: RegistryHost
-    image: PinnedImage
-    command: tuple[str, ...] | None = None
-    args: tuple[str, ...] | None = None
-    env: tuple[EnvEntry, ...] = ()
-    capabilities: tuple[LinuxCapability, ...] = ()
-    root_filesystem: RootFilesystem = "read_only"
-    config_mount: MountPath | None = None
-    volumes: tuple[ProfileVolume, ...] = ()
-    mounts: tuple[ProfileMount, ...] = ()
-    resources: ProfileResources
-    readiness: ProfileReadiness | None = None
-    terminal: ProfileTerminal | None = None
-    sidecars: tuple[ProfileSidecar, ...] = ()
-    reference: Url | None = None
-    notes: str | None = None
+    """Everything a node runs: its image, its settings and its limits."""
+
+    id: Identifier = Field(
+        description="Name of the profile. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    adapter: Identifier | None = Field(
+        default=None,
+        description=(
+            "Module that writes the node's configuration for this image, such as `frr`. Without "
+            "it, NodalArc writes none."
+        ),
+    )
+    registry: RegistryHost = Field(
+        description="Registry that holds the image.",
+    )
+    image: PinnedImage = Field(
+        description="Image, pinned by its digest.",
+    )
+    command: tuple[str, ...] | None = Field(
+        default=None,
+        description="Replaces the image's own start command.",
+    )
+    args: tuple[str, ...] | None = Field(
+        default=None,
+        description="Arguments for the start command.",
+    )
+    env: tuple[EnvEntry, ...] = Field(
+        default=(),
+        description="Environment variables of the container.",
+    )
+    capabilities: tuple[LinuxCapability, ...] = Field(
+        default=(),
+        description="Linux capabilities the container needs. All others are removed.",
+    )
+    root_filesystem: RootFilesystem = Field(
+        default="read_only",
+        description="`read_only`, or `ephemeral_writable` when the software must write to its own files.",
+    )
+    config_mount: MountPath | None = Field(
+        default=None,
+        description="Directory where the files the adapter writes appear. It needs an adapter.",
+    )
+    volumes: tuple[ProfileVolume, ...] = Field(
+        default=(),
+        description="Storage the containers can write to.",
+    )
+    mounts: tuple[ProfileMount, ...] = Field(
+        default=(),
+        description="Volumes the main container uses.",
+    )
+    resources: ProfileResources = Field(
+        description="Processor time and memory of the main container.",
+    )
+    readiness: ProfileReadiness | None = Field(
+        default=None,
+        description="How NodalArc learns that the node works.",
+    )
+    terminal: ProfileTerminal | None = Field(
+        default=None,
+        description="How a browser terminal reaches the node. Without it, the node has none.",
+    )
+    sidecars: tuple[ProfileSidecar, ...] = Field(
+        default=(),
+        description="Further containers in the same pod.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _profile_rules(self) -> Profile:
@@ -475,44 +814,126 @@ class Profile(_FrozenModel):
 
 
 class EthernetPort(_FrozenModel):
-    id: SegmentId
-    tags: tuple[Identifier, ...] | None = None
+    """A local network of a site or of a node. NodalArc picks its addresses."""
+
+    id: SegmentId = Field(
+        description="Name of the network. On a node, its interface has this name too.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
 
 
 class TerminalMount(_FrozenModel):
-    id: Identifier
-    role: MountRole
-    terminal: TerminalRef
-    count: PositiveInteger
-    boresight: NadirBoresight | None = None
-    tags: tuple[Identifier, ...] | None = None
+    """Terminals of one kind on a node."""
+
+    id: Identifier = Field(
+        description="Name of the mount.",
+    )
+    role: MountRole = Field(
+        description=(
+            "What the terminals are for: `access` between ground and space, `isl` inside a "
+            "constellation, `crosslink` between constellations, `backbone` between relay tiers."
+        ),
+    )
+    terminal: TerminalRef = Field(
+        description="Terminal model that is mounted.",
+    )
+    count: PositiveInteger = Field(
+        description="How many of them the node carries. Each one gets an interface of its own.",
+    )
+    boresight: NadirBoresight | None = Field(
+        default=None,
+        description=(
+            "Direction the terminals face. Only `access` terminals of a satellite state it; on the "
+            "ground, the site does."
+        ),
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
 
 
 class PayloadMount(_FrozenModel):
-    id: Identifier
-    payload: PayloadRef
-    profile: ProfileRef | None = None
-    count: PositiveInteger
+    """A payload on a node. It becomes a pod of its own, on a local network of the node."""
+
+    id: Identifier = Field(
+        description="Name of the mount.",
+    )
+    payload: PayloadRef = Field(
+        description="Payload that is mounted.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software to run here in place of the payload's own.",
+    )
+    count: PositiveInteger = Field(
+        description="How many copies the node carries.",
+    )
     # The Ethernet port of the mounting node whose segment the mounted
     # environment joins; also the mounted environment's interface name.
-    attach: SegmentId
-    tags: tuple[Identifier, ...] | None = None
+    attach: SegmentId = Field(
+        description="Local network of the node that the payload joins.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description=(
+            "Labels that selectors and environment variables can refer to. The payload's node "
+            "carries them."
+        ),
+    )
 
 
 class Node(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    forwarding: ForwardingClass
-    profile: ProfileRef | None = None
-    ethernet: tuple[EthernetPort, ...]
-    terminals: tuple[TerminalMount, ...]
-    payloads: tuple[PayloadMount, ...]
+    """A model of a satellite, a ground station or a host. It has no place and no addresses; a
+    site, a constellation or a space node set gives it both."""
+
+    id: Identifier = Field(
+        description="Name of the node model. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    forwarding: ForwardingClass = Field(
+        description=(
+            "`routed` forwards packets between networks. `host` only sends and receives its own. "
+            "`bridge` and `control_only` are not supported yet."
+        ),
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software the node runs, unless its segment or its own entry states another.",
+    )
+    ethernet: tuple[EthernetPort, ...] = Field(
+        description="Local networks the node carries.",
+    )
+    terminals: tuple[TerminalMount, ...] = Field(
+        description="Terminals the node carries.",
+    )
+    payloads: tuple[PayloadMount, ...] = Field(
+        description="Payloads the node carries.",
+    )
     # Symbolic routing-injection intent for the segments this node carries:
     # entries name the node's own declared Ethernet ports, or `default`.
-    originated_prefixes: OriginatedPrefixes | None = None
-    tags: tuple[Identifier, ...] | None = None
-    reference: Url | None = None
-    notes: str | None = None
+    originated_prefixes: OriginatedPrefixes | None = Field(
+        default=None,
+        description="Networks of the node that its router announces.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _unique_component_ids(self) -> Node:
@@ -560,85 +981,237 @@ class Node(_FrozenModel):
 
 
 class VerificationMetadata(_FrozenModel):
-    source: str
-    filing: str | None = None
-    reference: Url | None = None
-    confidence: Identifier | None = None
-    notes: str | None = None
+    """How the facts of a site were checked. NodalArc keeps it as information."""
+
+    source: str = Field(
+        description="Who or what states the facts.",
+    )
+    filing: str | None = Field(
+        default=None,
+        description="Number of the filing or licence.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    confidence: Identifier | None = Field(
+        default=None,
+        description="How sure the facts are, in a word of your own.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
 
 class BodyFixedFrame(_FrozenModel):
-    body: BodyRef
+    """Ties a site to the ground of a body."""
+
+    body: BodyRef = Field(
+        description="Body the site stands on.",
+    )
 
 
 class BodyFixedFrameWrapper(_FrozenModel):
-    body_fixed: BodyFixedFrame
+    """A site that stands on a body and turns with it."""
+
+    body_fixed: BodyFixedFrame = Field(
+        description="Body the site stands on.",
+    )
 
 
 class EphemerisAnchorFrame(_FrozenModel):
-    frame: Identifier
+    """Ties a site to a moving point."""
+
+    frame: Identifier = Field(
+        description="Name of the point.",
+    )
 
 
 class EphemerisAnchorFrameWrapper(_FrozenModel):
-    ephemeris_anchor: EphemerisAnchorFrame
+    """A site that moves with a point in space. Not supported yet."""
+
+    ephemeris_anchor: EphemerisAnchorFrame = Field(
+        description="Point the site moves with.",
+    )
 
 
 class SiteLocation(_FrozenModel):
-    lat_deg: Annotated[FiniteFloat, Field(ge=-90, le=90)]
-    lon_deg: Annotated[FiniteFloat, Field(ge=-180, le=180)]
-    alt_m: FiniteFloat
+    """Where a site stands on its body."""
+
+    lat_deg: Annotated[FiniteFloat, Field(ge=-90, le=90)] = Field(
+        description="Latitude, in degrees. North is positive.",
+    )
+    lon_deg: Annotated[FiniteFloat, Field(ge=-180, le=180)] = Field(
+        description="Longitude, in degrees. East is positive.",
+    )
+    alt_m: FiniteFloat = Field(
+        description="Height above the body's ellipsoid, in metres.",
+    )
 
 
 class PayloadInstallation(_FrozenModel):
-    installed_count: PositiveInteger
-    tags: tuple[Identifier, ...] | None = None
+    """How many copies of a payload a site installs."""
+
+    installed_count: PositiveInteger = Field(
+        description="Number of copies, at most as many as the node model mounts.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description=(
+            "Labels that selectors and environment variables can refer to. The payload's node "
+            "carries them."
+        ),
+    )
 
 
 class TerminalCapabilities(_FrozenModel):
-    bandwidth_mbps: DirectionalBandwidth | None = None
-    tracking_capacity: PositiveInteger | None = None
-    max_range_km: PositiveFiniteFloat | None = None
-    limits: TerminalLimits | None = None
-    boresight: Boresight | None = None
+    """What the terminals can do at this site, where it is less than their model states."""
+
+    bandwidth_mbps: DirectionalBandwidth | None = Field(
+        default=None,
+        description="Lower rates than the model's.",
+    )
+    tracking_capacity: PositiveInteger | None = Field(
+        default=None,
+        description="Fewer peers at once than the model's.",
+    )
+    max_range_km: PositiveFiniteFloat | None = Field(
+        default=None,
+        description="Shorter range than the model's.",
+    )
+    limits: TerminalLimits | None = Field(
+        default=None,
+        description="Narrower pointing or slower turning than the model's.",
+    )
+    boresight: Boresight | None = Field(
+        default=None,
+        description=(
+            "Direction the terminals face at this site. Every `access` terminal on the ground "
+            "needs one."
+        ),
+    )
 
 
 class TerminalInstallation(_FrozenModel):
-    installed_count: PositiveInteger
-    capabilities: TerminalCapabilities | None = None
-    tags: tuple[Identifier, ...] | None = None
+    """Terminals of one mount that a site installs."""
+
+    installed_count: PositiveInteger = Field(
+        description="Number of terminals, at most as many as the node model mounts.",
+    )
+    capabilities: TerminalCapabilities | None = Field(
+        default=None,
+        description="What the terminals can do here, where it is less than their model states.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
 
 
 class SiteNode(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    node: NodeRef
-    profile: ProfileRef | None = None
-    terminals: dict[Identifier, TerminalInstallation]
-    payloads: dict[Identifier, PayloadInstallation]
+    """A node installed at a site."""
+
+    id: Identifier = Field(
+        description="Name of the node at this site.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    node: NodeRef = Field(
+        description="Node model that is installed.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software this node runs, in place of its model's or its segment's.",
+    )
+    terminals: dict[Identifier, TerminalInstallation] = Field(
+        description=(
+            "Terminals installed here, by the name of their mount. A mount you leave out is not "
+            "installed."
+        ),
+    )
+    payloads: dict[Identifier, PayloadInstallation] = Field(
+        description="Payloads installed here, by the name of their mount.",
+    )
     # Binds each Ethernet port the referenced node definition declares to
     # one declared site segment, port id to segment id.
-    interfaces: dict[SegmentId, SegmentId]
-    originated_prefixes: OriginatedPrefixes | None = None
-    tenant_id: Identifier | None = None
-    service_priority: PositiveInteger | None = None
-    scheduling: GroundScheduling | None = None
-    tags: tuple[Identifier, ...] | None = None
+    interfaces: dict[SegmentId, SegmentId] = Field(
+        description=(
+            "Which local network of the site each Ethernet port joins. Every port of the model "
+            "needs one."
+        ),
+    )
+    originated_prefixes: OriginatedPrefixes | None = Field(
+        default=None,
+        description="Networks of the site that this router announces.",
+    )
+    tenant_id: Identifier | None = Field(
+        default=None,
+        description=(
+            "Group the station belongs to when stations compete for satellites. Without it, the "
+            "group is `default`."
+        ),
+    )
+    service_priority: PositiveInteger | None = Field(
+        default=None,
+        description=(
+            "Rank of the station when stations compete for a satellite. A lower number goes first, "
+            "and 10 is the usual one."
+        ),
+    )
+    scheduling: GroundScheduling | None = Field(
+        default=None,
+        description=(
+            "How this station picks and changes satellites. It overrides its segment's settings "
+            "field by field."
+        ),
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors and environment variables can refer to.",
+    )
 
 
 SiteFrame = BodyFixedFrameWrapper | LagrangeFrame | EphemerisAnchorFrameWrapper
 
 
 class Site(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    verified: VerificationMetadata | None = None
+    """A place on the ground, its local networks and the nodes installed there."""
+
+    id: Identifier = Field(
+        description="Name of the site. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    verified: VerificationMetadata | None = Field(
+        default=None,
+        description="How the facts of the site were checked.",
+    )
     # The network segments the site provides, through the same production a
     # node uses for the segments it carries. Subnets are resolver-allocated.
-    ethernet: tuple[EthernetPort, ...] = Field(min_length=1)
-    tags: tuple[Identifier, ...] | None = None
-    nodes: tuple[SiteNode, ...] = Field(min_length=1)
-    frame: SiteFrame
-    location: SiteLocation | None = None
+    ethernet: tuple[EthernetPort, ...] = Field(
+        min_length=1,
+        description="Local networks of the site.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All nodes of the site carry them.",
+    )
+    nodes: tuple[SiteNode, ...] = Field(
+        min_length=1,
+        description="Nodes installed at the site.",
+    )
+    frame: SiteFrame = Field(
+        description="Body the site stands on.",
+    )
+    location: SiteLocation | None = Field(
+        default=None,
+        description="Where the site stands on its body.",
+    )
 
     @model_validator(mode="after")
     def _location_matches_frame(self) -> Site:
@@ -668,12 +1241,31 @@ class Site(_FrozenModel):
 
 
 class SiteSet(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    sites: tuple[SiteRef, ...] = Field(min_length=1)
-    tags: tuple[Identifier, ...] | None = None
-    reference: Url | None = None
-    notes: str | None = None
+    """Sites that a session uses together."""
+
+    id: Identifier = Field(
+        description="Name of the site set. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    sites: tuple[SiteRef, ...] = Field(
+        min_length=1,
+        description="Sites of the set. Each appears once.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _unique_sites(self) -> SiteSet:
@@ -683,20 +1275,57 @@ class SiteSet(_FrozenModel):
 
 
 class PlaneParams(_FrozenModel):
-    count: PositiveInteger
-    raan_spacing_deg: NonNegativeFiniteFloat
+    """Orbital planes of a constellation."""
+
+    count: PositiveInteger = Field(
+        description="Number of planes.",
+    )
+    raan_spacing_deg: NonNegativeFiniteFloat = Field(
+        description="Angle between one plane and the next, around the body's axis.",
+    )
 
 
 class Phasing(_FrozenModel):
-    mode: PhasingMode
-    phase_offset_deg: FiniteFloat | None = None
+    """How satellites are spread along their planes. Within a plane they are always evenly
+    spaced."""
+
+    mode: PhasingMode = Field(
+        description=(
+            "`evenly_spaced_mean_anomaly` is for a single plane, `walker_delta` and `walker_star` "
+            "are for several. The plane spacing you state decides where the planes lie."
+        ),
+    )
+    phase_offset_deg: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "How far each plane's satellites are ahead of the plane before, in degrees along the "
+            "orbit. Constellations with several planes need it."
+        ),
+    )
 
 
 class NodeTagRule(_FrozenModel):
-    tag: Identifier
-    planes: tuple[NonNegativeInteger, ...] | None = None
-    slots: tuple[NonNegativeInteger, ...] | None = None
-    node_ids: tuple[Identifier, ...] | None = None
+    """Gives a tag to some satellites of a constellation. Without a plane, a slot or a name, all
+    of them get it. With planes and slots together, both must match."""
+
+    tag: Identifier = Field(
+        description="Tag to give.",
+    )
+    planes: tuple[NonNegativeInteger, ...] | None = Field(
+        default=None,
+        description="Orbital planes whose satellites get it. The first plane is 0.",
+    )
+    slots: tuple[NonNegativeInteger, ...] | None = Field(
+        default=None,
+        description="Positions in a plane whose satellites get it. The first position is 0.",
+    )
+    node_ids: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description=(
+            "Satellites that get it, by name, such as `sat-p00s03`. State no planes or slots "
+            "beside it."
+        ),
+    )
 
     @model_validator(mode="after")
     def _valid_rule(self) -> NodeTagRule:
@@ -718,17 +1347,45 @@ class NodeTagRule(_FrozenModel):
 
 
 class Constellation(_FrozenModel):
-    id: Identifier
-    display_name: str | None = None
-    node: NodeRef
-    orbit: OrbitRef
-    planes: PlaneParams
-    slots_per_plane: PositiveInteger
-    phasing: Phasing
-    node_tags: tuple[NodeTagRule, ...]
-    tags: tuple[Identifier, ...] | None = None
-    reference: Url | None = None
-    notes: str | None = None
+    """Many satellites of one model on evenly arranged orbits."""
+
+    id: Identifier = Field(
+        description="Name of the constellation. The same as the file's name.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Name the page shows.",
+    )
+    node: NodeRef = Field(
+        description="Node model of every satellite.",
+    )
+    orbit: OrbitRef = Field(
+        description="Orbit of the first satellite. The others are placed from it.",
+    )
+    planes: PlaneParams = Field(
+        description="How many orbital planes there are, and how far apart.",
+    )
+    slots_per_plane: PositiveInteger = Field(
+        description="Number of satellites in each plane.",
+    )
+    phasing: Phasing = Field(
+        description="How satellites are spread along their planes.",
+    )
+    node_tags: tuple[NodeTagRule, ...] = Field(
+        description="Tags for some or all satellites.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors can refer to. All satellites carry them.",
+    )
+    reference: Url | None = Field(
+        default=None,
+        description="Web address where the figures come from.",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Anything other users of this object should know.",
+    )
 
     @model_validator(mode="after")
     def _phasing_matches_population(self) -> Constellation:
@@ -781,16 +1438,36 @@ class Constellation(_FrozenModel):
 
 
 class StateVector(_FrozenModel):
-    epoch: AwareTimestamp
-    frame: Identifier
-    position_km: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
-    velocity_km_s: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    """Position and speed of a satellite at one moment. Not supported yet."""
+
+    epoch: AwareTimestamp = Field(
+        description="Moment at which position and speed hold.",
+    )
+    frame: Identifier = Field(
+        description="Coordinate frame of the numbers.",
+    )
+    position_km: tuple[FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="Position as x, y and z.",
+    )
+    velocity_km_s: tuple[FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="Speed as x, y and z.",
+    )
 
 
 class Sgp4TlePlacement(_FrozenModel):
-    central_body: BodyRef
-    line_1: str = Field(min_length=1)
-    line_2: str = Field(min_length=1)
+    """A real satellite's published orbit data. Works for satellites of Earth."""
+
+    central_body: BodyRef = Field(
+        description="Body the satellite goes around. It is Earth.",
+    )
+    line_1: str = Field(
+        min_length=1,
+        description="First line of the two-line element set.",
+    )
+    line_2: str = Field(
+        min_length=1,
+        description="Second line of the two-line element set.",
+    )
 
     @model_validator(mode="after")
     def _valid_pair(self) -> Sgp4TlePlacement:
@@ -799,14 +1476,38 @@ class Sgp4TlePlacement(_FrozenModel):
 
 
 class SpaceNode(_FrozenModel):
-    id: Identifier
-    node: NodeRef
-    profile: ProfileRef | None = None
-    orbit: OrbitRef | None = None
-    sgp4_tle: Sgp4TlePlacement | None = None
-    state_vector: StateVector | None = None
-    tags: tuple[Identifier, ...] | None = None
-    clock: SegmentClock | None = None
+    """One satellite. State its path as an orbit or as published orbit data."""
+
+    id: Identifier = Field(
+        description="Name of the satellite in its set.",
+    )
+    node: NodeRef = Field(
+        description="Node model of the satellite.",
+    )
+    profile: ProfileRef | None = Field(
+        default=None,
+        description="Software this satellite runs, in place of its model's or its segment's.",
+    )
+    orbit: OrbitRef | None = Field(
+        default=None,
+        description="Orbit the satellite flies.",
+    )
+    sgp4_tle: Sgp4TlePlacement | None = Field(
+        default=None,
+        description="Published orbit data of a real satellite.",
+    )
+    state_vector: StateVector | None = Field(
+        default=None,
+        description="Position and speed at one moment. Not supported yet.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels that selectors and environment variables can refer to.",
+    )
+    clock: SegmentClock | None = Field(
+        default=None,
+        description="Clock of this satellite, in place of its segment's.",
+    )
 
     @model_validator(mode="after")
     def _placement(self) -> SpaceNode:
@@ -817,9 +1518,19 @@ class SpaceNode(_FrozenModel):
 
 
 class SpaceNodeSet(_FrozenModel):
-    id: Identifier
-    nodes: tuple[SpaceNode, ...] = Field(min_length=1)
-    tags: tuple[Identifier, ...] | None = None
+    """Satellites you place one by one."""
+
+    id: Identifier = Field(
+        description="Name of the set. The same as the file's name.",
+    )
+    nodes: tuple[SpaceNode, ...] = Field(
+        min_length=1,
+        description="Satellites of the set.",
+    )
+    tags: tuple[Identifier, ...] | None = Field(
+        default=None,
+        description="Labels for people who browse the catalog. A session cannot select by them.",
+    )
 
     @model_validator(mode="after")
     def _unique_node_ids(self) -> SpaceNodeSet:
@@ -834,40 +1545,80 @@ class _CatalogDocumentRoot(BaseModel):
 
 
 class BodyDocument(_CatalogDocumentRoot):
-    body: Body
+    """A catalog file with one body."""
+
+    body: Body = Field(
+        description="A planet or a moon.",
+    )
 
 
 class TerminalDocument(_CatalogDocumentRoot):
-    terminal: Terminal
+    """A catalog file with one terminal."""
+
+    terminal: Terminal = Field(
+        description="A radio or optical terminal that nodes can carry.",
+    )
 
 
 class PayloadDocument(_CatalogDocumentRoot):
-    payload: Payload
+    """A catalog file with one payload."""
+
+    payload: Payload = Field(
+        description="A computer a node carries, such as a DTN host.",
+    )
 
 
 class ProfileDocument(_CatalogDocumentRoot):
-    profile: Profile
+    """A catalog file with one profile."""
+
+    profile: Profile = Field(
+        description="Everything a node runs.",
+    )
 
 
 class OrbitDocument(_CatalogDocumentRoot):
-    orbit: Orbit
+    """A catalog file with one orbit."""
+
+    orbit: Orbit = Field(
+        description="An orbit that satellites and constellations can use.",
+    )
 
 
 class NodeDocument(_CatalogDocumentRoot):
-    node: Node
+    """A catalog file with one node model."""
+
+    node: Node = Field(
+        description="A model of a satellite, a ground station or a host.",
+    )
 
 
 class SiteDocument(_CatalogDocumentRoot):
-    site: Site
+    """A catalog file with one site."""
+
+    site: Site = Field(
+        description="A place on the ground, its local networks and its nodes.",
+    )
 
 
 class SiteSetDocument(_CatalogDocumentRoot):
-    site_set: SiteSet
+    """A catalog file with one site set."""
+
+    site_set: SiteSet = Field(
+        description="Sites that a session uses together.",
+    )
 
 
 class ConstellationDocument(_CatalogDocumentRoot):
-    constellation: Constellation
+    """A catalog file with one constellation."""
+
+    constellation: Constellation = Field(
+        description="Many satellites of one model on evenly arranged orbits.",
+    )
 
 
 class SpaceNodeSetDocument(_CatalogDocumentRoot):
-    space_node_set: SpaceNodeSet
+    """A catalog file with one space node set."""
+
+    space_node_set: SpaceNodeSet = Field(
+        description="Satellites you place one by one.",
+    )

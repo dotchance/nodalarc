@@ -1500,7 +1500,7 @@ export type LinkLabel = "access" | "isl" | "inter_body";
 /**  */
 export type MountRole = "access" | "isl" | "crosslink" | "backbone";
 
-/**  */
+/** A satellite's terminal faces the ground of the body whose stations it serves. */
 export interface NadirBoresight {
   readonly mode: "nadir";
 }
@@ -1615,7 +1615,7 @@ export interface SessionEphemeris {
   readonly body_frames: Readonly<Record<string, EphemerisBodyFrame>>;
 }
 
-/**  */
+/** Name and description of the session. */
 export interface SessionMeta {
   readonly name: string;
   readonly display_name: string | null;

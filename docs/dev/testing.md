@@ -71,6 +71,10 @@ Two kinds of generated file tie the frontend to the backend's wire models:
   `tests/unit/authoring/test_builder_shipped_drafts_fixture.py` fails when these files are stale;
   rerun the script.
 
+`scripts/gen_grammar_remarks.py` writes the remarks in `docs/ops/configuration-grammar.md` from the
+descriptions of the grammar models. `tests/unit/authoring/test_grammar_remarks.py` fails when the
+two differ, or when the reference leaves out a field; rerun the script.
+
 ## Integration Tests
 
 ```bash

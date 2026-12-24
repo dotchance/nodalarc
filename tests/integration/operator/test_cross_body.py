@@ -7,9 +7,9 @@ of two bodies is refused.
 The user forks the shipped lunar DTN relay vehicle in the Builder library and adds an access
 terminal for Earth stations, so one bus serves lunar stations and an Earth station at once. A copy
 of earth-luna-dtn points the Earth DTN station's access rule at that terminal and starts while the
-relay is in view of Tidbinbilla (2026-06-08 16:30 to 2026-06-09 01:50 UTC). No shipped terminal
-reaches the Moon, so the copy uses the geometry-only ground link model, which enforces line of
-sight and the elevation mask.
+relay is in view of Tidbinbilla (2026-06-08 16:30 to 2026-06-09 01:50 UTC) and of the lunar
+stations (from 18:20). No shipped terminal reaches the Moon, so the copy uses the geometry-only
+ground link model, which enforces line of sight and the elevation mask.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.timeout(2400)]
 VEHICLE = "nodalarc:nodes/space/luna-dtn-relay-vehicle.yaml"
 RELAY_SET = "nodalarc:space-node-sets/luna/luna-dtn-relay-1.yaml"
 EARTH_TERMINAL = "nodalarc:terminals/rf/rf-ka-geo-access.yaml"
+EARTH_STATION, LUNAR_STATION = "earth-au-tidbinbilla-dtn-lab-gw1", "luna-artemis-dtn-lab-gw1"
 RELAY = "luna-relay-sat-p00s00"
 
 
@@ -133,7 +134,7 @@ def test_an_earth_station_carries_traffic_to_the_moon_through_a_lunar_orbiter(
     }
     document["simulation"]["ground_link_model"] = "geometry_only"
     document["simulation"]["acknowledge_geometry_only"] = True
-    document["time"]["start_time"] = "2026-06-08T17:00:00Z"
+    document["time"]["start_time"] = "2026-06-08T18:30:00Z"
 
     accepted = operator.post(
         "/api/v1/session/deploy-from-yaml",
@@ -157,4 +158,8 @@ def test_an_earth_station_carries_traffic_to_the_moon_through_a_lunar_orbiter(
         assert 350_000.0 < link["range_km"] < 410_000.0
         assert 1_150.0 < link["latency_a_to_b_ms"] < 1_400.0
         assert 1_150.0 < link["latency_b_to_a_ms"] < 1_400.0
+    # Without a path the session check judges no traffic between them.
+    assert shown.least_round_trip_ms(EARTH_STATION, LUNAR_STATION) is not None, (
+        f"NodalArc shows no path from {EARTH_STATION} to {LUNAR_STATION}"
+    )
     assert_session_is_truthful(operator)

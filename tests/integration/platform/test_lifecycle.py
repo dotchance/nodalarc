@@ -93,14 +93,6 @@ def _uids(pods: list[dict]) -> dict[str, str]:
     return {pod["metadata"]["uid"]: pod["metadata"]["name"] for pod in pods}
 
 
-def _container_restarts(pods: list[dict]) -> dict[str, int]:
-    return {
-        f"{pod['metadata']['name']}/{status['name']}": status["restartCount"]
-        for pod in pods
-        for status in pod["status"].get("containerStatuses", [])
-    }
-
-
 def test_the_run_starts_from_a_cluster_without_nodalarc() -> None:
     printed = _make("teardown", timeout=900)
     assert "Teardown complete" in printed, printed[-2000:]
@@ -194,9 +186,9 @@ def test_a_restart_replaces_the_platform_pods_and_the_session_stays_truthful() -
 
     session_after = evidence.session_pods()
     assert _uids(session_after) == _uids(session_before), "a platform restart replaced session pods"
-    assert _container_restarts(session_after) == _container_restarts(session_before), (
-        "a platform restart restarted containers of the session"
-    )
+    assert evidence.container_restarts(session_after) == evidence.container_restarts(
+        session_before
+    ), "a platform restart restarted containers of the session"
     truths.assert_session_is_truthful(_operator_once_the_session_is_ready(300.0))
 
 

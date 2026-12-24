@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import time as _time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from typing import NamedTuple
@@ -97,7 +98,7 @@ class PidNotFoundError(Exception):
     """Raised when a node_id has no valid namespace handle."""
 
 
-def _require_pid(node_id: str, handles: dict[str, NamespaceHandle]) -> int:
+def _require_pid(node_id: str, handles: Mapping[str, NamespaceHandle]) -> int:
     """Resolve a node's namespace PID through its validated handle.
 
     Verifies the handle still names the exact network namespace it was
@@ -590,7 +591,7 @@ def _pin_access_neighbors(
     ifname: str,
     peer_node_id: str,
     peer_ifname: str,
-    handles: dict[str, NamespaceHandle],
+    handles: Mapping[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
     """On a long-delay pass, pin the peer's addresses to the peer terminal interface's link
     address on this end: address resolution cannot complete across it. The peer is chosen per pass, so the pin is made at each LinkUp. Returns the
@@ -607,7 +608,7 @@ def _pin_access_neighbors(
 
 
 def restore_access_neighbors(
-    node_id: str, ifname: str, handles: dict[str, NamespaceHandle]
+    node_id: str, ifname: str, handles: Mapping[str, NamespaceHandle]
 ) -> None:
     """Pin the peer's addresses again on an interface its router turned on. The kernel drops an
     interface's permanent neighbor entries when it is shut, and turning it on brings none back,
@@ -631,7 +632,7 @@ def _unpin_access_neighbors(
     ifname: str,
     peer_node_id: str,
     peer_ifname: str,
-    handles: dict[str, NamespaceHandle],
+    handles: Mapping[str, NamespaceHandle],
 ) -> list[kernel_verifier.Proof]:
     """Remove a long-delay pass's pins at its LinkDown, and prove them gone: the interface's
     next pass may link it to another peer."""

@@ -79,9 +79,10 @@ class InterfaceWatch:
 
     ``report`` gets each node's whole state, in the order the changes happened. ``turned_on``
     gets each interface its router turned on, before the report that says so, and every
-    interface found on when the watch starts to follow it. ``failed`` is called once if the
-    watch dies: a Node Agent that no longer hears its routers must not go on as if they were
-    silent. All three run in the watch's own thread.
+    interface found on when the watch starts to follow it, with the handles of the wiring pass
+    the interface belongs to. ``failed`` is called once if the watch dies: a Node Agent that no
+    longer hears its routers must not go on as if they were silent. All three run in the watch's
+    own thread.
     """
 
     def __init__(
@@ -89,7 +90,7 @@ class InterfaceWatch:
         *,
         hostname: str,
         report: Callable[[NodeLinkInterfaces], None],
-        turned_on: Callable[[str, str], None],
+        turned_on: Callable[[str, str, Mapping[str, NamespaceHandle]], None],
         failed: Callable[[BaseException], None],
     ) -> None:
         self._hostname = hostname
@@ -97,7 +98,9 @@ class InterfaceWatch:
         self._turned_on = turned_on
         self._failed = failed
         self._requested: Following | None = None
-        self._request_lock = threading.Lock()
+        # Held by the watch's thread while it handles changes, and by a caller that changes what
+        # the watch follows.
+        self._lock = threading.Lock()
         self._wake_read, self._wake_write = os.pipe()
         self._following: Following | None = None
         # Followed nodes by the id the server's namespace gave the pod's.
@@ -116,9 +119,19 @@ class InterfaceWatch:
     def follow(self, following: Following) -> None:
         """Follow these nodes from now on, and no others. The watch reads every interface once
         and reports each node, so a reader learns the state without waiting for a change."""
-        with self._request_lock:
+        with self._lock:
             self._requested = following
         os.write(self._wake_write, b"x")
+
+    def unfollow(self) -> None:
+        """Follow nothing, and return once the watch has finished with the changes it was
+        handling. A wiring pass calls this before it removes the interfaces: the routers run on
+        through the pass, and turn each interface on again while the rest is still being built.
+        ``follow`` reads them all when the pass is over."""
+        with self._lock:
+            self._requested = None
+            self._following = None
+            self._nodes = {}
 
     def _run(self) -> None:
         try:
@@ -127,19 +140,19 @@ class InterfaceWatch:
                 waiting.register(self._wake_read, selectors.EVENT_READ)
                 while not self._stopping:
                     ready = {key.fileobj for key, _mask in waiting.select()}
-                    # Events first: one that is already waiting is older than the read a request
-                    # makes, and applied after it would report a change that is over.
-                    self._read_events(events)
-                    if self._wake_read in ready:
-                        os.read(self._wake_read, 4096)
-                        self._take_request()
+                    with self._lock:
+                        # Events first: one that is already waiting is older than the read a
+                        # request makes, and applied after it would report a change that is over.
+                        self._read_events(events)
+                        if self._wake_read in ready:
+                            os.read(self._wake_read, 4096)
+                            self._take_request()
         except BaseException as exc:
             log.critical("The interface watch stopped: %s", exc, exc_info=True)
             self._failed(exc)
 
     def _take_request(self) -> None:
-        with self._request_lock:
-            following, self._requested = self._requested, None
+        following, self._requested = self._requested, None
         if following is None:
             return
         self._following = following
@@ -160,7 +173,7 @@ class InterfaceWatch:
             self._nodes[_namespace_id(handle.pid)] = node
             for name, up in admin_up.items():
                 if up:
-                    self._turned_on(node_id, name)
+                    self._turned_on(node_id, name, following.handles)
             self._publish(node)
 
     def _read_events(self, events: socket.socket) -> None:
@@ -212,7 +225,7 @@ class InterfaceWatch:
         turned_on: list[tuple[str, str]],
     ) -> None:
         for node_id, name in turned_on:
-            self._turned_on(node_id, name)
+            self._turned_on(node_id, name, self._followed().handles)
         for node, _names in changed.values():
             self._publish(node)
         turned_on.clear()
@@ -228,13 +241,17 @@ class InterfaceWatch:
             for name, up in (admin_up or {}).items():
                 self._apply(node, name, up, changed, turned_on)
 
-    def _publish(self, node: _Node) -> None:
+    def _followed(self) -> Following:
         if self._following is None:
             raise RuntimeError("the interface watch follows no nodes")
+        return self._following
+
+    def _publish(self, node: _Node) -> None:
+        following = self._followed()
         self._report(
             NodeLinkInterfaces(
-                session_id=self._following.session_id,
-                wiring_generation=self._following.wiring_generation,
+                session_id=following.session_id,
+                wiring_generation=following.wiring_generation,
                 node_id=node.handle.node_id,
                 hostname=self._hostname,
                 interfaces=dict(node.interfaces),

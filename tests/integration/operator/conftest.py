@@ -9,6 +9,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from ..platform import evidence
 from .harness.client import Operator, vs_api_base_url
 from .harness.network import Clock, read_clock, records_history
 
@@ -24,6 +25,18 @@ def test_passed(request: pytest.FixtureRequest):
 @pytest.fixture(scope="session")
 def operator() -> Operator:
     return Operator(vs_api_base_url())
+
+
+@pytest.fixture(autouse=True)
+def no_platform_process_dies() -> Iterator[None]:
+    """Kubernetes starts a platform process that died again, and the session recovers behind it.
+    An operator is shown a session that broke and came back, whatever the test did to it, so the
+    cluster is asked."""
+    before = evidence.container_restarts(evidence.platform_pods())
+    yield
+    after = evidence.container_restarts(evidence.platform_pods())
+    died = {name: count for name, count in after.items() if count > before.get(name, 0)}
+    assert not died, f"platform processes died during the test (total restarts): {died}"
 
 
 @pytest.fixture

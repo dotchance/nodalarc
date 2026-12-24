@@ -110,6 +110,15 @@ def not_ready(pods: list[dict[str, Any]]) -> list[str]:
     return problems
 
 
+def container_restarts(pods: list[dict[str, Any]]) -> dict[str, int]:
+    """How often Kubernetes started each container again, keyed by `pod/container`."""
+    return {
+        f"{pod['metadata']['name']}/{status['name']}": status["restartCount"]
+        for pod in pods
+        for status in pod["status"].get("containerStatuses", [])
+    }
+
+
 def nodalarc_images(pods: list[dict[str, Any]]) -> dict[str, str]:
     """Each NodalArc-built image the pods run, keyed by `pod/container`."""
     return {

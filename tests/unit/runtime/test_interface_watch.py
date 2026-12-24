@@ -82,7 +82,7 @@ def test_an_interface_that_changed_twice_while_the_watch_was_behind_is_reported_
         report=lambda state: reports.append(
             {name: interface.admin_up for name, interface in state.interfaces.items()}
         ),
-        turned_on=lambda node_id, name: turned_on.append((node_id, name)),
+        turned_on=lambda node_id, name, _handles: turned_on.append((node_id, name)),
         failed=pytest.fail,
     )
     handle = NamespaceHandle(

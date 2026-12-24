@@ -304,7 +304,7 @@ async def main() -> None:
     interface_watch = InterfaceWatch(
         hostname=hostname,
         report=_interface_state_read,
-        turned_on=lambda node_id, ifname: restore_access_neighbors(node_id, ifname, shared_handles),
+        turned_on=restore_access_neighbors,
         failed=_interface_watch_failed,
     )
 
@@ -384,7 +384,7 @@ async def main() -> None:
                             # must not create a device after the clean. The next
                             # manifest opens it.
                             cleaned_without_manifest = withdraw_and_clean(
-                                dispatch_gate, shared_handles
+                                dispatch_gate, shared_handles, interface_watch
                             )
                             last_resource_version = ""
                             expect_emulated_lan = False
@@ -477,11 +477,10 @@ async def main() -> None:
                         # kept running: the devices of their old links would
                         # answer on the same tunnels as the new ones.
                         log.info("Manifest places no pods on this node — cleaning kernel state")
-                        if not withdraw_and_clean(dispatch_gate, shared_handles):
+                        if not withdraw_and_clean(dispatch_gate, shared_handles, interface_watch):
                             _wait(seen_version)
                             continue
                         dispatch_gate.resume()
-                        interface_watch.follow(following(manifest_model, monitor_session_id, {}))
                         loop.call_soon_threadsafe(first_wiring_done.set)
                         last_resource_version = rv
                         expect_emulated_lan = False
@@ -542,6 +541,7 @@ async def main() -> None:
                         expected_local,
                         shared_handles,
                         dispatch_gate,
+                        interface_watch,
                         progress_fn=_publish_progress,
                     )
                     if rewired is None:
@@ -662,14 +662,17 @@ def perform_rewire(
     expected_local: set[str],
     shared_handles: dict,
     dispatch_gate,
+    interface_watch: InterfaceWatch,
     progress_fn=None,
 ) -> dict:
     """The one rewire transition, in its only legal order.
 
-    stop/drain dispatch -> publish non-ready -> withdraw handles -> rebuild
-    -> install handles -> publish ready -> resume dispatch. A dispatched
-    batch can therefore never run against half-torn kernel state, and ready
-    proof is never visible while the host is being rebuilt.
+    stop/drain dispatch -> publish non-ready -> unfollow the interfaces and
+    withdraw handles -> rebuild -> install handles -> publish ready -> resume
+    dispatch. A dispatched batch can therefore never run against half-torn
+    kernel state, the interface watch never acts on it, and ready proof is
+    never visible while the host is being rebuilt. The caller follows the new
+    interfaces afterward.
 
     A drain timeout mutates NOTHING: dispatch is restored and None is
     returned so the caller retries later — an in-flight mutation must never
@@ -705,6 +708,7 @@ def perform_rewire(
             handles,
             namespace=namespace,
         )
+        interface_watch.unfollow()
         shared_handles.clear()
 
         actual = get_actual_nodalarc_interfaces()
@@ -784,7 +788,9 @@ def following(manifest: WiringManifest, session_id: str, handles: dict) -> Follo
     )
 
 
-def withdraw_and_clean(dispatch_gate, shared_handles: dict) -> bool:
+def withdraw_and_clean(
+    dispatch_gate, shared_handles: dict, interface_watch: InterfaceWatch
+) -> bool:
     """Leave a server that wires no pod without a handle and without a NodalArc device.
 
     Dispatch is drained first, so no command in progress creates a device
@@ -796,6 +802,7 @@ def withdraw_and_clean(dispatch_gate, shared_handles: dict) -> bool:
         log.warning("Dispatch drain timed out — host cleanup deferred; retrying")
         dispatch_gate.resume()
         return False
+    interface_watch.unfollow()
     shared_handles.clear()
     report = clean_and_verify_host_state()
     if not report.clean:

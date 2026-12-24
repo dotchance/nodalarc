@@ -3933,15 +3933,14 @@ class Dispatcher:
                     changes_by_pair[pair].get(pair[0], hearing.carrier[0]),
                     changes_by_pair[pair].get(pair[1], hearing.carrier[1]),
                 )
-                log.info(
-                    "%s<->%s: %s",
-                    pair[0],
-                    pair[1],
-                    ", ".join(
-                        f"{node_id} {'hears' if hears else 'no longer hears'} the far end"
-                        for node_id, hears in sorted(changes_by_pair[pair].items())
-                    ),
-                )
+            told = [
+                f"{node_id} {'hears' if hears else 'no longer hears'} "
+                f"{pair[1] if node_id == pair[0] else pair[0]}"
+                for pair in sorted(result.succeeded_pairs)
+                for node_id, hears in sorted(changes_by_pair[pair].items())
+            ]
+            if told:
+                log.info("Carrier changed: %s", ", ".join(told))
 
     def _next_carrier_change(self, now: float) -> float | None:
         """When the next change on its way to a far end arrives. Only long links have one: on

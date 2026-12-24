@@ -325,6 +325,8 @@ class Dispatcher:
         self._routers = RouterInterfaces(
             remember_s=max(self._long_delay_bounds_s.values(), default=0.0)
         )
+        # When the ends' carriers were last worked out, on the monotonic clock.
+        self._carriers_judged_at = float("-inf")
         # Wakes the dispatch worker when light on its way arrives (``_arm_wakeup``).
         self._light_wakeup: asyncio.Task | None = None
         # Authoritative lifecycle reader: returns (ConstellationSpec
@@ -3885,7 +3887,7 @@ class Dispatcher:
     async def _reconcile_carriers(self, *, sim_time: datetime) -> None:
         """Give each end of each link the carrier the far end's signal gives it now. An end whose
         far router no Node Agent has reported yet keeps what it has."""
-        now = self._monotonic()
+        now = self._carriers_judged_at = self._monotonic()
         current: dict[tuple[str, str], dict[str, bool]] = {}
         batches: list[
             tuple[dict[tuple[str, str], ActiveLinkInfo], dict[tuple[str, str], dict[str, bool]]]
@@ -3942,9 +3944,9 @@ class Dispatcher:
             if told:
                 log.info("Carrier changed: %s", ", ".join(told))
 
-    def _next_carrier_change(self, now: float) -> float | None:
-        """When the next change on its way to a far end arrives. Only long links have one: on
-        every other link the far end notices at once."""
+    def _next_carrier_change(self, since: float) -> float | None:
+        """When the first change that was still on its way to a far end at ``since`` arrives.
+        Only long links have one: on every other link the far end notices at once."""
         times = [
             at
             for _key, pair, info in self._link_records()
@@ -3955,7 +3957,7 @@ class Dispatcher:
                     sender_interface=self._routers.changes(pair[sender], terminals(info)[sender]),
                     sent=recorded_hearing(pair, info).sent[sender],
                     light_time_s=info.light_time_s(sender),
-                    now=now,
+                    now=since,
                 )
             )
             is not None
@@ -4825,7 +4827,10 @@ class Dispatcher:
             for due in (
                 next_close_due(self._actual_links),
                 next_close_due(self._overlapping),
-                self._next_carrier_change(self._monotonic()),
+                # From the moment the carriers were last judged, never from now: a Node Agent can
+                # take longer to answer than light takes to arrive, and what arrived meanwhile
+                # is due at once.
+                self._next_carrier_change(self._carriers_judged_at),
             )
             if due is not None
         ]

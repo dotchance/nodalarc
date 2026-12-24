@@ -725,11 +725,11 @@ def _site_lans_for_manifest(
     build per-host bridges and head-end-replicated VXLAN without any
     placement or addressing re-derivation of its own.
     """
-    from nodalarc.vxlan import compute_site_vni
+    from nodalarc.vxlan import lan_identity
 
     node_by_id = {node.node_id: node for node in resolved.nodes}
+    tunnel_numbers = resolved.tunnel_numbers()
     segments: dict[str, dict] = {}
-    vni_owner: dict[int, str] = {}
     for segment in resolved.ethernet_segments:
         segment_key = f"{segment.scope_id}-{segment.segment_id}"
         members: list[dict] = []
@@ -779,15 +779,8 @@ def _site_lans_for_manifest(
                     "host_ip": host_ip,
                 }
             )
-        vni = compute_site_vni(segment_key)
-        if vni in vni_owner:
-            raise ValueError(
-                f"segment VNI collision: {segment_key!r} and {vni_owner[vni]!r} both "
-                f"hash to VNI {vni}; rename one"
-            )
-        vni_owner[vni] = segment_key
         segments[segment_key] = {
-            "vni": vni,
+            "vni": tunnel_numbers[lan_identity(segment_key)],
             "members": sorted(members, key=lambda m: (m["node_id"], m["interface"])),
         }
     return segments

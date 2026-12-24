@@ -48,6 +48,7 @@ from nodalarc.models.segment_session import (
 from nodalarc.models.segments import GroundScheduling, SegmentClock
 from nodalarc.models.terminal_physics import SatGroundTerminalBoresight, TerminalBoresight
 from nodalarc.tle import tle_epoch_unix, tle_norad_id, validate_tle_pair
+from nodalarc.vxlan import distinct_vnis, lan_identity, link_identity
 
 # Where a node is placed: fixed to a body's surface, or in orbit about a body. Every
 # difference between the two that the runtime acts on is a difference of placement: a surface
@@ -1410,6 +1411,25 @@ class ResolvedSession(BaseModel):
                         )
                     mounts.setdefault((rule.rule_id, node_id), set()).update(matches)
         return {key: frozenset(value) for key, value in mounts.items()}
+
+    def tunnel_numbers(self) -> dict[str, int]:
+        """The VXLAN number of every emulated LAN, and of every link the session can bring up on
+        every pair of interfaces that can carry it, by identity (``nodalarc.vxlan``). The Operator
+        and every Scheduler read the same numbers from the same session."""
+        return distinct_vnis(
+            {
+                *(
+                    lan_identity(f"{segment.scope_id}-{segment.segment_id}")
+                    for segment in self.ethernet_segments
+                ),
+                *(
+                    link_identity(pair, interface_a, interface_b)
+                    for pair, (at_a, at_b) in self.candidate_interfaces().items()
+                    for interface_a in at_a
+                    for interface_b in at_b
+                ),
+            }
+        )
 
     def candidate_interfaces(
         self,

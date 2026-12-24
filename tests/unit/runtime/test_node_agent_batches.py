@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.proto import node_agent_pb2
+from nodalarc.vxlan import link_identity
 from scheduler.desired_state import ActiveLinkInfo
 from scheduler.latency_compensator import LatencyCompensation, compensate_latency
 from scheduler.node_agent_batches import (
@@ -39,6 +40,9 @@ class _Locator:
         if k3s_node not in self._node_ips:
             raise PodLocationError(f"no InternalIP for Kubernetes node {k3s_node}")
         return self._node_ips[k3s_node]
+
+    def tunnel_number(self, pair: tuple[str, str], interface_a: str, interface_b: str) -> int:
+        return 4242
 
 
 def _compensation(
@@ -117,7 +121,7 @@ def test_cross_node_link_up_missing_remote_ip_fails_loudly():
     }
 
     # The real locator: sat-b's hosting node has no InternalIP.
-    locator = PodLocationMap()
+    locator = PodLocationMap({link_identity(pair, "isl0", "isl1"): 7})
     locator._node_of.update({"sat-a": "k3s-sat-a", "sat-b": "k3s-sat-b"})
     locator._agent_addrs.update({"k3s-sat-a": "agent-a", "k3s-sat-b": "agent-b"})
     locator._node_ips["k3s-sat-a"] = "10.0.0.1"

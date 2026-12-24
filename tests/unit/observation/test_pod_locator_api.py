@@ -12,7 +12,7 @@ from scheduler.pod_locator import PodLocationMap
 def test_an_unknown_node_or_node_ip_is_refused() -> None:
     from scheduler.pod_locator import PodLocationError
 
-    loc = PodLocationMap()
+    loc = PodLocationMap({})
     loc._node_of["sat-a"] = "node01"
     loc._agent_addrs["node01"] = "node01"
     loc._node_ips["node01"] = "192.168.10.201"

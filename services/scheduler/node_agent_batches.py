@@ -18,7 +18,6 @@ from typing import Protocol
 
 from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.proto import node_agent_pb2
-from nodalarc.vxlan import compute_vni
 
 from scheduler.contact_drain import recorded_hearing
 from scheduler.desired_state import ActiveLinkInfo
@@ -38,6 +37,8 @@ class LinkLocator(Protocol):
     def k3s_node(self, node_id: str) -> str: ...
 
     def node_ip(self, k3s_node: str) -> str: ...
+
+    def tunnel_number(self, pair: LinkPair, interface_a: str, interface_b: str) -> int: ...
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,7 @@ def build_link_down_batch_plan(
             )
 
         cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
-        vni = compute_vni(node_a, node_b, info.interface_a, info.interface_b) if cross else 0
+        vni = locator.tunnel_number(pair, info.interface_a, info.interface_b) if cross else 0
         closing = ends.get(pair) if ends is not None else None
         both_ends = wires_both_ends(info, locality)
         for nid, ifname, peer_nid, peer_ifname in link_ends(pair, info):
@@ -206,7 +207,7 @@ def build_carrier_batch_plan(
                 peer_interface_name=peer_ifname,
                 locality=locality,
                 remote_node_ip=locator.node_ip(locator.k3s_node(peer_nid)) if cross else "",
-                vni=compute_vni(*pair, info.interface_a, info.interface_b) if cross else 0,
+                vni=locator.tunnel_number(pair, info.interface_a, info.interface_b) if cross else 0,
                 contact_id="" if info.contact is None else info.end_contact_id(nid),
                 carrier=carrier_field(wanted[nid]),
             )
@@ -284,7 +285,7 @@ def build_link_up_batch_plan(
         info.commanded_netem_ms = netem
 
         cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
-        vni = compute_vni(node_a, node_b, info.interface_a, info.interface_b) if cross else 0
+        vni = locator.tunnel_number(pair, info.interface_a, info.interface_b) if cross else 0
         both_ends = wires_both_ends(info, locality)
         opening = ends.get(pair) if ends is not None else None
         for nid, ifname, peer_nid, peer_ifname in link_ends(pair, info):

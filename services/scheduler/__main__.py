@@ -536,7 +536,7 @@ def _run_scheduler() -> None:
     expected_nodes = set(resolved.node_ids())
 
     # Pod location map — canonical node IDs from K8s labels
-    loc = PodLocationMap()
+    loc = PodLocationMap(resolved.tunnel_numbers())
     loc.load_from_k8s_api(
         namespace=get_platform_config().kubernetes_namespace,
         expected_node_ids=expected_nodes,

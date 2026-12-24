@@ -314,7 +314,7 @@ def test_a_station_its_predecessor_left_no_record_for_starts_unproven() -> None:
     scheduler = Dispatcher(
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
-        pod_locator=PodLocationMap(),
+        pod_locator=PodLocationMap({}),
         agent_pool=None,
         session_id=SESSION,
         wiring_generation=GENERATION,
@@ -356,7 +356,7 @@ def test_a_successor_takes_over_the_delays_its_predecessor_last_commanded() -> N
     predecessor = Dispatcher(
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
-        pod_locator=PodLocationMap(),
+        pod_locator=PodLocationMap({}),
         agent_pool=None,
         session_id=SESSION,
         wiring_generation=GENERATION,
@@ -436,7 +436,7 @@ def _successor(stream: _RetainedLinkStream, wired_sandboxes: dict[str, str]) -> 
     scheduler = Dispatcher(
         terminal_interface_names={},
         interface_rates=ANY_INTERFACE_RATES,
-        pod_locator=PodLocationMap(),
+        pod_locator=PodLocationMap({}),
         agent_pool=None,
         session_id=SESSION,
         wiring_generation=GENERATION,

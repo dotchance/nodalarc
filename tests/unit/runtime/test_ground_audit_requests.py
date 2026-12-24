@@ -45,7 +45,7 @@ RATES = {
 
 
 def _locator() -> PodLocationMap:
-    located = PodLocationMap()
+    located = PodLocationMap({})
     for node_id in (STATION, "mars-relay", "lunar-relay"):
         located._node_of[node_id] = "node01"
     located._agent_addrs["node01"] = "node01-agent"

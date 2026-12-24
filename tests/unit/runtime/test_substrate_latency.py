@@ -26,7 +26,7 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 def _locator() -> PodLocationMap:
     """A real PodLocationMap; each test places the nodes it needs."""
-    return PodLocationMap()
+    return PodLocationMap({})
 
 
 def _measurement(

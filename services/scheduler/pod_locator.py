@@ -20,8 +20,10 @@ K3s node).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 from nodalarc.substrate.manifest_contract import POD_SESSION_RUN_LABEL
+from nodalarc.vxlan import link_identity
 from nodalarc.workload_target import NODE_ID_LABEL
 
 log = logging.getLogger(__name__)
@@ -32,9 +34,13 @@ class PodLocationError(LookupError):
 
 
 class PodLocationMap:
-    """Maps canonical node IDs to K3s node locations, read from the K8s API."""
+    """Maps canonical node IDs to K3s node locations, read from the K8s API.
 
-    def __init__(self) -> None:
+    ``tunnel_numbers`` are the session's (``ResolvedSession.tunnel_numbers``): a link whose two
+    pods run on different K3s nodes needs one."""
+
+    def __init__(self, tunnel_numbers: Mapping[str, int]) -> None:
+        self._tunnel_numbers = tunnel_numbers
         # canonical_node_id -> k3s node name
         self._node_of: dict[str, str] = {}
         self._node_ips: dict[str, str] = {}  # k3s_node_name -> InternalIP
@@ -71,6 +77,13 @@ class PodLocationMap:
         if self.k3s_node(node_a) != self.k3s_node(node_b):
             return node_agent_pb2.LOCALITY_CROSS_NODE
         return node_agent_pb2.LOCALITY_LOCAL
+
+    def tunnel_number(self, pair: tuple[str, str], interface_a: str, interface_b: str) -> int:
+        """The VXLAN number of a link between two K3s nodes, on these interfaces of its pair."""
+        identity = link_identity(pair, interface_a, interface_b)
+        if identity not in self._tunnel_numbers:
+            raise PodLocationError(f"{identity} is not a link this session can bring up")
+        return self._tunnel_numbers[identity]
 
     def all_agent_addrs(self) -> list[str]:
         """All unique Node Agent NATS subjects."""

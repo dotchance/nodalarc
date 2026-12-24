@@ -29,7 +29,6 @@ from nodalarc.models.link_events import (
 from nodalarc.models.resolved_session import InterfaceRates
 from nodalarc.models.scheduler_ops import ActuationFailureClass
 from nodalarc.proto import node_agent_pb2
-from nodalarc.vxlan import compute_vni
 
 from scheduler.actuation import (
     ActuationResult,
@@ -429,7 +428,7 @@ def _pass_inventory_entries_for_pair(
     node_a, node_b = pair
     locality = locator.link_locality(node_a, node_b)
     cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
-    vni = compute_vni(node_a, node_b, info.interface_a, info.interface_b) if cross else 0
+    vni = locator.tunnel_number(pair, info.interface_a, info.interface_b) if cross else 0
     commanded = (0.0, 0.0)
     if expected_admin_up:
         # Prove the kernel against what was COMMANDED, never against a live
@@ -821,7 +820,7 @@ def long_delay_inventory_entries(
     node_a, node_b = pair
     locality = locator.link_locality(node_a, node_b)
     cross = locality == node_agent_pb2.LOCALITY_CROSS_NODE
-    vni = compute_vni(node_a, node_b, info.interface_a, info.interface_b) if cross else 0
+    vni = locator.tunnel_number(pair, info.interface_a, info.interface_b) if cross else 0
     entries_by_agent: dict[str, list[node_agent_pb2.KernelInventoryEntry]] = {}
     ack_keys: set[InterfaceAck] = set()
     for nid, ifname, peer_nid, peer_ifname in link_ends(pair, info):

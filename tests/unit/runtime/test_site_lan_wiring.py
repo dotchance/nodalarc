@@ -18,7 +18,6 @@ import pytest
 from nodalarc.runtime_naming import LINUX_IFNAME_MAX
 from nodalarc.session_validator import validate_session_readiness
 from nodalarc.substrate.manifest_contract import WiringManifest
-from nodalarc.vxlan import compute_site_vni
 from node_agent.site_lan import plan_site_lan
 from pydantic import ValidationError
 
@@ -404,10 +403,3 @@ class TestRenderAndReadiness:
             if result.level == "error"
         ]
         assert errors == []
-
-
-def test_site_vni_is_deterministic_and_in_range() -> None:
-    a = compute_site_vni("earth-us-co-denver")
-    assert a == compute_site_vni("earth-us-co-denver")
-    assert 1 <= a <= 16777214
-    assert a != compute_site_vni("earth-dj-djibouti")

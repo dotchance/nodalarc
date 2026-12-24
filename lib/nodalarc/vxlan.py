@@ -1,7 +1,7 @@
 # Copyright 2024-2026 .chance (dotchance)
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
-"""VXLAN utility functions shared between Scheduler and Node Agent.
+"""VXLAN functions shared by the Operator, the Scheduler and the Node Agent.
 
 Pure computation — no I/O, no pyroute2, no kernel operations.
 """
@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+from collections.abc import Collection
+from itertools import count
 
 # The 24-bit VXLAN identifier space; 0 and 16777215 are reserved.
 VNI_MIN = 1
@@ -31,24 +33,40 @@ def host_path_mtu_for(inner_mtu: int, outer_ip: str) -> int:
     return inner_mtu + _VXLAN_ENCAPSULATION_BYTES + _OUTER_IP_HEADER_BYTES[version]
 
 
-def compute_vni(node_a: str, node_b: str, iface_a: str, iface_b: str) -> int:
-    """Deterministic VNI from link identity. Same result on both ends.
+def link_identity(pair: tuple[str, str], interface_a: str, interface_b: str) -> str:
+    """What the tunnel number of a link is a hash of: its two ends, in one order whichever of
+    them is named first."""
+    (node_a, at_a), (node_b, at_b) = sorted(zip(pair, (interface_a, interface_b), strict=True))
+    return f"link:{node_a}:{at_a}:{node_b}:{at_b}"
 
-    Uses canonical ordering so (A,B) and (B,A) produce the same VNI.
-    Range: 1 to 16777214 (24-bit VXLAN VNI space, 0 and 16777215 reserved).
+
+def lan_identity(segment_key: str) -> str:
+    """What the tunnel number of an emulated LAN is a hash of."""
+    return f"lan:{segment_key}"
+
+
+def distinct_vnis(identities: Collection[str]) -> dict[str, int]:
+    """A VXLAN number for each identity, no two alike.
+
+    A number is a hash of its identity. 24 bits are few: among the 12,000 links that a session of
+    176 satellites can bring up, some four pairs hash alike. Two such links that met on one server
+    could not both have a tunnel, and one of them stayed down. So a hash that is taken is hashed
+    again, with the number of the attempt, until it is free. Identities are taken in sorted order:
+    every process that reads the same session gets the same numbers, and nothing is stored.
+
+    Rejected alternative: the place of a link in an ordered list. One more satellite would then
+    give almost every link another number.
     """
-    pair = sorted([(node_a, iface_a), (node_b, iface_b)])
-    key = f"{pair[0][0]}:{pair[0][1]}:{pair[1][0]}:{pair[1][1]}"
-    h = int(hashlib.sha256(key.encode()).hexdigest()[:8], 16)
-    return (h % VNI_MAX) + VNI_MIN
-
-
-def compute_site_vni(site_id: str) -> int:
-    """Deterministic VNI for a site LAN segment.
-
-    Site LANs are multipoint segments keyed by site identity, not by link
-    pairs. Same 24-bit space and collision posture as link VNIs; the deployer
-    validates site VNIs pairwise at manifest build.
-    """
-    h = int(hashlib.sha256(f"site-lan:{site_id}".encode()).hexdigest()[:8], 16)
-    return (h % VNI_MAX) + VNI_MIN
+    if len(identities) > VNI_MAX:
+        raise ValueError(f"{len(identities)} tunnels need more numbers than VXLAN has ({VNI_MAX})")
+    numbers: dict[str, int] = {}
+    taken: set[int] = set()
+    for identity in sorted(identities):
+        for attempt in count():
+            digest = hashlib.sha256(f"{attempt}:{identity}".encode()).digest()
+            number = int.from_bytes(digest) % VNI_MAX + VNI_MIN
+            if number not in taken:
+                break
+        taken.add(number)
+        numbers[identity] = number
+    return numbers

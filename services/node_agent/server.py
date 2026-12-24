@@ -11,8 +11,10 @@ by __main__.py — this module provides the dispatch function only.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from typing import NamedTuple
 
-from google.protobuf.message import DecodeError
+from google.protobuf.message import DecodeError, Message
 from nodalarc.proto import node_agent_pb2
 
 from node_agent import ops_events
@@ -103,48 +105,41 @@ def _failure(code: int, message: str, *, dirty_kernel: bool = False) -> bytes:
     ).SerializeToString()
 
 
-def _batch_down_failure(code: int, message: str, *, dirty_kernel: bool = False) -> bytes:
-    return node_agent_pb2.BatchLinkDownResponse(
-        success=False,
-        error_code=code,
-        error_message=message,
-        dirty_kernel=dirty_kernel,
-    ).SerializeToString()
+class _Operation(NamedTuple):
+    """One command: the message it arrives as, what handles it, and the reply its caller parses."""
+
+    request: Callable[[], Message]
+    handle: Callable[..., Message]
+    response: Callable[..., Message]
 
 
-def _batch_up_failure(code: int, message: str, *, dirty_kernel: bool = False) -> bytes:
-    return node_agent_pb2.BatchLinkUpResponse(
-        success=False,
-        error_code=code,
-        error_message=message,
-        dirty_kernel=dirty_kernel,
-    ).SerializeToString()
-
-
-def _set_latency_failure(code: int, message: str, *, dirty_kernel: bool = False) -> bytes:
-    return node_agent_pb2.SetLatencyResponse(
-        success=False,
-        error_code=code,
-        error_message=message,
-        dirty_kernel=dirty_kernel,
-    ).SerializeToString()
-
-
-def _kernel_inventory_failure(code: int, message: str, *, dirty_kernel: bool = False) -> bytes:
-    return node_agent_pb2.KernelInventoryResponse(
-        success=False,
-        error_code=code,
-        error_message=message,
-        dirty_kernel=dirty_kernel,
-    ).SerializeToString()
-
-
-_REFUSAL_BUILDERS = {
-    b"BatchLinkDown": _batch_down_failure,
-    b"BatchLinkUp": _batch_up_failure,
-    b"SetLatency": _set_latency_failure,
-    b"KernelInventory": _kernel_inventory_failure,
+_OPERATIONS = {
+    b"BatchLinkDown": _Operation(
+        node_agent_pb2.BatchLinkDownRequest,
+        handle_batch_link_down,
+        node_agent_pb2.BatchLinkDownResponse,
+    ),
+    b"BatchLinkUp": _Operation(
+        node_agent_pb2.BatchLinkUpRequest, handle_batch_link_up, node_agent_pb2.BatchLinkUpResponse
+    ),
+    b"SetLatency": _Operation(
+        node_agent_pb2.SetLatencyRequest, handle_set_latency, node_agent_pb2.SetLatencyResponse
+    ),
+    b"KernelInventory": _Operation(
+        node_agent_pb2.KernelInventoryRequest,
+        handle_kernel_inventory,
+        node_agent_pb2.KernelInventoryResponse,
+    ),
 }
+
+
+def _refusal(
+    operation: _Operation, code: int, message: str, *, dirty_kernel: bool = False
+) -> bytes:
+    """A failure in the operation's own reply: each client parses its operation's type."""
+    return operation.response(
+        success=False, error_code=code, error_message=message, dirty_kernel=dirty_kernel
+    ).SerializeToString()
 
 
 def dispatch(
@@ -174,17 +169,16 @@ def dispatch(
     msg_type = data[:sep]
     payload = data[sep + 1 :]
 
-    builder = _REFUSAL_BUILDERS.get(msg_type)
-    if builder is not None:
-        # The refusal must decode as the operation the caller sent: each
-        # client parses its operation-specific response type.
+    operation = _OPERATIONS.get(msg_type)
+    if operation is not None:
         if not gate.try_enter():
-            return builder(
+            return _refusal(
+                operation,
                 node_agent_pb2.NODE_AGENT_STALE_GENERATION,
                 "host rewiring in progress — dispatch refused until ready proof returns",
             )
         try:
-            return _dispatch_operation(msg_type, payload, handles, fence)
+            return _run_operation(msg_type.decode(), operation, payload, handles, fence)
         finally:
             gate.leave()
 
@@ -200,128 +194,35 @@ def dispatch(
     )
 
 
-def _dispatch_operation(
-    msg_type: bytes,
+def _run_operation(
+    name: str,
+    operation: _Operation,
     payload: bytes,
     handles: dict[str, NamespaceHandle],
     fence: RuntimeFence,
 ) -> bytes:
-    if msg_type == b"BatchLinkDown":
-        try:
-            request = node_agent_pb2.BatchLinkDownRequest()
-            request.ParseFromString(payload)
-            response = handle_batch_link_down(request, context=None, handles=handles, fence=fence)
-            return response.SerializeToString()
-        except DecodeError as exc:
-            log.warning("Bad protobuf for %s: %s", msg_type, exc)
-            _publish_transport_event(
-                code="COMMAND_REJECTED",
-                message=f"Bad protobuf for BatchLinkDown: {exc}",
-                fence=fence,
-            )
-            return _batch_down_failure(
-                node_agent_pb2.NODE_AGENT_BAD_PROTOBUF, f"bad protobuf: {exc}"
-            )
-        except Exception as exc:
-            log.error("Node Agent dispatch failed for %s: %s", msg_type, exc, exc_info=True)
-            _publish_transport_event(
-                code="DIRTY_KERNEL",
-                message=f"BatchLinkDown dispatch failed: {exc}",
-                fence=fence,
-                dirty_kernel=True,
-            )
-            return _batch_down_failure(
-                node_agent_pb2.NODE_AGENT_INTERNAL_ERROR,
-                f"dispatch failed: {exc}",
-                dirty_kernel=True,
-            )
-
-    if msg_type == b"BatchLinkUp":
-        try:
-            request = node_agent_pb2.BatchLinkUpRequest()
-            request.ParseFromString(payload)
-            response = handle_batch_link_up(request, context=None, handles=handles, fence=fence)
-            return response.SerializeToString()
-        except DecodeError as exc:
-            log.warning("Bad protobuf for %s: %s", msg_type, exc)
-            _publish_transport_event(
-                code="COMMAND_REJECTED",
-                message=f"Bad protobuf for BatchLinkUp: {exc}",
-                fence=fence,
-            )
-            return _batch_up_failure(node_agent_pb2.NODE_AGENT_BAD_PROTOBUF, f"bad protobuf: {exc}")
-        except Exception as exc:
-            log.error("Node Agent dispatch failed for %s: %s", msg_type, exc, exc_info=True)
-            _publish_transport_event(
-                code="DIRTY_KERNEL",
-                message=f"BatchLinkUp dispatch failed: {exc}",
-                fence=fence,
-                dirty_kernel=True,
-            )
-            return _batch_up_failure(
-                node_agent_pb2.NODE_AGENT_INTERNAL_ERROR,
-                f"dispatch failed: {exc}",
-                dirty_kernel=True,
-            )
-
-    if msg_type == b"SetLatency":
-        try:
-            request = node_agent_pb2.SetLatencyRequest()
-            request.ParseFromString(payload)
-            response = handle_set_latency(request, context=None, handles=handles, fence=fence)
-            return response.SerializeToString()
-        except DecodeError as exc:
-            log.warning("Bad protobuf for %s: %s", msg_type, exc)
-            _publish_transport_event(
-                code="COMMAND_REJECTED",
-                message=f"Bad protobuf for SetLatency: {exc}",
-                fence=fence,
-            )
-            return _set_latency_failure(
-                node_agent_pb2.NODE_AGENT_BAD_PROTOBUF, f"bad protobuf: {exc}"
-            )
-        except Exception as exc:
-            log.error("Node Agent dispatch failed for %s: %s", msg_type, exc, exc_info=True)
-            _publish_transport_event(
-                code="DIRTY_KERNEL",
-                message=f"SetLatency dispatch failed: {exc}",
-                fence=fence,
-                dirty_kernel=True,
-            )
-            return _set_latency_failure(
-                node_agent_pb2.NODE_AGENT_INTERNAL_ERROR,
-                f"dispatch failed: {exc}",
-                dirty_kernel=True,
-            )
-
-    if msg_type == b"KernelInventory":
-        try:
-            request = node_agent_pb2.KernelInventoryRequest()
-            request.ParseFromString(payload)
-            response = handle_kernel_inventory(request, context=None, handles=handles, fence=fence)
-            return response.SerializeToString()
-        except DecodeError as exc:
-            log.warning("Bad protobuf for %s: %s", msg_type, exc)
-            _publish_transport_event(
-                code="COMMAND_REJECTED",
-                message=f"Bad protobuf for KernelInventory: {exc}",
-                fence=fence,
-            )
-            return _kernel_inventory_failure(
-                node_agent_pb2.NODE_AGENT_BAD_PROTOBUF, f"bad protobuf: {exc}"
-            )
-        except Exception as exc:
-            log.error("Node Agent dispatch failed for %s: %s", msg_type, exc, exc_info=True)
-            _publish_transport_event(
-                code="DIRTY_KERNEL",
-                message=f"KernelInventory dispatch failed: {exc}",
-                fence=fence,
-                dirty_kernel=True,
-            )
-            return _kernel_inventory_failure(
-                node_agent_pb2.NODE_AGENT_INTERNAL_ERROR,
-                f"dispatch failed: {exc}",
-                dirty_kernel=True,
-            )
-
-    raise AssertionError(f"unreachable operation type: {msg_type!r}")
+    try:
+        request = operation.request()
+        request.ParseFromString(payload)
+        response = operation.handle(request, context=None, handles=handles, fence=fence)
+        return response.SerializeToString()
+    except DecodeError as exc:
+        log.warning("Bad protobuf for %s: %s", name, exc)
+        _publish_transport_event(
+            code="COMMAND_REJECTED", message=f"Bad protobuf for {name}: {exc}", fence=fence
+        )
+        return _refusal(operation, node_agent_pb2.NODE_AGENT_BAD_PROTOBUF, f"bad protobuf: {exc}")
+    except Exception as exc:
+        log.error("Node Agent dispatch failed for %s: %s", name, exc, exc_info=True)
+        _publish_transport_event(
+            code="DIRTY_KERNEL",
+            message=f"{name} dispatch failed: {exc}",
+            fence=fence,
+            dirty_kernel=True,
+        )
+        return _refusal(
+            operation,
+            node_agent_pb2.NODE_AGENT_INTERNAL_ERROR,
+            f"dispatch failed: {exc}",
+            dirty_kernel=True,
+        )

@@ -20,7 +20,7 @@ from nodalarc.models.link_decisions import (
     GroundUnscheduledReason,
     GroundVisibilityRejectReason,
 )
-from nodalarc.models.link_state import SchedulingState
+from nodalarc.models.link_state import SchedulingState, SignalState
 
 # A platform service that publishes ops events and answers debug control,
 # named as the service passes it to nodal.logging.configure().
@@ -181,6 +181,11 @@ class VisibilityEvent(BaseModel):
     # long-delay peers): the contact's opening, which is this event's sim_time (the LinkState
     # field of the same name). None on every other event.
     contact_opened_at: datetime | None = None
+    # Each direction's signal after this event on a long-delay link, node_a to node_b and node_b
+    # to node_a (the LinkState fields of the same names). A change of either is an event of its
+    # own. None on every other link.
+    signal_a_to_b: SignalState | None = None
+    signal_b_to_a: SignalState | None = None
 
     @model_validator(mode="after")
     def _contact_opens_with_the_event(self) -> VisibilityEvent:
@@ -212,6 +217,10 @@ class VisibilityEvent(BaseModel):
             values["latency_a_to_b_ms"], values["latency_b_to_a_ms"] = (
                 values.get("latency_b_to_a_ms"),
                 values.get("latency_a_to_b_ms"),
+            )
+            values["signal_a_to_b"], values["signal_b_to_a"] = (
+                values.get("signal_b_to_a"),
+                values.get("signal_a_to_b"),
             )
             values["terminal_index_a"], values["terminal_index_b"] = (
                 values.get("terminal_index_b"),
@@ -824,6 +833,18 @@ class SchedulingCheckpoint(BaseModel):
         return self
 
 
+class LongDelayContactEntry(BaseModel):
+    """One long-delay pair's contact as of the anchor step: when the open contact opened (None
+    once released), the spans of master sim time the pair held its terminals (None: before the
+    session's first tick, or still held), and each direction's signal."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    opened_at: datetime | None
+    linked: tuple[tuple[float | None, float | None], ...]
+    signals: tuple[SignalState, SignalState]
+
+
 class ReplayAnchor(BaseModel):
     """Periodic full capture of the state recovery replay rebuilds.
 
@@ -855,9 +876,9 @@ class ReplayAnchor(BaseModel):
     pending_teardowns: dict[str, TeardownEntry]
     # Ground terminals still receiving from a peer the allocator released, keyed "node:index".
     receive_windows: dict[str, ReceiveWindowEntry]
-    # The opening sim time of each long-delay link's open contact, keyed "a:b". Replay
-    # rebuilds it like link_state: a contact keeps its name across an OME restart.
-    long_delay_contacts: dict[str, datetime]
+    # Each long-delay pair's contact, keyed "a:b". Replay rebuilds it like link_state: a contact
+    # keeps its name across an OME restart, and an end keeps hearing what is on its way.
+    long_delay_contacts: dict[str, LongDelayContactEntry]
     written_at: float
 
 

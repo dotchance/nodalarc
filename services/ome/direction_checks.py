@@ -22,7 +22,7 @@ applies to its own end: each end slews at its own rate and can carry its own ter
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -35,7 +35,12 @@ from nodalarc.models.link_decisions import (
 )
 from nodalarc.models.terminal_physics import TerminalBoresight
 from nodalarc.physics import PhysicsContext
-from nodalarc.physics.lighttime import Endpoint, Signals, signals_sent_at
+from nodalarc.physics.lighttime import (
+    Endpoint,
+    Signals,
+    signals_received_at,
+    signals_sent_at,
+)
 
 
 @dataclass(frozen=True)
@@ -107,6 +112,31 @@ class PairSignals:
     ) -> PairSignals:
         """Signals a sends to b and b sends to a, at ``sent_unix`` (one instant, or one per
         pair)."""
+        return cls._at(signals_sent_at, physics, shapes, endpoints, pairs, sent_unix)
+
+    @classmethod
+    def received_at(
+        cls,
+        physics: PhysicsContext,
+        shapes: Mapping[str, BodyFrame],
+        endpoints: Mapping[str, Endpoint],
+        pairs: Sequence[tuple[str, str]],
+        received_unix: float | np.ndarray,
+    ) -> PairSignals:
+        """The signals from a that arrive at b, and from b that arrive at a, at
+        ``received_unix`` (one instant, or one per pair)."""
+        return cls._at(signals_received_at, physics, shapes, endpoints, pairs, received_unix)
+
+    @classmethod
+    def _at(
+        cls,
+        signals_at: Callable[..., Signals],
+        physics: PhysicsContext,
+        shapes: Mapping[str, BodyFrame],
+        endpoints: Mapping[str, Endpoint],
+        pairs: Sequence[tuple[str, str]],
+        unix: float | np.ndarray,
+    ) -> PairSignals:
         missing = sorted({node for pair in pairs for node in pair} - set(endpoints))
         if missing:
             raise ValueError(
@@ -114,9 +144,9 @@ class PairSignals:
             )
         first = [endpoints[a] for a, _b in pairs]
         second = [endpoints[b] for _a, b in pairs]
-        instants = np.broadcast_to(np.asarray(sent_unix, dtype=np.float64), (len(pairs),))
+        instants = np.broadcast_to(np.asarray(unix, dtype=np.float64), (len(pairs),))
         return cls(
-            signals=signals_sent_at(
+            signals=signals_at(
                 physics, shapes, first + second, second + first, np.concatenate([instants] * 2)
             ),
             rows={pair: row for row, pair in enumerate(pairs)},

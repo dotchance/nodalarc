@@ -43,6 +43,7 @@ from nodalarc.models.link_state import (
     LinkStateSnapshot,
     RoutingState,
     SchedulingState,
+    SignalState,
 )
 
 from ome.link_allocator import teardown_remaining_ticks
@@ -73,6 +74,11 @@ class LinkSnapshotSource:
     latencies_ms: Mapping[tuple[str, str], tuple[float, float]]
     # The opening sim time of each long-delay link's open contact.
     contacts_opened: Mapping[tuple[str, str], datetime]
+    # Each direction's signal on every long-delay pair that is in ``link_state`` or that OME
+    # released while an end still hears the other.
+    signals: Mapping[tuple[str, str], tuple[SignalState, SignalState]]
+    # The terminal index on which a node still hears a released long-delay pair's other end.
+    receiving_terminals: Mapping[tuple[str, tuple[str, str]], int]
 
 
 def build_link_decision_snapshot(
@@ -250,6 +256,35 @@ def build_link_state_snapshot(
                 topology_mode=rule_meta.topology_mode if rule_meta is not None else None,
                 endpoint_segments=rule_meta.endpoint_segments if rule_meta is not None else None,
                 contact_opened_at=source.contacts_opened.get(pair) if up else None,
+                signal_a_to_b=source.signals[pair][0] if pair in source.signals else None,
+                signal_b_to_a=source.signals[pair][1] if pair in source.signals else None,
+            )
+        )
+
+    # A released long-delay link, down for new traffic, whose last signals still arrive.
+    for pair in sorted(set(source.signals) - set(source.link_state)):
+        rule_meta = _link_rule_metadata(pair)
+        ends = [source.receiving_terminals.get((node_id, pair)) for node_id in pair]
+        links.append(
+            LinkState.model_construct(
+                node_a=pair[0],
+                node_b=pair[1],
+                interface_a=_terminal_interface(pair[0], ends[0]) if ends[0] is not None else "",
+                interface_b=_terminal_interface(pair[1], ends[1]) if ends[1] is not None else "",
+                admin=AdminState.UP,
+                carrier=CarrierState.DOWN,
+                routing=RoutingState.UNKNOWN,
+                range_km=None,
+                latency_a_to_b_ms=None,
+                latency_b_to_a_ms=None,
+                terminal_index_a=ends[0],
+                terminal_index_b=ends[1],
+                sim_time=sim_time,
+                link_rule_id=rule_meta.link_rule_id if rule_meta is not None else None,
+                topology_mode=rule_meta.topology_mode if rule_meta is not None else None,
+                endpoint_segments=rule_meta.endpoint_segments if rule_meta is not None else None,
+                signal_a_to_b=source.signals[pair][0],
+                signal_b_to_a=source.signals[pair][1],
             )
         )
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import get_args
+from typing import NamedTuple, get_args
 
 from nodalarc.body_frames import SUPPORTED_BODY_NAMES, SupportedSurfaceBody
 from nodalarc.models.link_decisions import (
@@ -17,7 +17,7 @@ from nodalarc.models.link_decisions import (
     GroundVisibilityRejectReason,
     ObserverFrame,
 )
-from nodalarc.models.link_state import SchedulingState
+from nodalarc.models.link_state import SchedulingState, SignalState
 from nodalarc.models.terminal_physics import GroundBoresightMode, SatGroundBoresightMode
 
 
@@ -49,9 +49,26 @@ PairStates = dict[tuple[str, str], tuple[bool, bool, SchedulingState]]
 # Keyed by (node id, terminal index): a station's termN or a satellite's gndN.
 ReceiveWindows = dict[tuple[str, int], ReceiveWindow]
 
-# The sim time each long-delay link's open contact opened, by node pair. Carried from
-# tick to tick like the pair states, reset at a seek, and captured in the replay anchor.
-LongDelayContacts = dict[tuple[str, str], datetime]
+
+# A span of master sim time (unix): its start, or None before the session's first tick or the seek,
+# and its end, or None while it lasts.
+type Span = tuple[float | None, float | None]
+
+
+class LongDelayContact(NamedTuple):
+    """A long-delay pair's contact, open or still draining (``ome.long_delay_signals``)."""
+
+    # The sim time the open contact opened, or None once the pair gave its terminals up.
+    opened_at: datetime | None
+    # The spans the pair held its terminals, oldest first.
+    linked: tuple[Span, ...]
+    # Each direction's signal at the tick, in node-pair order.
+    signals: tuple[SignalState, SignalState]
+
+
+# Every long-delay pair's contact, by node pair. Carried from tick to tick like the pair states,
+# reset at a seek, and captured in the replay anchor.
+LongDelayContacts = dict[tuple[str, str], LongDelayContact]
 
 
 @dataclass(frozen=True)

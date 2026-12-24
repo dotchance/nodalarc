@@ -505,6 +505,7 @@ typecheck: ## Type-check Builder, session-configuration, and OME frame authority
 		services/ome/event_stream.py \
 		services/ome/ground_visibility_engine.py \
 		services/ome/isl_engine.py \
+		services/ome/long_delay_signals.py \
 		services/ome/propagation_engine.py \
 		services/ome/snapshot_builder.py \
 		services/ome/visibility.py

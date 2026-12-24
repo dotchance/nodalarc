@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -59,6 +59,7 @@ from nodalarc.ome_runtime import (
     satellite_node_id,
 )
 from nodalarc.physics import PhysicsContext, advance_mean_elements, body_fixed_from_geodetic
+from nodalarc.physics.lighttime import Endpoint
 from nodalarc.physics.satellites import orbit_model_for
 
 from ome.direction_checks import PairSignals
@@ -78,11 +79,21 @@ from ome.isl_engine import (
     IslTerminalConstraints,
     SpacePair,
     evaluate_space_feasibility,
+    isl_direction_reasons,
+    pair_limits,
 )
 from ome.link_allocator import (
     LinkAllocationResult,
     UsablePair,
     allocate_links,
+)
+from ome.long_delay_signals import (
+    NO_SIGNALS,
+    DirectionSignal,
+    PairSignal,
+    advance_long_delay_contacts,
+    close_deaf_windows,
+    keeps_link,
 )
 from ome.propagation_engine import (
     PropagatedState,
@@ -105,6 +116,7 @@ from ome.telemetry import (
     StepTimings,
 )
 from ome.types import (
+    GroundVisibilityDecision,
     GroundVisibilityDecisionMap,
     LongDelayContacts,
     MbbTeardownState,
@@ -218,9 +230,11 @@ def space_usable_pairs(
     *,
     pairs: Sequence[AssignedSpacePair],
     feasibility: Mapping[tuple[str, str], IslFeasibilityResult],
+    kept: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[UsablePair]:
     """The allocator's usable pairs for one tick among the pairs between two space nodes whose
-    terminals OME assigns per pass. Each carries its link rule and the pool it draws on at each
+    terminals OME assigns: those physics finds usable, and those held that one direction keeps
+    (``kept``). Each carries its link rule and the pool it draws on at each
     node. Neither node states scheduling, so the pair carries no view."""
     return [
         UsablePair(
@@ -233,7 +247,7 @@ def space_usable_pairs(
             view_b=None,
         )
         for item in pairs
-        if feasibility[item.pair].feasible
+        if feasibility[item.pair].feasible or item.pair in kept
     ]
 
 
@@ -367,7 +381,7 @@ class TimelineEvent:
 # Per-step computation — extracted for real-time stepped emission
 # ---------------------------------------------------------------------------
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)
@@ -463,6 +477,25 @@ class StepContext:
                 constraints_b=limits(item.end_b),
             )
             for item in self.assigned_space_pairs
+        ]
+
+    @cached_property
+    def long_delay_space_pairs(self) -> list[SpacePair]:
+        """The long-delay pairs between two space nodes."""
+        return [
+            item
+            for item in self.assigned_space_candidates
+            if item.pair in self.long_delay_access_pairs
+        ]
+
+    @cached_property
+    def long_delay_ground_pairs(self) -> list[tuple[str, str]]:
+        """The long-delay ground pairs, each as (station, satellite)."""
+        return [
+            (gs_id, sat_id)
+            for gs_id, sat_ids in self.ground_candidate_satellites_by_gs.items()
+            for sat_id in sat_ids
+            if (min(gs_id, sat_id), max(gs_id, sat_id)) in self.long_delay_access_pairs
         ]
 
     @cached_property
@@ -956,6 +989,8 @@ def _build_link_snapshot_source(
     long_delay_contacts: LongDelayContacts,
     decisions: Mapping[tuple[str, str], PairDecision],
     allocation: LinkAllocationResult,
+    long_delay_pairs: frozenset[tuple[str, str]],
+    receive_windows: ReceiveWindows,
 ) -> LinkSnapshotSource:
     """Derive authoritative snapshot state from current tick facts.
 
@@ -998,28 +1033,151 @@ def _build_link_snapshot_source(
         pending_teardowns=dict(allocation.pending_teardowns),
         ranges_km=ranges_km,
         latencies_ms=latencies_ms,
-        # A copy: the pacing loop changes the contacts in place on the next tick, and the
-        # snapshot is built later on the publisher thread.
-        contacts_opened=dict(long_delay_contacts),
+        # Copies: the pacing loop changes the contacts and the windows in place on the next
+        # tick, and the snapshot is built later on the publisher thread.
+        contacts_opened={
+            pair: contact.opened_at
+            for pair, contact in long_delay_contacts.items()
+            if contact.opened_at is not None
+        },
+        signals={
+            pair: (long_delay_contacts[pair].signals if pair in long_delay_contacts else NO_SIGNALS)
+            for pair in sorted(long_delay_pairs)
+            if pair in link_state or pair in long_delay_contacts
+        },
+        receiving_terminals={
+            (node_id, window.old_pair): index
+            for (node_id, index), window in receive_windows.items()
+            if window.old_pair in long_delay_contacts
+        },
     )
 
 
-def _track_long_delay_contacts(
-    long_delay_contacts: LongDelayContacts,
+def _long_delay_pair_signals(
+    ctx: StepContext,
     *,
-    pairs: frozenset[tuple[str, str]],
-    up: Callable[[tuple[str, str]], bool],
-    sim_time: datetime,
-) -> None:
-    """Open a contact on each long-delay link of ``pairs`` that is visible and scheduled (``up``)
-    and has none, at this tick; end the contact of each that is not. A pass that ends and a later
-    pass between the same pair are two contacts. A caller that starts with no contacts (one tick, or
-    a window from a given state) opens the contacts of the links already up at its first tick."""
-    for pair in pairs:
-        if up(pair):
-            long_delay_contacts.setdefault(pair, sim_time)
+    endpoints: Mapping[str, Endpoint],
+    sent: PairSignals,
+    sat_states: Mapping[str, PropagatedState],
+    sim_time_unix: float,
+) -> dict[tuple[str, str], PairSignal]:
+    """Both directions of every long-delay pair at a tick, from geometry alone: the signal sent
+    now (the tick's own, ``sent``) and the signal arriving now, each against both ends' limits."""
+    ground, space = ctx.long_delay_ground_pairs, ctx.long_delay_space_pairs
+    if not ground and not space:
+        return {}
+    arriving = PairSignals.received_at(
+        ctx.physics,
+        ctx.body_frames,
+        endpoints,
+        [*ground, *(item.pair for item in space)],
+        sim_time_unix,
+    )
+    found: dict[tuple[str, str], PairSignal] = {}
+
+    sent_up, sent_down = ctx.ground_geometry.open_directions(ground, *sent.directions(ground))
+    arriving_up, arriving_down = arriving.directions(ground)
+    heard_up, heard_down = ctx.ground_geometry.open_directions(ground, arriving_up, arriving_down)
+    for row, (gs_id, sat_id) in enumerate(ground):
+        up = DirectionSignal(sent_up[row], heard_up[row], float(arriving_up.light_time_s[row]))
+        down = DirectionSignal(
+            sent_down[row], heard_down[row], float(arriving_down.light_time_s[row])
+        )
+        if gs_id < sat_id:
+            found[(gs_id, sat_id)] = PairSignal(a_to_b=up, b_to_a=down)
         else:
-            long_delay_contacts.pop(pair, None)
+            found[(sat_id, gs_id)] = PairSignal(a_to_b=down, b_to_a=up)
+
+    pairs = [item.pair for item in space]
+    limits = [
+        pair_limits(
+            item,
+            polar_seam=ctx.polar_seam_enabled
+            and sat_states[item.pair[0]].central_body == sat_states[item.pair[1]].central_body,
+        )
+        for item in space
+    ]
+    (sent_ab, sent_ba), (heard_ab, heard_ba) = (
+        isl_direction_reasons(
+            signals=signals,
+            body_frames=ctx.body_frames,
+            pairs=pairs,
+            limits=limits,
+            latitude_threshold_deg=ctx.latitude_threshold_deg,
+        )
+        for signals in (sent, arriving)
+    )
+    arriving_ab, arriving_ba = arriving.directions(pairs)
+    for row, item in enumerate(space):
+        # Two terminals of different types never hear each other.
+        matched = item.constraints_a.terminal_type == item.constraints_b.terminal_type
+        found[item.pair] = PairSignal(
+            a_to_b=DirectionSignal(
+                matched and sent_ab[row] == "ok",
+                matched and heard_ab[row] == "ok",
+                float(arriving_ab.light_time_s[row]),
+            ),
+            b_to_a=DirectionSignal(
+                matched and sent_ba[row] == "ok",
+                matched and heard_ba[row] == "ok",
+                float(arriving_ba.light_time_s[row]),
+            ),
+        )
+    return found
+
+
+def _keep_working_directions(
+    decisions: dict[tuple[str, str], PairDecision],
+    *,
+    held: Mapping[tuple[str, str], tuple[int, int]],
+    signals: Mapping[tuple[str, str], PairSignal],
+) -> frozenset[tuple[str, str]]:
+    """The held long-delay pairs that one direction alone keeps, marked usable in ``decisions``
+    in place. Physics refuses such a pair a new link, since that needs both directions."""
+    kept = frozenset(
+        pair
+        for pair in held
+        if pair in signals and not decisions[pair].visible and keeps_link(signals[pair])
+    )
+    for pair in kept:
+        decision = decisions[pair]
+        if isinstance(decision, GroundVisibilityDecision):
+            decisions[pair] = replace(
+                decision, visible=True, reject_reason="ok", rejecting_endpoint="none"
+            )
+        else:
+            assert isinstance(decision, SpacePairDecision)
+            decisions[pair] = replace(decision, visible=True, reject_reason="ok")
+    return kept
+
+
+def _with_kept_ground_views(
+    visible_per_station: Mapping[str, Sequence[GroundVisibility]],
+    *,
+    kept: frozenset[tuple[str, str]],
+    decisions: Mapping[tuple[str, str], PairDecision],
+) -> dict[str, list[GroundVisibility]]:
+    """Each station's usable satellites, with those that one direction alone keeps. Such a
+    satellite has no time left in its pass."""
+    views = {gs_id: list(visible) for gs_id, visible in visible_per_station.items()}
+    for pair in sorted(kept):
+        decision = decisions[pair]
+        if not isinstance(decision, GroundVisibilityDecision):
+            continue
+        gs_id = pair[0] if pair[0] in views else pair[1]
+        views[gs_id].append(
+            GroundVisibility(
+                sat_id=pair[1] if pair[0] == gs_id else pair[0],
+                visible=True,
+                elevation_deg=decision.elevation_deg,
+                range_km=decision.range_km,
+                remaining_visible_s=0.0,
+                reject_reason="ok",
+                azimuth_deg=decision.azimuth_deg,
+                sat_off_nadir_deg=decision.sat_off_nadir_deg,
+            )
+        )
+    return views
 
 
 def compute_step(
@@ -1047,9 +1205,9 @@ def compute_step(
     state: a caller that runs more than one tick threads it, or terminals look free while they
     still receive. A single-tick caller passes None and starts from no reception.
 
-    long_delay_contacts holds the opening of each long-delay link's open contact, mutated in place and
-    reset wherever link_state resets. A caller that passes None starts from no contacts, so the
-    long-delay links up at this tick open their contacts at it.
+    long_delay_contacts holds each long-delay pair's contact (``ome.long_delay_signals``), mutated in
+    place and reset wherever link_state resets. A caller that passes None starts from no contacts, so
+    the long-delay links up at this tick open their contacts at it.
 
     Returns a StepResult with named physics, scheduling, and allocation fields.
 
@@ -1163,6 +1321,20 @@ def compute_step(
         },
     }
 
+    # What each direction of every long-delay pair does by itself. A held pair stays usable while
+    # one direction works; a new link needs both.
+    with timings.measure(SEG_SIGNALS):
+        long_delay_signals = _long_delay_pair_signals(
+            ctx,
+            endpoints=signal_endpoints,
+            sent=tick_signals,
+            sat_states=sat_states,
+            sim_time_unix=epoch_unix + dt,
+        )
+    kept = _keep_working_directions(
+        allocated_decisions, held=current_associations, signals=long_delay_signals
+    )
+
     # 6. Scored, hysteresis-aware link allocation of every usable pair on assigned terminals.
     # A ground station that states scheduling chooses by its policy. NodalArc's default
     # chooses for every other station and among the pairs between two space nodes.
@@ -1171,12 +1343,18 @@ def compute_step(
             step=step,
             usable=[
                 *ground_usable_pairs(
-                    visible_per_station=ground_visibility.visible_per_station,
+                    visible_per_station=_with_kept_ground_views(
+                        ground_visibility.visible_per_station,
+                        kept=kept,
+                        decisions=allocated_decisions,
+                    ),
                     gs_reference_bodies=ctx.gs_reference_bodies,
                     stating_nodes=ctx.stating_nodes,
                     pair_pools=ctx.ground_pair_pools,
                 ),
-                *space_usable_pairs(pairs=ctx.assigned_space_pairs, feasibility=space_feasibility),
+                *space_usable_pairs(
+                    pairs=ctx.assigned_space_pairs, feasibility=space_feasibility, kept=kept
+                ),
             ],
             current_associations=current_associations,
             pending_teardowns=mbb_pending_teardowns,
@@ -1206,9 +1384,21 @@ def compute_step(
             },
             receive_windows=receive_windows if receive_windows is not None else {},
         )
-    if receive_windows is not None and link_allocation.receive_windows is not None:
-        receive_windows.clear()
-        receive_windows.update(link_allocation.receive_windows)
+    if receive_windows is None:
+        receive_windows = {}
+    receive_windows.clear()
+    receive_windows.update(link_allocation.receive_windows or {})
+    previous_signals = {pair: contact.signals for pair, contact in long_delay_contacts.items()}
+    advance_long_delay_contacts(
+        long_delay_contacts,
+        signals=long_delay_signals,
+        associations=link_allocation.associations,
+        receive_windows=receive_windows,
+        sim_time=sim_time,
+        # A session or a seek that starts at this tick, and not a window that continues one.
+        first_tick=step == 0 and not current_associations,
+    )
+    close_deaf_windows(receive_windows, long_delay_contacts, ctx.long_delay_access_pairs)
     # 7. Emit visibility events on state changes of the allocated pairs (triple state).
     with timings.measure(SEG_DIFF):
         link_diff = diff_allocated_visibility_events(
@@ -1218,15 +1408,11 @@ def compute_step(
             previous_state=link_state,
             terminal_types=ctx.allocated_pair_terminal_types,
             long_delay_pairs=ctx.long_delay_access_pairs,
+            signals={pair: contact.signals for pair, contact in long_delay_contacts.items()},
+            previous_signals=previous_signals,
         )
         link_state.clear()
         link_state.update(link_diff.state)
-        _track_long_delay_contacts(
-            long_delay_contacts,
-            pairs=ctx.long_delay_access_pairs,
-            up=lambda pair: link_state.get(pair, (False, False, "active"))[:2] == (True, True),
-            sim_time=sim_time,
-        )
         events.extend(
             TimelineEvent(timestamp_s, "VisibilityEvent", event) for event in link_diff.events
         )
@@ -1235,6 +1421,8 @@ def compute_step(
             long_delay_contacts=long_delay_contacts,
             decisions=allocated_decisions,
             allocation=link_allocation,
+            long_delay_pairs=ctx.long_delay_access_pairs,
+            receive_windows=receive_windows,
         )
 
     return StepResult(

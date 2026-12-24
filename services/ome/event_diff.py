@@ -21,10 +21,11 @@ from nodalarc.models.events import (
     VisibilityEvent,
     VisibilityRejectReason,
 )
-from nodalarc.models.link_state import SchedulingState
+from nodalarc.models.link_state import SchedulingState, SignalState
 
 from ome.isl_engine import IslFeasibilityResult
 from ome.link_allocator import LinkAllocationResult
+from ome.long_delay_signals import NO_SIGNALS
 from ome.types import PairStates
 
 
@@ -87,11 +88,17 @@ def diff_allocated_visibility_events(
     previous_state: Mapping[tuple[str, str], tuple[bool, bool, SchedulingState]],
     terminal_types: Mapping[tuple[str, str], str],
     long_delay_pairs: frozenset[tuple[str, str]],
+    signals: Mapping[tuple[str, str], tuple[SignalState, SignalState]],
+    previous_signals: Mapping[tuple[str, str], tuple[SignalState, SignalState]],
 ) -> AllocatedEventDiff:
     """Emit VisibilityEvents for changed visibility/allocation state of the pairs the
     allocator chooses among: ground pairs and pairs between two space nodes alike.
 
     Consumes one typed decision per pair (``PairDecision``) by named field.
+
+    On a long-delay pair a change of either direction's signal is an event too, since each end
+    learns of a change at its own time (``ome.long_delay_signals``). ``signals`` and
+    ``previous_signals`` hold the pairs with a contact at this tick and the last one.
 
     Reason propagation: every emitted event carries both
     ``visibility_reject_reason`` (from the typed
@@ -112,7 +119,10 @@ def diff_allocated_visibility_events(
         new_state = (decision.visible, scheduled, sched_state)
 
         previous = state.get(pair, (False, False, "active"))
-        if new_state == previous:
+        directions = signals.get(pair, NO_SIGNALS) if pair in long_delay_pairs else None
+        if new_state == previous and (
+            directions is None or directions == previous_signals.get(pair, NO_SIGNALS)
+        ):
             continue
 
         state[pair] = new_state
@@ -164,6 +174,8 @@ def diff_allocated_visibility_events(
                 visibility_reject_reason=decision.reject_reason,
                 unscheduled_reason=unscheduled_reason,
                 contact_opened_at=sim_time if opens_contact else None,
+                signal_a_to_b=directions[0] if directions else None,
+                signal_b_to_a=directions[1] if directions else None,
             )
         )
 

@@ -402,6 +402,8 @@ class TestLinkStateSnapshotEpochId:
                 ranges_km={pair: 2000.0},
                 latencies_ms={pair: (6.6713, 6.6716)},
                 contacts_opened={},
+                signals={},
+                receiving_terminals={},
             ),
             terminal_interface_names={node_id: {0: "isl0"} for node_id in pair},
             handover_modes={},

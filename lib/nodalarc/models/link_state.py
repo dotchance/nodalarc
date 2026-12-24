@@ -30,6 +30,11 @@ from nodalarc.models.link_rules import TopologyMode
 # teardown ("teardown") or schedules it ("active").
 type SchedulingState = Literal["active", "teardown"]
 
+# One direction of a long-delay link at an instant. ``opening``: the transmitter sends and the
+# receiver does not hear it yet. ``open``: it sends and is heard. ``draining``: what leaves now is
+# lost, and what left earlier is still heard. ``closed``: neither.
+type SignalState = Literal["opening", "open", "draining", "closed"]
+
 
 class AdminState(StrEnum):
     """Interface administrative state. Lowest layer."""
@@ -93,7 +98,21 @@ class LinkState(BaseModel):
     # (``contact_id``): the Node Agent keeps one delay queue per contact, and a command for one
     # contact never changes another.
     contact_opened_at: datetime | None = None
+    # Each direction's signal on a long-delay link: node_a to node_b and node_b to node_a. A link
+    # OME released stays in the snapshot, with its carrier down, while an end still hears the
+    # other. None on every other link.
+    signal_a_to_b: SignalState | None = None
+    signal_b_to_a: SignalState | None = None
     sim_time: datetime
+
+    @model_validator(mode="after")
+    def _both_signals_or_neither(self) -> LinkState:
+        if (self.signal_a_to_b is None) != (self.signal_b_to_a is None):
+            raise ValueError(
+                f"link {self.node_a}<->{self.node_b} states one direction's signal without the "
+                "other's"
+            )
+        return self
 
     @model_validator(mode="after")
     def _contact_only_on_an_up_isl(self) -> LinkState:

@@ -136,18 +136,18 @@ def _end_limits(constraints: IslTerminalConstraints) -> EndLimits:
     )
 
 
-def isl_pair_reasons(
+def isl_direction_reasons(
     *,
     signals: PairSignals,
     body_frames: Mapping[str, BodyFrame],
     pairs: Sequence[tuple[str, str]],
     limits: Sequence[PairLimits],
     latitude_threshold_deg: float,
-) -> list[str]:
-    """Per ISL candidate, "ok" or the first failing constraint of its two directions (a->b
-    before b->a), each end held to its own terminal's limits."""
+) -> tuple[list[str], list[str]]:
+    """Per candidate and direction (a->b, then b->a), "ok" or the first failing constraint, each
+    end held to its own terminal's limits."""
     if not pairs:
-        return []
+        return [], []
     forward, backward = signals.directions(pairs)
     a_ends, b_ends, seam = pair_tables(limits)
     reasons = []
@@ -156,15 +156,31 @@ def isl_pair_reasons(
             (np.abs(_latitudes_deg(direction.transmitter, body_frames)) > latitude_threshold_deg)
             | (np.abs(_latitudes_deg(direction.receiver, body_frames)) > latitude_threshold_deg)
         )
-        reasons.append(
-            direction_reasons(
-                DirectionEnds.from_signals(direction), transmitter, receiver, polar_seam=polar
-            ).reason
+        verdict = direction_reasons(
+            DirectionEnds.from_signals(direction), transmitter, receiver, polar_seam=polar
         )
-    return [
-        str(ahead) if ahead != "ok" else str(back)
-        for ahead, back in zip(reasons[0], reasons[1], strict=True)
-    ]
+        reasons.append([str(reason) for reason in verdict.reason])
+    return reasons[0], reasons[1]
+
+
+def isl_pair_reasons(
+    *,
+    signals: PairSignals,
+    body_frames: Mapping[str, BodyFrame],
+    pairs: Sequence[tuple[str, str]],
+    limits: Sequence[PairLimits],
+    latitude_threshold_deg: float,
+) -> list[str]:
+    """Per candidate, "ok" or the first failing constraint of its two directions (a->b before
+    b->a)."""
+    ahead, back = isl_direction_reasons(
+        signals=signals,
+        body_frames=body_frames,
+        pairs=pairs,
+        limits=limits,
+        latitude_threshold_deg=latitude_threshold_deg,
+    )
+    return [one if one != "ok" else other for one, other in zip(ahead, back, strict=True)]
 
 
 @dataclass(frozen=True)
@@ -176,6 +192,15 @@ class SpacePair:
     link_type: str
     constraints_a: IslTerminalConstraints
     constraints_b: IslTerminalConstraints
+
+
+def pair_limits(item: SpacePair, *, polar_seam: bool) -> PairLimits:
+    """A candidate's two ends' limits. The polar seam applies between planes of one body."""
+    return PairLimits(
+        a=_end_limits(item.constraints_a),
+        b=_end_limits(item.constraints_b),
+        polar_seam=polar_seam and item.link_type == "cross_plane_isl",
+    )
 
 
 def evaluate_space_feasibility(
@@ -261,12 +286,9 @@ def evaluate_space_feasibility(
                 constraints_a=constraints_a,
                 constraints_b=constraints_b,
                 range_km=range_km,
-                limits=PairLimits(
-                    a=_end_limits(constraints_a),
-                    b=_end_limits(constraints_b),
-                    polar_seam=polar_seam_enabled
-                    and item.link_type == "cross_plane_isl"
-                    and state_a.central_body == state_b.central_body,
+                limits=pair_limits(
+                    item,
+                    polar_seam=polar_seam_enabled and state_a.central_body == state_b.central_body,
                 ),
                 applied_tracking_rate=applied_tracking_rate,
             )

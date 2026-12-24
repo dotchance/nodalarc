@@ -63,6 +63,8 @@ def _snapshot_source(
         ranges_km=ranges_km,
         latencies_ms=latencies_ms,
         contacts_opened={},
+        signals={},
+        receiving_terminals={},
     )
 
 

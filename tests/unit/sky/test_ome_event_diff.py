@@ -106,6 +106,8 @@ def test_a_link_between_satellites_emits_only_state_changes_and_keeps_the_ticks_
         ),
         "terminal_types": {pair: "optical"},
         "long_delay_pairs": frozenset(),
+        "signals": {},
+        "previous_signals": {},
     }
     diff = diff_allocated_visibility_events(**tick, previous_state={})
 
@@ -136,6 +138,8 @@ def test_ground_event_diff_sets_terminal_indices_and_one_way_latency():
     decision = _decision(pair, visible=True, range_km=2000.0, elevation_deg=37.5)
     diff = diff_allocated_visibility_events(
         long_delay_pairs=frozenset(),
+        signals={},
+        previous_signals={},
         sim_time=SIM,
         visibility_decisions={pair: decision},
         allocation=allocation,
@@ -168,6 +172,8 @@ def test_ground_event_diff_marks_mbb_teardown_state():
 
     diff = diff_allocated_visibility_events(
         long_delay_pairs=frozenset(),
+        signals={},
+        previous_signals={},
         sim_time=SIM,
         visibility_decisions={
             pair: _decision(pair, visible=True, range_km=1900.0, elevation_deg=25.0)
@@ -206,6 +212,8 @@ def test_ground_event_diff_propagates_visibility_reject_reason_for_invisible_pai
 
     diff = diff_allocated_visibility_events(
         long_delay_pairs=frozenset(),
+        signals={},
+        previous_signals={},
         sim_time=SIM,
         visibility_decisions={
             pair: _decision(
@@ -258,6 +266,8 @@ def test_ground_event_diff_propagates_unscheduled_reason_for_visible_but_unalloc
 
     diff = diff_allocated_visibility_events(
         long_delay_pairs=frozenset(),
+        signals={},
+        previous_signals={},
         sim_time=SIM,
         visibility_decisions={
             pair: _decision(pair, visible=True, range_km=900.0, elevation_deg=80.0),
@@ -295,6 +305,8 @@ def test_ground_event_diff_fails_loud_when_allocator_omits_attribution_for_visib
     with pytest.raises(ValueError, match="did not attribute an unscheduled_reason"):
         diff_allocated_visibility_events(
             long_delay_pairs=frozenset(),
+            signals={},
+            previous_signals={},
             sim_time=SIM,
             visibility_decisions={
                 pair: _decision(pair, visible=True, range_km=900.0, elevation_deg=80.0),
@@ -321,6 +333,8 @@ def test_ground_event_diff_clears_unscheduled_reason_for_scheduled_pair():
 
     diff = diff_allocated_visibility_events(
         long_delay_pairs=frozenset(),
+        signals={},
+        previous_signals={},
         sim_time=SIM,
         visibility_decisions={
             pair: _decision(pair, visible=True, range_km=900.0, elevation_deg=80.0)
@@ -354,6 +368,8 @@ def test_a_pass_between_long_delay_ground_peers_opens_a_contact_once():
         )
         return diff_allocated_visibility_events(
             long_delay_pairs=frozenset({pair}),
+            signals={},
+            previous_signals={},
             sim_time=SIM,
             visibility_decisions={
                 pair: _decision(

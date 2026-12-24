@@ -28,10 +28,11 @@ from nodalarc.scheduling_checkpoint import (
     encode_retained_replay_anchor,
 )
 from ome.event_diff import SpacePairDecision, diff_allocated_visibility_events
-from ome.event_stream import _track_long_delay_contacts
 from ome.link_allocator import LinkAllocationResult
+from ome.long_delay_signals import DirectionSignal, PairSignal, advance_long_delay_contacts
 from ome.replay_anchor import build_replay_anchor, replay_state_from_anchor
 from ome.snapshot_builder import LinkSnapshotSource, build_link_state_snapshot
+from ome.types import LongDelayContact
 
 T0 = datetime(2027, 2, 19, tzinfo=UTC)
 TRUNK = ("earth-relay", "mars-relay")
@@ -66,20 +67,20 @@ def _allocation(*pairs: tuple[str, str]) -> LinkAllocationResult:
 
 def test_a_contact_opens_at_the_tick_its_link_comes_up_and_keeps_that_opening():
     contacts: dict = {}
-    states = [(False, False), (True, True), (True, True), (True, False), (True, True)]
+    good = DirectionSignal(sent_now=True, heard_now=True, heard_light_time_s=0.6)
     seen = []
-    for tick, state in enumerate(states):
-        sim_time = T0 + timedelta(seconds=tick)
-        links = {TRUNK: state, LOCAL: (True, True)}
-        _track_long_delay_contacts(
+    for tick, held in enumerate([False, True, True, False, True]):
+        advance_long_delay_contacts(
             contacts,
-            pairs=frozenset({TRUNK}),
-            up=lambda pair, links=links: links.get(pair) == (True, True),
-            sim_time=sim_time,
+            signals={TRUNK: PairSignal(good, good)},
+            associations={TRUNK: (0, 0), LOCAL: (0, 0)} if held else {LOCAL: (0, 0)},
+            receive_windows={},
+            sim_time=T0 + timedelta(seconds=tick),
+            first_tick=tick == 0,
         )
-        seen.append(contacts.get(TRUNK))
-    # Down: none. Up at tick 1: opened then, and still that opening at tick 2. Visible but not
-    # scheduled at tick 3: the contact ended. Up again at tick 4: a new contact.
+        seen.append(contacts[TRUNK].opened_at if TRUNK in contacts else None)
+    # Not linked: none. Linked at tick 1: opened then, and still that opening at tick 2.
+    # Released at tick 3: the contact ended. Linked again at tick 4: a new contact.
     assert seen == [
         None,
         T0 + timedelta(seconds=1),
@@ -100,10 +101,14 @@ def test_the_event_that_brings_a_long_delay_link_up_opens_its_contact():
         previous_state={},
         terminal_types=both,
         long_delay_pairs=frozenset({TRUNK}),
+        signals={TRUNK: ("opening", "opening")},
+        previous_signals={},
     )
     by_pair = {(event.node_a, event.node_b): event for event in up.events}
     assert by_pair[TRUNK].contact_opened_at == T0
     assert by_pair[LOCAL].contact_opened_at is None
+    assert (by_pair[TRUNK].signal_a_to_b, by_pair[TRUNK].signal_b_to_a) == ("opening", "opening")
+    assert (by_pair[LOCAL].signal_a_to_b, by_pair[LOCAL].signal_b_to_a) == (None, None)
 
     later = T0 + timedelta(minutes=5)
     down = diff_allocated_visibility_events(
@@ -113,6 +118,8 @@ def test_the_event_that_brings_a_long_delay_link_up_opens_its_contact():
         previous_state=up.state,
         terminal_types=both,
         long_delay_pairs=frozenset({TRUNK}),
+        signals={TRUNK: ("draining", "draining")},
+        previous_signals={TRUNK: ("open", "open")},
     )
     (event,) = down.events
     assert not event.visible
@@ -131,6 +138,8 @@ def _source(link_state, contacts) -> LinkSnapshotSource:
             if state == (True, True)
         },
         contacts_opened=contacts,
+        signals=dict.fromkeys(contacts, ("open", "open")),
+        receiving_terminals={},
     )
 
 
@@ -220,6 +229,7 @@ def test_the_models_refuse_a_contact_where_no_contact_can_be():
 
 
 def test_the_replay_anchor_keeps_each_contact_opening():
+    held = {TRUNK: LongDelayContact(T0, ((T0.timestamp(), None),), ("opening", "open"))}
     anchor = build_replay_anchor(
         epoch_id=3,
         step=12,
@@ -227,13 +237,13 @@ def test_the_replay_anchor_keeps_each_contact_opening():
         associations={},
         teardowns={},
         receive_windows={},
-        long_delay_contacts={TRUNK: T0},
+        long_delay_contacts=held,
         written_at=1.0,
     )
     decoded = decode_retained_replay_anchor(encode_retained_replay_anchor(anchor))
     assert decoded is not None
     *_rest, contacts = replay_state_from_anchor(decoded)
-    assert contacts == {TRUNK: T0}
+    assert contacts == held
 
 
 def test_a_shipped_trunk_keeps_its_contact_while_up_and_a_seek_opens_a_new_one():

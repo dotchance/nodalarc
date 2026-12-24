@@ -23,6 +23,7 @@ from ome.direction_checks import (
     DirectionEnds,
     EndLimits,
     EndTable,
+    GroundDirections,
     GroundPairVerdict,
     PairSignals,
     SpaceRegard,
@@ -229,25 +230,40 @@ class GroundGeometry:
                 "session's ground geometry"
             ) from exc
 
-    def verdicts(
+    def _directions(
         self, pairs: Sequence[tuple[str, str]], uplink_signals: Signals, downlink_signals: Signals
-    ) -> list[GroundPairVerdict]:
-        """Each (gs, sat) candidate's verdict from its two signals, row-aligned with ``pairs``:
-        the station transmits the uplink, the satellite the downlink."""
-        if not pairs:
-            return []
+    ) -> tuple[GroundDirections, GroundDirections]:
+        """Each (gs, sat) candidate's two signals against both ends' limits, row-aligned with
+        ``pairs``: the station transmits the uplink, the satellite the downlink."""
         rows = np.array([self._row(gs_id, sat_id) for gs_id, sat_id in pairs])
         up = DirectionEnds.from_signals(uplink_signals)
         down = DirectionEnds.from_signals(downlink_signals)
         station = self._station_table.take(rows)
         satellite = self._satellite_table.take(rows)
-        uplink = ground_directions(
-            direction_reasons(up, station, satellite), station_transmits=True
+        return (
+            ground_directions(direction_reasons(up, station, satellite), station_transmits=True),
+            ground_directions(direction_reasons(down, satellite, station), station_transmits=False),
         )
-        downlink = ground_directions(
-            direction_reasons(down, satellite, station), station_transmits=False
+
+    def verdicts(
+        self, pairs: Sequence[tuple[str, str]], uplink_signals: Signals, downlink_signals: Signals
+    ) -> list[GroundPairVerdict]:
+        """Each (gs, sat) candidate's verdict from its two signals, row-aligned with ``pairs``."""
+        if not pairs:
+            return []
+        return ground_pair_verdicts(*self._directions(pairs, uplink_signals, downlink_signals))
+
+    def open_directions(
+        self, pairs: Sequence[tuple[str, str]], uplink_signals: Signals, downlink_signals: Signals
+    ) -> tuple[list[bool], list[bool]]:
+        """Whether each (gs, sat) candidate's uplink and its downlink are good, one by one."""
+        if not pairs:
+            return [], []
+        uplink, downlink = self._directions(pairs, uplink_signals, downlink_signals)
+        return (
+            [bool(reason == "ok") for reason in uplink.reason],
+            [bool(reason == "ok") for reason in downlink.reason],
         )
-        return ground_pair_verdicts(uplink, downlink)
 
 
 def _limits(

@@ -19,16 +19,17 @@ anchor tick.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 
 from nodalarc.models.events import (
     CheckpointAssociation,
+    LongDelayContactEntry,
     ReceiveWindowEntry,
     ReplayAnchor,
     TeardownEntry,
 )
 
 from ome.types import (
+    LongDelayContact,
     LongDelayContacts,
     MbbTeardown,
     MbbTeardownState,
@@ -107,7 +108,12 @@ def build_replay_anchor(
             )
             for (node_id, index), window in receive_windows.items()
         },
-        long_delay_contacts={pair_key(p): opened for p, opened in long_delay_contacts.items()},
+        long_delay_contacts={
+            pair_key(pair): LongDelayContactEntry(
+                opened_at=contact.opened_at, linked=contact.linked, signals=contact.signals
+            )
+            for pair, contact in long_delay_contacts.items()
+        },
         written_at=written_at,
     )
 
@@ -146,8 +152,9 @@ def replay_state_from_anchor(
         )
         for entry in anchor.receive_windows.values()
     }
-    contacts: dict[tuple[str, str], datetime] = {
-        _key_pair(k): opened for k, opened in anchor.long_delay_contacts.items()
+    contacts: LongDelayContacts = {
+        _key_pair(k): LongDelayContact(entry.opened_at, entry.linked, entry.signals)
+        for k, entry in anchor.long_delay_contacts.items()
     }
     return link_state, associations, teardowns, windows, contacts
 

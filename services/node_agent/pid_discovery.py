@@ -75,12 +75,10 @@ class StaticNeighbors:
 @dataclass(frozen=True, slots=True)
 class NodeManifestFacts:
     """What the wiring manifest requires of one local node's kernel state: its MPLS requirement,
-    the peers it can reach over a long-delay link with the addresses pinned for each, and whether
-    the admin state of its terminal interfaces follows their links."""
+    and the peers it can reach over a long-delay link with the addresses pinned for each."""
 
     mpls_enable: bool
     long_delay_access_peers: tuple[tuple[str, tuple[str, ...]], ...]
-    terminal_admin_follows_link: bool
 
 
 def manifest_facts(node: NodeSpec) -> NodeManifestFacts:
@@ -91,11 +89,6 @@ def manifest_facts(node: NodeSpec) -> NodeManifestFacts:
             (peer, tuple(addresses))
             for peer, addresses in sorted(node.long_delay_access_peers.items())
         ),
-        # A space node's terminal is switched on for its pass and off after it: the Node Agent
-        # sets the pod interface admin up at LinkUp and admin down at LinkDown. A surface
-        # node's terminal stays on: its workload raises the pod interface once, and each pass
-        # shows as carrier. This is the one place that reads the manifest's node type for it.
-        terminal_admin_follows_link=node.node_type == "satellite",
     )
 
 
@@ -123,7 +116,6 @@ class NamespaceHandle:
     netns_id: str
     mpls_enable: bool
     long_delay_access_peers: tuple[tuple[str, tuple[str, ...]], ...]
-    terminal_admin_follows_link: bool
 
     def long_delay_access_peer(self, peer_node_id: str) -> bool:
         """Whether the manifest classes this node's access link to ``peer_node_id`` long-delay."""
@@ -296,7 +288,6 @@ def _validated_sandbox_handle(
         netns_id=netns,
         mpls_enable=facts.mpls_enable,
         long_delay_access_peers=facts.long_delay_access_peers,
-        terminal_admin_follows_link=facts.terminal_admin_follows_link,
     )
 
 

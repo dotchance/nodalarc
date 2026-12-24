@@ -89,7 +89,6 @@ def test_each_end_pins_the_address_the_far_host_gives_the_far_interface(resolved
         netns_id="1",
         mpls_enable=facts.mpls_enable,
         long_delay_access_peers=facts.long_delay_access_peers,
-        terminal_admin_follows_link=facts.terminal_admin_follows_link,
     )
 
     pinned = handle.access_neighbors_for(earth, far_interface)

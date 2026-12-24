@@ -153,28 +153,6 @@ def assign_link_mac(pid: int, ifname: str, node_id: str, ipr: IPRoute | None = N
 
 
 # ---------------------------------------------------------------------------
-# Interface admin state (link_manager.py L423-444)
-# ---------------------------------------------------------------------------
-
-
-def set_interface_admin(pid: int, ifname: str, *, up: bool, must_exist: bool = True) -> None:
-    """Set a pod interface admin up or down inside its namespace: the one place the Node Agent
-    changes a pod interface's admin state. A missing interface is an error. A detach passes
-    ``must_exist`` false: it clears what is there, and its proof reports an interface that is
-    not."""
-
-    def _op(ipr: IPRoute) -> None:
-        links = ipr.link_lookup(ifname=ifname)
-        if not links:
-            if must_exist:
-                raise FileNotFoundError(f"Interface {ifname} not found in ns({pid})")
-            return
-        ipr.link("set", index=links[0], state="up" if up else "down")
-
-    _in_namespace(pid, _op)
-
-
-# ---------------------------------------------------------------------------
 # TC shaping (link_manager.py L447-510, L567-576)
 # ---------------------------------------------------------------------------
 

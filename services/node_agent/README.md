@@ -9,7 +9,7 @@ payload messages only.
 
 ## Operations
 
-- Create host-mediated veth pairs with tc mirred redirect (carrier-gated model: pod-side always admin UP, host-side admin state controls carrier)
+- Create host-mediated veth pairs with tc mirred redirect (the host side's admin state controls carrier; the pod side's admin state belongs to the router and is never written)
 - Shape each pod interface from its own terminal: HTB transmit rate plus netem
   delay on the pod interface, HTB receive rate on the host-side veth that feeds it
 - Apply and verify cross-node ground shaping on the local terminal endpoint

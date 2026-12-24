@@ -69,16 +69,19 @@ def _in_namespace(pid: int, fn: Callable):
 ### BatchLinkUp (LOCAL)
 
 Every link is made the same way, whatever nodes it joins. The wiring pass
-creates each terminal's pod interface and its host-side veth once; a LinkUp
-joins two of them.
+creates each terminal's pod interface and its host-side veth once, both admin
+DOWN; a LinkUp joins two of them. The router in the pod turns its interface on
+from its own configuration. The Node Agent never writes the admin state of a
+pod's link interface, so an interface its user shut stays shut.
 
-1. Bring both host-side veths admin UP -> carrier arrives on each pod-side
-   interface
-2. Join the two host-side veths with tc mirred redirects, one per direction
-3. Shape each pod-side interface's egress: an HTB class at the terminal's
+1. Join the two host-side veths with tc mirred redirects, one per direction
+2. Shape each pod-side interface's egress: an HTB class at the terminal's
    transmit rate with a netem child carrying the link delay
-4. Shape the host-side veth that feeds each pod-side interface at the
+3. Shape the host-side veth that feeds each pod-side interface at the
    terminal's receive rate (HTB class, no delay)
+4. Bring both host-side veths admin UP -> carrier arrives on each pod-side
+   interface. Carrier comes last, so no packet crosses with the delay of an
+   earlier link
 5. For a long-delay link (a peer in the node's `long_delay_access_peers`):
    install a permanent neighbor entry for each listed peer address at the
    peer interface's MAC address, and prove both those entries and this end's
@@ -114,16 +117,14 @@ ports for the same reason.
 
 Each server makes its own end: attach a VXLAN interface to the terminal's
 already-wired host-side veth with tc mirred, shape the terminal (transmit on
-the pod interface, receive on its host-side veth), and verify VXLAN, mirred,
-and qdisc state before ACK.
+the pod interface, receive on its host-side veth), bring the host-side veth
+UP, and verify VXLAN, mirred, and qdisc state before ACK.
 
 ### BatchLinkDown
 
-1. Remove the tc mirred redirects
-2. Bring a satellite's pod-side interface DOWN; a ground node's stays as its
-   router left it
-3. Bring each host-side veth admin DOWN -> carrier drops on the pod side
-4. For a link between two servers: remove the VXLAN interface
+1. Bring each host-side veth admin DOWN -> carrier drops on the pod side
+2. Remove the tc mirred redirects
+3. For a link between two servers: remove the VXLAN interface
 
 The pod interfaces and the host-side veths stay; the next LinkUp uses them.
 
@@ -174,12 +175,12 @@ delay.
 
 Ground stations use a host-side bridge with tc mirred redirect. During a handoff:
 
-1. Remove mirred rules from old satellite's host-side veth
-2. Bring old satellite's pod-side `gndX` and host-side veth DOWN (carrier
-   drops on the GS terminal interface)
-3. Bring new satellite's host-side veth and pod-side `gndX` UP (carrier
-   arrives on the GS terminal interface)
-4. Add mirred rules for new satellite
+1. Bring the old satellite's and the station's host-side veths DOWN (carrier
+   drops on both terminal interfaces)
+2. Remove the mirred rules between them
+3. Add mirred rules between the new satellite's host-side veth and the
+   station's
+4. Bring both UP (carrier arrives on both terminal interfaces)
 
 FRR detects carrier loss immediately (no hold timer), tears adjacency, forms new one.
 

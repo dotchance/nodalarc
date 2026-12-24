@@ -89,7 +89,6 @@ def _handle(node_id: str, *, pod_uid: str):
         netns_id="4026532100",
         mpls_enable=False,
         long_delay_access_peers=(),
-        terminal_admin_follows_link=True,
     )
 
 

@@ -251,7 +251,6 @@ def _handle(*, long_delay: bool):
             netns_id="1",
             mpls_enable=False,
             long_delay_access_peers=(("earth-relay-geo", ("10.0.0.1",)),) if long_delay else (),
-            terminal_admin_follows_link=True,
         )
     }
 

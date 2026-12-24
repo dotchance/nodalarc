@@ -147,20 +147,6 @@ def _pass_ends(entry) -> tuple[_End, _End]:
     )
 
 
-def _pod_end(
-    node_id: str, ifname: str, handles: dict[str, NamespaceHandle]
-) -> ground_bridge.PodEnd | None:
-    """The pod interface of a terminal whose admin state follows its link, or None.
-
-    The wiring manifest states it per node (``NamespaceHandle.terminal_admin_follows_link``).
-    A node with no handle here has its pod on another host: nothing of it is set from this one.
-    """
-    handle = handles.get(node_id)
-    if handle is None or not handle.terminal_admin_follows_link:
-        return None
-    return (_require_pid(node_id, handles), ifname)
-
-
 def _iface_key(iface) -> tuple[str, str]:
     return (iface.node_id, iface.interface_name)
 
@@ -435,16 +421,6 @@ def _long_delay_entry(entry, handles: dict[str, NamespaceHandle]) -> bool:
     return handle is not None and handle.long_delay_access_peer(entry.peer_node_id)
 
 
-def _set_host_down(host_ifname: str) -> None:
-    def _op(ipr) -> None:
-        links = ipr.link_lookup(ifname=host_ifname)
-        if not links:
-            raise FileNotFoundError(f"Host interface {host_ifname} not found")
-        ipr.link("set", index=links[0], state="down")
-
-    namespace_ops.in_host_namespace(_op)
-
-
 def _superseded(iface: node_agent_pb2.InterfaceDown, host_ifname: str) -> EntryOutcome | None:
     """The outcome of a stage for a contact this end no longer carries, or None when it carries
     that contact. A stage for an earlier contact changes nothing of the contact the end carries
@@ -553,7 +529,9 @@ def _close_long_delay_end(
         transmit_dropped = loss.QueueDevice(iface.interface_name, pid).counts().dropped
         device = loss.QueueDevice(host_ifname, None)
         before = device.counts()
-        (discarded,) = loss.counted_reset([device], lambda: _set_host_down(host_ifname))
+        (discarded,) = loss.counted_reset(
+            [device], lambda: ground_bridge.set_carrier(host_ifname, on=False)
+        )
         outcome = _combine_proofs(
             "long-delay end closed", _close_assigned_end(iface, handles, host_ifname)
         )
@@ -618,19 +596,15 @@ def _close_assigned_end(
 ) -> list[kernel_verifier.Proof]:
     """The teardown of one end of a long-delay pass after its receive queue was reset: its
     outgoing redirect goes (local: the host port's ingress redirect toward its peer;
-    cross-node: the tunnel), its pod interface goes down when its admin state follows the link,
-    the contact is cleared from its host port (which lives for the session and serves its next
+    cross-node: the tunnel), the contact is cleared from its host port (which lives for the session and serves its next
     pass) and its pins are removed. The peer end keeps draining: its queue is on its own host
     port."""
-    pod_end = _pod_end(iface.node_id, iface.interface_name, handles)
     if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE:
-        vxlan.detach_cross_node_terminal(host_ifname, iface.vni, pod_end)
+        vxlan.detach_cross_node_terminal(host_ifname, iface.vni)
         proofs = [kernel_verifier.verify_vxlan_absent(iface.vni)]
     else:
         peer_host = terminal_host_name(iface.peer_node_id, iface.peer_interface_name)
         ground_bridge.remove_redirect(host_ifname, peer_host)
-        if pod_end is not None:
-            namespace_ops.set_interface_admin(*pod_end, up=False)
         proofs = [kernel_verifier.verify_host_interface_state(host_ifname, admin_up=False)]
     namespace_ops.tag_contact(host_ifname, None)
     proofs.extend(
@@ -661,12 +635,11 @@ def _assigned_long_delay_stage(
         if iface.stage == node_agent_pb2.LINK_UP_STAGE_OPEN:
             return _open_prepared_contact(pid, host_ifname, iface)
         admission.stop_admission(pid, iface.interface_name)
-        pod_end = _pod_end(iface.node_id, iface.interface_name, handles)
         if iface.locality == node_agent_pb2.LOCALITY_LOCAL:
             # Each end joins its own direction; the peer end's PREPARE joins the other, and the
             # barrier opens neither before both.
             peer_host = terminal_host_name(iface.peer_node_id, iface.peer_interface_name)
-            ground_bridge.attach_terminal_end(host_ifname, peer_host, pod_end)
+            ground_bridge.attach_terminal_end(host_ifname, peer_host)
             path = [
                 kernel_verifier.verify_host_interface_state(host_ifname, admin_up=True),
                 kernel_verifier.verify_host_interface_state(peer_host, admin_up=True),
@@ -682,8 +655,8 @@ def _assigned_long_delay_stage(
                 local_ip=local_ip,
                 remote_ip=iface.remote_node_ip,
                 vni=iface.vni,
-                pod_end=pod_end,
             )
+            ground_bridge.set_carrier(host_ifname, on=True)
             substrate_monitor.add_peer_ref(
                 substrate_monitor.PeerRef(
                     session_id=fence.session_id,
@@ -873,11 +846,8 @@ def _local_pass_down(
 ) -> EntryOutcome:
     """End a local pass between two terminal interfaces on this host.
 
-    LinkDown sequence (``ground_bridge.detach_terminals``):
-    1. Remove the tc mirred redirect between the two host ports
-    2. Bring down each pod interface whose admin state follows its link
-    3. Bring both host ports DOWN: carrier drops on both pod interfaces (UP to
-       LOWERLAYERDOWN), and a routing stack behind either tears its adjacency down
+    1. Carrier off at both ends: a routing stack behind either tears its adjacency down
+    2. The path between the two host ports removed
 
     The tc qdiscs on both pod interfaces are left in place: apply_transmit_shaping uses
     replace semantics on the next LinkUp.
@@ -886,12 +856,8 @@ def _local_pass_down(
         if handles is None:
             raise ValueError("handles is None — wiring not complete?")
         own, peer = _pass_ends(iface)
-        pod_ends = [
-            pod_end
-            for end in (own, peer)
-            if (pod_end := _pod_end(end.node_id, end.ifname, handles)) is not None
-        ]
-        ground_bridge.detach_terminals(own.host_ifname, peer.host_ifname, pod_ends)
+        ground_bridge.set_carrier(own.host_ifname, peer.host_ifname, on=False)
+        ground_bridge.part_terminals(own.host_ifname, peer.host_ifname)
         return _combine_proofs(
             "LOCAL pass LinkDown verified",
             [*_local_pass_down_proofs(iface, handles), *_unpin_both_ends(iface, handles)],
@@ -905,14 +871,12 @@ def _local_pass_down(
 def _cross_node_pass_down(
     iface: node_agent_pb2.InterfaceDown, handles: dict[str, NamespaceHandle]
 ) -> EntryOutcome:
-    """This host's end of a cross-node pass LinkDown: the pod interface down when its admin
-    state follows its link, the redirect and the tunnel removed, the host port down, then on a
-    long-delay pass the removal of the pins this end made."""
+    """This host's end of a cross-node pass LinkDown: carrier off, the redirect and the tunnel
+    removed, then on a long-delay pass the removal of the pins this end made."""
     try:
         own, _peer = _pass_ends(iface)
-        vxlan.detach_cross_node_terminal(
-            own.host_ifname, iface.vni, _pod_end(own.node_id, own.ifname, handles)
-        )
+        ground_bridge.set_carrier(own.host_ifname, on=False)
+        vxlan.detach_cross_node_terminal(own.host_ifname, iface.vni)
         return _combine_proofs(
             "CROSS_NODE pass LinkDown verified",
             [*_cross_end_down_proofs(iface, handles), *_unpin_both_ends(iface, handles)],
@@ -930,12 +894,11 @@ def _local_pass_up(
 ) -> EntryOutcome:
     """Bring up a local pass between two terminal interfaces on this host.
 
-    LinkUp sequence:
-    1. ``ground_bridge.attach_terminals``: both host ports UP (carrier arrives on both pod
-       interfaces, LOWERLAYERDOWN to UP), each pod interface whose admin state follows its
-       link UP, the mirred redirect between the host ports
-    2. Shape each end as its own terminal: pod egress at the terminal's transmit rate with the
+    1. The path between the two host ports; a port still joined to another pass is refused
+       before anything changes
+    2. Each end shaped as its own terminal: pod egress at the terminal's transmit rate with the
        link delay, and the host port feeding the pod at the terminal's receive rate
+    3. Carrier at both ends, last, so no packet crosses with an earlier link's delay
 
     Layer 3 neighbor resolution is not performed here: the routing stack and the kernel
     resolve neighbors once carrier is up.
@@ -944,21 +907,17 @@ def _local_pass_up(
         if handles is None:
             raise ValueError("handles is None — wiring not complete?")
         own, peer = _pass_ends(iface)
-        pod_ends = []
-        for end in (own, peer):
-            _admit_local_pass(end.node_id, end.ifname, handles)
-            pod_end = _pod_end(end.node_id, end.ifname, handles)
-            if pod_end is not None:
-                pod_ends.append(pod_end)
-        ground_bridge.attach_terminals(own.host_ifname, peer.host_ifname, pod_ends)
+        ground_bridge.join_terminals(own.host_ifname, peer.host_ifname)
         for end, delay_ms, rates in (
             (own, iface.latency_ms, iface.rates),
             (peer, iface.peer_latency_ms, iface.peer_rates),
         ):
+            _admit_local_pass(end.node_id, end.ifname, handles)
             namespace_ops.apply_transmit_shaping(
                 _require_pid(end.node_id, handles), end.ifname, delay_ms, rates.transmit_mbps
             )
             namespace_ops.apply_receive_shaping(end.host_ifname, rates.receive_mbps)
+        ground_bridge.set_carrier(own.host_ifname, peer.host_ifname, on=True)
         proofs = [
             *_local_pass_up_proofs(iface, handles),
             *_pin_access_neighbors(own.node_id, own.ifname, peer.node_id, peer.ifname, handles),
@@ -1153,9 +1112,7 @@ def handle_batch_link_down(
             continue
         if sample is not None:
             samples[_iface_key(iface)] = sample
-        # A cross-node close detaches the tunnel from the terminal's host port. A node with no
-        # handle has its pod on another host; a present handle is verified before its namespace
-        # is changed (``_pod_end``).
+        # A cross-node close detaches the tunnel from the terminal's host port.
         close = (
             _cross_node_pass_down
             if iface.locality == node_agent_pb2.LOCALITY_CROSS_NODE
@@ -1529,14 +1486,13 @@ def handle_batch_link_up(
         try:
             host_ifname = _end_host_ifname(iface)
             local_pid = _require_pid(iface.node_id, pm)
-            _admit_local_pass(iface.node_id, iface.interface_name, pm)
             vxlan.attach_cross_node_terminal(
                 local_host_ifname=host_ifname,
                 local_ip=local_ip,
                 remote_ip=iface.remote_node_ip,
                 vni=iface.vni,
-                pod_end=_pod_end(iface.node_id, iface.interface_name, pm),
             )
+            _admit_local_pass(iface.node_id, iface.interface_name, pm)
             namespace_ops.apply_transmit_shaping(
                 local_pid,
                 iface.interface_name,
@@ -1544,6 +1500,7 @@ def handle_batch_link_up(
                 iface.rates.transmit_mbps,
             )
             namespace_ops.apply_receive_shaping(host_ifname, iface.rates.receive_mbps)
+            ground_bridge.set_carrier(host_ifname, on=True)
             substrate_monitor.add_peer_ref(
                 substrate_monitor.PeerRef(
                     session_id=fence.session_id,
@@ -1575,7 +1532,7 @@ def handle_batch_link_up(
             )
             preparation_failed.add(_iface_key(iface))
 
-    # Carrier stage: host ports up, redirect, shaping.
+    # Carrier stage: the path, the shaping, then carrier.
     # - long-delay end: its stage (_assigned_long_delay_stage)
     # - LOCAL link: both ends at once (_local_pass_up)
     # - CROSS_NODE link: attached and shaped above

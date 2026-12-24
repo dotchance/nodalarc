@@ -475,9 +475,10 @@ def execute_wiring(
 
     # Create every link interface (parallelized): one for each installed terminal that can carry
     # a link. Each is a veth pair with its host port and its pod interface both admin DOWN and
-    # no redirect: it has no peer until its first link. A workload that manages its own interfaces brings the pod
-    # interface admin UP (FRR zebra does, with no `shutdown` in its config); with the host
-    # port down the pod interface then shows LOWERLAYERDOWN (admin UP, no carrier).
+    # no redirect: it has no peer until its first link. The router in the pod brings the pod
+    # interface admin UP from its own configuration (FRR zebra does, with no `shutdown` in it).
+    # With the host port down the pod interface then shows LOWERLAYERDOWN (admin UP, no
+    # carrier). The Node Agent never writes its admin state.
 
     class _MplsStepFailed(Exception):
         """The terminal interface exists; its MPLS input step failed. Recorded under ``mpls``."""

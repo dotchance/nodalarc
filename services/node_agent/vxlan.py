@@ -34,7 +34,6 @@ from nodalarc.runtime_naming import MANAGED_HOST_DEVICE_GROUP, vxlan_tunnel_name
 
 from node_agent import kernel_verifier
 from node_agent.ground_bridge import (
-    PodEnd,
     _tc_mirred_remove,
     install_redirect_pair,
 )
@@ -42,7 +41,6 @@ from node_agent.namespace_ops import (
     _get_host_ns_fd,
     _libc,
     _ns_lock,
-    set_interface_admin,
     switch_off_host_ipv6,
 )
 
@@ -105,15 +103,14 @@ def attach_cross_node_terminal(
     local_ip: str,
     remote_ip: str,
     vni: int,
-    pod_end: PodEnd | None = None,
 ) -> None:
     """Connect this host's end of a cross-node pass, or reuse the proven one.
 
     The host port of the local terminal interface exists from wiring. A dedicated VXLAN
     carries it to the peer host and tc mirred redirects join the two, both ways. The
     inventory covers the tunnel and the ingress side of both interfaces, so an occupied
-    local interface is refused before anything is created. The pod interface comes up
-    when its admin state follows the link (``pod_end``).
+    local interface is refused before anything is created. The path is not carrier: the pod
+    interface gets it when ``ground_bridge.set_carrier`` raises the host port.
     """
     from pyroute2 import IPRoute
 
@@ -141,12 +138,8 @@ def attach_cross_node_terminal(
                     kernel_verifier.prove_link_mtu(ipr, tunnel, mtu=mtu),
                     kernel_verifier.prove_mirred_redirect(ipr, tunnel, local_host_ifname),
                     kernel_verifier.prove_mirred_redirect(ipr, local_host_ifname, tunnel),
-                    # Host-side admin UP on the tunnel and the local host interface,
-                    # the state creation sets below. Nothing host-side is configured
-                    # on reuse; the pod interface's bring-UP further down runs on both
-                    # paths.
+                    # Nothing is configured on reuse.
                     kernel_verifier.prove_link_admin_up(ipr, tunnel),
-                    kernel_verifier.prove_link_admin_up(ipr, local_host_ifname),
                     kernel_verifier.prove_host_ipv6_off(tunnel),
                     kernel_verifier.prove_host_ipv6_off(local_host_ifname),
                 )
@@ -178,18 +171,9 @@ def attach_cross_node_terminal(
                     group=MANAGED_HOST_DEVICE_GROUP,
                 )
                 switch_off_host_ipv6(tunnel)
-
-                # Bring VXLAN and local host interface UP
-                for name in (tunnel, local_host_ifname):
-                    links = ipr.link_lookup(ifname=name)
-                    if links:
-                        ipr.link("set", index=links[0], state="up")
-        if not reuse:
-            # Bidirectional tc mirred redirect: VXLAN ↔ host-side interface
-            install_redirect_pair(tunnel, local_host_ifname)
-
-    if pod_end is not None:
-        set_interface_admin(*pod_end, up=True)
+                # Bidirectional tc mirred redirect: VXLAN ↔ host-side interface
+                install_redirect_pair(tunnel, local_host_ifname)
+                ipr.link("set", index=ipr.link_lookup(ifname=tunnel)[0], state="up")
 
     log.debug(
         "Attached cross-node terminal: %s ↔ VXLAN VNI=%d (%s→%s)",
@@ -203,21 +187,10 @@ def attach_cross_node_terminal(
 def detach_cross_node_terminal(
     local_host_ifname: str,
     vni: int,
-    pod_end: PodEnd | None = None,
 ) -> None:
-    """Disconnect this host's end of a cross-node pass.
-
-    Brings the pod interface DOWN when its admin state follows the link (``pod_end``), removes
-    the tc mirred redirect, brings the host port DOWN and destroys the VXLAN.
-    """
+    """Disconnect this host's end of a cross-node pass: remove the tc mirred redirect and
+    destroy the VXLAN."""
     tunnel = vxlan_tunnel_name(vni)
-
-    if pod_end is not None:
-        try:
-            set_interface_admin(*pod_end, up=False, must_exist=False)
-        except Exception as exc:
-            log.warning("Failed to down %s in ns(%d): %s", pod_end[1], pod_end[0], exc)
-            raise
 
     with _ns_lock:
         _enter_host_namespace()
@@ -230,11 +203,6 @@ def detach_cross_node_terminal(
 
             ipr = IPRoute()
             try:
-                # Bring the host port DOWN (carrier drops on the pod interface)
-                links = ipr.link_lookup(ifname=local_host_ifname)
-                if links:
-                    ipr.link("set", index=links[0], state="down")
-
                 # Delete VXLAN
                 links = ipr.link_lookup(ifname=tunnel)
                 if links:

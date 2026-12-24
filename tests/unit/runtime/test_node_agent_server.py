@@ -49,7 +49,6 @@ def _handles(pids):
             netns_id=netns_identity(pid) or "0",
             mpls_enable=False,
             long_delay_access_peers=(),
-            terminal_admin_follows_link=True,
         )
         for node_id, pid in pids.items()
     }

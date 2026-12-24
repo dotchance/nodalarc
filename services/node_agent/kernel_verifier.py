@@ -796,11 +796,10 @@ class KernelStateConflict(RuntimeError):
     """Kernel state exists under a link's names and is not proven to be that link.
 
     The refusing step created, deleted and replaced nothing. A caller may
-    already have changed interface state on the way here: the documented
-    LinkUp order brings host veths admin UP before redirects are installed,
-    and that state is left as it stands. The evidence names what exists and
-    which proof failed, so the refusal is attributable to the substrate
-    rather than to the link being requested.
+    already have changed state on the way here, and that state is left as it
+    stands. The evidence names what exists and which proof failed, so the
+    refusal is attributable to the substrate rather than to the link being
+    requested.
     """
 
     def __init__(

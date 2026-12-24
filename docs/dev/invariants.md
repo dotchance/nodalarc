@@ -203,15 +203,16 @@ Today master sim_time equals entity-local for every node. That equivalence is a 
 
 This invariant exists so a future per-entity clock model is a localized addition - a new helper, a new model - not a wire-format archaeology project across every consumer.
 
-## Ground Link Carrier Model
+## Link Carrier Model
 
-Ground terminal carrier (`gnd0`, `gnd1`, ...) is driven by host-side veth state
-- not by explicit admin manipulation inside the pod:
+The carrier of every link interface (`islX`, `gndX`, `termX`) is driven by host-side veth state:
 
-- LinkUp: bring host-side veths UP -> carrier arrives on pod `gndX` -> FRR forms adjacency
-- LinkDown: bring host-side veths DOWN -> carrier drops on pod `gndX` -> FRR tears adjacency immediately
+- LinkUp: bring host-side veths UP -> carrier arrives on the pod interface -> FRR forms adjacency
+- LinkDown: bring host-side veths DOWN -> carrier drops on the pod interface -> FRR tears adjacency immediately
 
 FRR detects carrier loss without waiting for hold timers. This is the fastest convergence path.
+
+The admin state of a pod's link interface belongs to the router in the pod: its configuration and its user's commands set it. The Node Agent creates the interface admin DOWN and never writes its admin state afterwards. An interface its user shut stays shut through every pass and every rewire. A shut interface is not a failure, and no proof reads the pod side's admin state.
 
 ## rp_filter on Every Session Pod
 

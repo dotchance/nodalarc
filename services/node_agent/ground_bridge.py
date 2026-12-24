@@ -16,7 +16,7 @@ import contextlib
 import logging
 import threading
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from nodalarc.runtime_naming import MANAGED_HOST_DEVICE_GROUP, terminal_host_name
@@ -24,18 +24,15 @@ from pyroute2 import IPRoute
 from pyroute2.netlink.rtnl import TC_H_INGRESS
 
 from node_agent import kernel_verifier
-from node_agent.namespace_ops import _in_namespace, set_interface_admin, switch_off_host_ipv6
+from node_agent.namespace_ops import _in_namespace, switch_off_host_ipv6
 
 log = logging.getLogger(__name__)
 
-# One lock per host-side terminal port. An attach or a detach holds the locks of both ports it
-# joins, so a detach cannot delete the ingress qdisc an attach on either port just created.
+# One lock per host-side terminal port. Joining and parting two ports holds the locks of both, so
+# a parting cannot delete the ingress qdisc a joining of either port just created.
 # Rejected alternative: one lock per ground station, which left a space node's port unguarded
 # when its two passes ran to two stations, and had no meaning on a link with no station.
 _port_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
-
-# A pod interface whose admin state the Node Agent sets with its link: (pid, interface name).
-type PodEnd = tuple[int, str]
 
 
 @contextlib.contextmanager
@@ -150,14 +147,13 @@ def _tc_mirred_remove(ifname: str) -> None:
         ipr.close()
 
 
-def attach_terminal_end(own_host: str, peer_host: str, pod_end: PodEnd | None) -> None:
-    """Join one end of a long-delay pass on one host: both host ports up, this end's redirect
-    toward its peer (``own_host`` ingress to ``peer_host`` egress), and the end's pod interface
-    up when its admin state follows the link (``pod_end``). Each end of a long-delay pass
-    installs and removes its own direction (``remove_redirect``), so a pass that reopens while
-    its other end still drains finds that end's direction in place. A redirect already proven
-    toward the peer is reused; any other occupant of the ingress side is refused and nothing is
-    replaced."""
+def attach_terminal_end(own_host: str, peer_host: str) -> None:
+    """Join one end of a long-delay pass on one host: both host ports up, and this end's
+    redirect toward its peer (``own_host`` ingress to ``peer_host`` egress). Each end of a
+    long-delay pass installs and removes its own direction (``remove_redirect``), so a pass that
+    reopens while its other end still drains finds that end's direction in place. A redirect
+    already proven toward the peer is reused; any other occupant of the ingress side is refused
+    and nothing is replaced."""
     with _ports_locked(own_host, peer_host):
         with IPRoute() as ipr:
             for name in (own_host, peer_host):
@@ -178,8 +174,6 @@ def attach_terminal_end(own_host: str, peer_host: str, pod_end: PodEnd | None) -
             )
         if not reuse:
             _tc_mirred_redirect(own_host, peer_host)
-        if pod_end is not None:
-            set_interface_admin(*pod_end, up=True)
 
 
 def remove_redirect(own_host: str, peer_host: str) -> None:
@@ -191,50 +185,51 @@ def remove_redirect(own_host: str, peer_host: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Attach / detach of one pass between two terminal interfaces on this host
+# One pass between two terminals on this host, and carrier at each
 # ---------------------------------------------------------------------------
 
 
-def attach_terminals(host_a: str, host_b: str, pod_ends: Sequence[PodEnd]) -> None:
-    """Join two terminal interfaces for one pass.
-
-    Brings both host ports admin UP, which gives carrier to both pod interfaces; brings up each
-    pod interface whose admin state follows the link (``pod_ends``); then installs the redirect
-    between the two host ports, both ways. Either port serves another peer on its next pass,
-    so the redirect is installed at each attach and removed at each detach.
+def join_terminals(host_a: str, host_b: str) -> None:
+    """Install the path of one pass between two terminals on this host: the redirect between
+    their two host ports, both ways. Either port serves another peer on its next pass, so the
+    path is installed at each LinkUp and removed at each LinkDown. A path is not carrier: the
+    routers hear each other once ``set_carrier`` raises the ports.
     """
     with _ports_locked(host_a, host_b):
-        with IPRoute() as ipr:
-            for name in (host_a, host_b):
-                idx = ipr.link_lookup(ifname=name)
-                if not idx:
-                    raise FileNotFoundError(f"{name} not found")
-                ipr.link("set", index=idx[0], state="up")
-        for pod_end in pod_ends:
-            set_interface_admin(*pod_end, up=True)
         install_redirect_pair(host_a, host_b)
-    log.debug("Attached %s <-> %s (tc redirect)", host_a, host_b)
+    log.debug("Joined %s <-> %s (tc redirect)", host_a, host_b)
 
 
-def detach_terminals(host_a: str, host_b: str, pod_ends: Sequence[PodEnd]) -> None:
-    """End one pass between two terminal interfaces.
-
-    Removes the redirect between the two host ports, brings down each pod interface whose
-    admin state follows the link (``pod_ends``), then brings both host ports admin DOWN. A host
-    port DOWN drops carrier on its pod interface (UP to LOWERLAYERDOWN), so a routing stack
-    behind either end tears its adjacency down at once.
-    """
+def part_terminals(host_a: str, host_b: str) -> None:
+    """Remove the path of one pass between two terminals on this host."""
     with _ports_locked(host_a, host_b):
         _tc_mirred_remove(host_a)
         _tc_mirred_remove(host_b)
-        for pod_end in pod_ends:
-            set_interface_admin(*pod_end, up=False, must_exist=False)
-        with IPRoute() as ipr:
-            for name in (host_a, host_b):
-                idx = ipr.link_lookup(ifname=name)
-                if idx:
-                    ipr.link("set", index=idx[0], state="down")
-    log.debug("Detached %s from %s", host_a, host_b)
+    log.debug("Parted %s from %s", host_a, host_b)
+
+
+def set_carrier(*host_ifnames: str, on: bool) -> None:
+    """Give the pod interface behind each host port carrier, or take it away: the one lever the
+    Node Agent has on a router's link interface.
+
+    A host port is NodalArc's end of the veth pair. Admin UP gives its pod interface carrier
+    (LOWER_UP); admin DOWN takes it away (LOWERLAYERDOWN), and a routing stack behind it tears
+    its adjacency down at once. The pod interface's own admin state belongs to the router: its
+    configuration and its user's commands set it, and the Node Agent never writes it. Rejected
+    alternative: switch a satellite's pod interface on for each pass and off after it, which
+    turned an interface back on that the user had shut.
+
+    A missing port is an error when carrier goes on. When it goes off, the ports that exist lose
+    it, and the operation's proof reports the one that does not.
+    """
+    with _ports_locked(*host_ifnames), IPRoute() as ipr:
+        for name in host_ifnames:
+            found = ipr.link_lookup(ifname=name)
+            if found:
+                ipr.link("set", index=found[0], state="up" if on else "down")
+            elif on:
+                raise FileNotFoundError(f"{name} not found")
+    log.debug("%s carrier %s", ", ".join(host_ifnames), "on" if on else "off")
 
 
 # ---------------------------------------------------------------------------
@@ -269,8 +264,10 @@ def create_terminal_veth(
     """Create the veth pair of one terminal interface OME assigns per pass. Idempotent.
 
     The host end (``terminal_host_name``) stays in the host namespace, admin DOWN. The pod end
-    moves into the pod's namespace as ``ifname``, admin DOWN. No redirect is installed: the
-    interface has no peer until its first pass.
+    moves into the pod's namespace as ``ifname``, admin DOWN, and the router in the pod turns it
+    on from its own configuration. Rejected alternative: create it UP, which leaves an interface
+    the user shut running after the Node Agent wires a server again. No redirect is installed:
+    the interface has no peer until its first pass.
 
     Returns the pair with ``created`` saying whether this call made it.
     """

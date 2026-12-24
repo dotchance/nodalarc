@@ -11,7 +11,7 @@ ids are DNS-safe and never contain colons — the same convention the
 scheduling checkpoint uses for association keys).
 
 The capture copies the mutable per-tick dicts: the pacing loop mutates
-isl_state/gs_state in place every tick, and the anchor build happens on
+link_state in place every tick, and the anchor build happens on
 the publisher thread later, so the captured views must be frozen at the
 anchor tick.
 """
@@ -27,12 +27,12 @@ from nodalarc.models.events import (
     ReplayAnchor,
     TeardownEntry,
 )
-from nodalarc.models.link_state import SchedulingState
 
 from ome.types import (
     LongDelayContacts,
     MbbTeardown,
     MbbTeardownState,
+    PairStates,
     ReceiveWindow,
     ReceiveWindows,
 )
@@ -53,8 +53,7 @@ def build_replay_anchor(
     *,
     epoch_id: int,
     step: int,
-    isl_state: dict[tuple[str, str], tuple[bool, bool]],
-    gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]],
+    link_state: PairStates,
     associations: dict[tuple[str, str], tuple[int, int]],
     teardowns: MbbTeardownState,
     receive_windows: ReceiveWindows,
@@ -94,8 +93,7 @@ def build_replay_anchor(
     return ReplayAnchor(
         epoch_id=epoch_id,
         step=step,
-        isl_state={pair_key(p): v for p, v in isl_state.items()},
-        gs_state={pair_key(p): v for p, v in gs_state.items()},
+        link_state={pair_key(p): v for p, v in link_state.items()},
         associations=assoc_flat,
         pending_teardowns=td_flat,
         receive_windows={
@@ -117,8 +115,7 @@ def build_replay_anchor(
 def replay_state_from_anchor(
     anchor: ReplayAnchor,
 ) -> tuple[
-    dict[tuple[str, str], tuple[bool, bool]],
-    dict[tuple[str, str], tuple[bool, bool, SchedulingState]],
+    PairStates,
     dict[tuple[str, str], tuple[int, int]],
     MbbTeardownState,
     ReceiveWindows,
@@ -126,11 +123,10 @@ def replay_state_from_anchor(
 ]:
     """Rebuild the internal replay-carried state from a decoded anchor.
 
-    Returns (isl_state, gs_state, associations, pending_teardowns, receive_windows,
+    Returns (link_state, associations, pending_teardowns, receive_windows,
     long_delay_contacts) in the exact shapes the pacing loop threads through compute_step.
     """
-    isl_state = {_key_pair(k): (bool(v[0]), bool(v[1])) for k, v in anchor.isl_state.items()}
-    gs_state = {_key_pair(k): (v[0], v[1], v[2]) for k, v in anchor.gs_state.items()}
+    link_state = {_key_pair(k): (v[0], v[1], v[2]) for k, v in anchor.link_state.items()}
     associations = {
         _key_pair(k): (entry.terminal_index_a, entry.terminal_index_b)
         for k, entry in anchor.associations.items()
@@ -153,21 +149,20 @@ def replay_state_from_anchor(
     contacts: dict[tuple[str, str], datetime] = {
         _key_pair(k): opened for k, opened in anchor.long_delay_contacts.items()
     }
-    return isl_state, gs_state, associations, teardowns, windows, contacts
+    return link_state, associations, teardowns, windows, contacts
 
 
 @dataclass(frozen=True)
 class DeferredReplayAnchor:
     """One anchor tick's inputs, committed by the pacer, built by the
     publisher in its sleep window — the same ownership transfer as the
-    authority snapshots. isl_state/gs_state are COPIES frozen at the
+    authority snapshots. link_state is a COPY frozen at the
     anchor tick (the pacing loop mutates the originals every tick);
     associations and teardowns are that tick's fresh result objects."""
 
     epoch_id: int
     step: int
-    isl_state: dict
-    gs_state: dict
+    link_state: PairStates
     associations: dict
     teardowns: MbbTeardownState
     receive_windows: ReceiveWindows
@@ -178,8 +173,7 @@ class DeferredReplayAnchor:
         return build_replay_anchor(
             epoch_id=self.epoch_id,
             step=self.step,
-            isl_state=self.isl_state,
-            gs_state=self.gs_state,
+            link_state=self.link_state,
             associations=self.associations,
             teardowns=self.teardowns,
             receive_windows=self.receive_windows,

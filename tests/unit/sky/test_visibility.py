@@ -14,11 +14,6 @@ import math
 from nodalarc.frames import GeoPosition, Vec3
 from nodalarc.geo import compute_range_km
 from nodalarc.models.terminal_physics import SatGroundTerminalBoresight, TerminalBoresight
-from ome.visibility import (
-    ScheduledLink,
-    enforce_symmetric_scheduling,
-    schedule_isl_terminals,
-)
 
 from tests.direction_inputs import ground_verdict, isl_reason
 from tests.physics_fixtures import (
@@ -296,81 +291,3 @@ class TestIslVisibility:
             latitude_threshold_deg=75.0,
         )
         assert result == "polar_seam"
-
-
-class TestIslTerminalScheduling:
-    def test_priority_ordering(self):
-        feasible = [
-            ("peer-C", 3, 1000.0),  # cross-left
-            ("peer-A", 0, 500.0),  # intra-fwd
-            ("peer-B", 1, 600.0),  # intra-aft
-            ("peer-D", 2, 800.0),  # cross-right
-        ]
-        results = schedule_isl_terminals("sat-test", feasible, terminal_count=2)
-        assert len(results) == 4
-        # Top 2 by priority should be scheduled
-        assert results[0].node_b == "peer-A"
-        assert results[0].scheduled is True
-        assert results[1].node_b == "peer-B"
-        assert results[1].scheduled is True
-        assert results[2].scheduled is False
-        assert results[3].scheduled is False
-
-    def test_all_terminals_available(self):
-        feasible = [
-            ("peer-A", 0, 500.0),
-            ("peer-B", 1, 600.0),
-        ]
-        results = schedule_isl_terminals("sat-test", feasible, terminal_count=4)
-        assert all(r.scheduled for r in results)
-
-    def test_terminal_exhaustion(self):
-        """More feasible ISLs than terminals → some unscheduled."""
-        feasible = [
-            ("peer-A", 0, 500.0),
-            ("peer-B", 1, 600.0),
-            ("peer-C", 2, 700.0),
-            ("peer-D", 3, 800.0),
-            ("peer-E", 4, 900.0),
-            ("peer-F", 5, 1000.0),
-        ]
-        results = schedule_isl_terminals("sat-test", feasible, terminal_count=2)
-        scheduled = [r for r in results if r.scheduled]
-        unscheduled = [r for r in results if not r.scheduled]
-        assert len(scheduled) == 2
-        assert len(unscheduled) == 4
-
-
-class TestSymmetricScheduling:
-    def test_symmetric_pair_preserved(self):
-        schedules = {
-            "A": [ScheduledLink("A", "B", True, 500.0)],
-            "B": [ScheduledLink("B", "A", True, 500.0)],
-        }
-        result = enforce_symmetric_scheduling(schedules)
-        assert result["A"][0].scheduled is True
-        assert result["B"][0].scheduled is True
-
-    def test_asymmetric_pair_unscheduled(self):
-        schedules = {
-            "A": [ScheduledLink("A", "B", True, 500.0)],
-            "B": [ScheduledLink("B", "A", False, 500.0)],  # B doesn't schedule A
-        }
-        result = enforce_symmetric_scheduling(schedules)
-        assert result["A"][0].scheduled is False  # A→B unscheduled because B didn't schedule A
-
-    def test_mixed_symmetric_and_asymmetric(self):
-        schedules = {
-            "A": [
-                ScheduledLink("A", "B", True, 500.0),
-                ScheduledLink("A", "C", True, 600.0),
-            ],
-            "B": [ScheduledLink("B", "A", True, 500.0)],
-            "C": [ScheduledLink("C", "A", False, 600.0)],
-        }
-        result = enforce_symmetric_scheduling(schedules)
-        # A↔B: symmetric, both stay scheduled
-        assert result["A"][0].scheduled is True
-        assert result["B"][0].scheduled is True
-        # A→C: asymmetric (C doesn't schedule A), A→C gets unscheduled
-        assert result["A"][1].scheduled is False

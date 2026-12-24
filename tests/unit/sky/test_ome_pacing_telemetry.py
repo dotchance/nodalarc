@@ -114,7 +114,6 @@ class TestComputeStepAttribution:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=candidates,
@@ -122,7 +121,7 @@ class TestComputeStepAttribution:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        result = compute_step(ctx, 1704067200.0, 0, int(session.time.step_seconds), 0.0, {}, {})
+        result = compute_step(ctx, 1704067200.0, 0, int(session.time.step_seconds), 0.0, {})
 
         segments = result.timings.segments
         for name in (SEG_PROPAGATION, SEG_ISL, SEG_VISIBILITY, SEG_ALLOCATOR, SEG_DIFF):

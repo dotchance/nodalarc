@@ -27,9 +27,9 @@ from nodalarc.scheduling_checkpoint import (
     decode_retained_replay_anchor,
     encode_retained_replay_anchor,
 )
-from ome.event_diff import diff_isl_visibility_events
+from ome.event_diff import SpacePairDecision, diff_allocated_visibility_events
 from ome.event_stream import _track_long_delay_contacts
-from ome.isl_engine import IslFeasibilityResult, ScheduledIsl
+from ome.link_allocator import LinkAllocationResult
 from ome.replay_anchor import build_replay_anchor, replay_state_from_anchor
 from ome.snapshot_builder import LinkSnapshotSource, build_link_state_snapshot
 
@@ -38,36 +38,29 @@ TRUNK = ("earth-relay", "mars-relay")
 LOCAL = ("earth-a", "earth-b")
 
 
-def _isl_result(pair: tuple[str, str], *, feasible: bool) -> IslFeasibilityResult:
-    return IslFeasibilityResult(
-        pair=pair,
-        link_type="cross_plane_isl",
-        feasible=feasible,
+# The one interface each end uses, by terminal index.
+INTERFACES = {node_id: {0: "isl0"} for node_id in (*TRUNK, *LOCAL)}
+
+
+def _decision(*, visible: bool) -> SpacePairDecision:
+    return SpacePairDecision(
+        visible=visible,
         range_km=1.0e8,
-        one_way_a_to_b_ms=333_564.1,
-        one_way_b_to_a_ms=333_571.9,
-        reject_reason="ok" if feasible else "los_blocked",
-        terminal_type="optical",
-        terminal_role_a="trunk",
-        terminal_role_b="trunk",
-        interface_a="isl0",
-        interface_b="isl0",
-        applied_max_range_km=4.0e8,
-        applied_max_tracking_rate_deg_s=None,
-        applied_field_of_regard_deg=None,
+        latency_a_to_b_ms=333_564.1,
+        latency_b_to_a_ms=333_571.9,
+        reject_reason="ok" if visible else "los_blocked",
     )
 
 
-def _scheduled(pair: tuple[str, str], *, scheduled: bool) -> ScheduledIsl:
-    return ScheduledIsl(
-        pair=pair,
-        terminal_role_a="trunk",
-        terminal_role_b="trunk",
-        range_km=1.0e8,
-        one_way_a_to_b_ms=333_564.1,
-        one_way_b_to_a_ms=333_571.9,
-        scheduled=scheduled,
-        unscheduled_reason=None,
+def _allocation(*pairs: tuple[str, str]) -> LinkAllocationResult:
+    """The allocator's result for a tick that links exactly ``pairs``."""
+    return LinkAllocationResult(
+        associations=dict.fromkeys(pairs, (0, 0)),
+        pending_teardowns={},
+        scheduled_pairs=frozenset(pairs),
+        unscheduled_pairs=(),
+        policy_audit=None,  # type: ignore[arg-type]  # no event reads it
+        allocation_events=(),
     )
 
 
@@ -77,11 +70,11 @@ def test_a_contact_opens_at_the_tick_its_link_comes_up_and_keeps_that_opening():
     seen = []
     for tick, state in enumerate(states):
         sim_time = T0 + timedelta(seconds=tick)
-        isl_state = {TRUNK: state, LOCAL: (True, True)}
+        links = {TRUNK: state, LOCAL: (True, True)}
         _track_long_delay_contacts(
             contacts,
             pairs=frozenset({TRUNK}),
-            up=lambda pair, isl_state=isl_state: isl_state.get(pair) == (True, True),
+            up=lambda pair, links=links: links.get(pair) == (True, True),
             sim_time=sim_time,
         )
         seen.append(contacts.get(TRUNK))
@@ -99,17 +92,13 @@ def test_a_contact_opens_at_the_tick_its_link_comes_up_and_keeps_that_opening():
 
 
 def test_the_event_that_brings_a_long_delay_link_up_opens_its_contact():
-    up = diff_isl_visibility_events(
+    both = {TRUNK: "optical", LOCAL: "optical"}
+    up = diff_allocated_visibility_events(
         sim_time=T0,
-        feasibility={
-            TRUNK: _isl_result(TRUNK, feasible=True),
-            LOCAL: _isl_result(LOCAL, feasible=True),
-        },
-        scheduled_links={
-            TRUNK: _scheduled(TRUNK, scheduled=True),
-            LOCAL: _scheduled(LOCAL, scheduled=True),
-        },
+        visibility_decisions={TRUNK: _decision(visible=True), LOCAL: _decision(visible=True)},
+        allocation=_allocation(TRUNK, LOCAL),
         previous_state={},
+        terminal_types=both,
         long_delay_pairs=frozenset({TRUNK}),
     )
     by_pair = {(event.node_a, event.node_b): event for event in up.events}
@@ -117,11 +106,12 @@ def test_the_event_that_brings_a_long_delay_link_up_opens_its_contact():
     assert by_pair[LOCAL].contact_opened_at is None
 
     later = T0 + timedelta(minutes=5)
-    down = diff_isl_visibility_events(
+    down = diff_allocated_visibility_events(
         sim_time=later,
-        feasibility={TRUNK: _isl_result(TRUNK, feasible=False)},
-        scheduled_links={TRUNK: _scheduled(TRUNK, scheduled=False)},
+        visibility_decisions={TRUNK: _decision(visible=False)},
+        allocation=_allocation(),
         previous_state=up.state,
+        terminal_types=both,
         long_delay_pairs=frozenset({TRUNK}),
     )
     (event,) = down.events
@@ -129,16 +119,15 @@ def test_the_event_that_brings_a_long_delay_link_up_opens_its_contact():
     assert event.contact_opened_at is None
 
 
-def _source(isl_state, contacts) -> LinkSnapshotSource:
+def _source(link_state, contacts) -> LinkSnapshotSource:
     return LinkSnapshotSource(
-        isl_state=isl_state,
-        ground_state={},
-        associations={},
+        link_state=link_state,
+        associations=dict.fromkeys(link_state, (0, 0)),
         pending_teardowns={},
-        ranges_km={pair: 1.0e8 for pair, state in isl_state.items() if state == (True, True)},
+        ranges_km={pair: 1.0e8 for pair, state in link_state.items() if state == (True, True)},
         latencies_ms={
             pair: (333_564.1, 333_571.9)
-            for pair, state in isl_state.items()
+            for pair, state in link_state.items()
             if state == (True, True)
         },
         contacts_opened=contacts,
@@ -149,8 +138,7 @@ def test_the_snapshot_carries_each_open_contact_through_the_wire():
     now = T0 + timedelta(seconds=30)
     snapshot = build_link_state_snapshot(
         _source({TRUNK: (True, True), LOCAL: (True, True)}, {TRUNK: T0}),
-        interface_map={TRUNK: ("isl0", "isl0"), LOCAL: ("isl0", "isl1")},
-        terminal_interface_names={},
+        terminal_interface_names=INTERFACES,
         handover_modes={},
         mbb_overlap_ticks={},
         sim_time=now,
@@ -174,8 +162,7 @@ def test_the_snapshot_refuses_a_contact_on_a_link_that_is_not_up():
     with pytest.raises(ValueError, match="open contact but its carrier is not up"):
         build_link_state_snapshot(
             _source({TRUNK: (True, False)}, {TRUNK: T0}),
-            interface_map={TRUNK: ("isl0", "isl0")},
-            terminal_interface_names={},
+            terminal_interface_names=INTERFACES,
             handover_modes={},
             mbb_overlap_ticks={},
             sim_time=T0,
@@ -236,8 +223,7 @@ def test_the_replay_anchor_keeps_each_contact_opening():
     anchor = build_replay_anchor(
         epoch_id=3,
         step=12,
-        isl_state={TRUNK: (True, True)},
-        gs_state={},
+        link_state={},
         associations={},
         teardowns={},
         receive_windows={},
@@ -268,7 +254,6 @@ def test_a_shipped_trunk_keeps_its_contact_while_up_and_a_seek_opens_a_new_one()
     epoch_unix = session_epoch_unix(cfg.resolved.time)
 
     def run(start_unix: float, steps: int) -> list[LinkState]:
-        isl: dict = {}
         gs: dict = {}
         contacts: dict = {}
         assoc: dict = {}
@@ -281,7 +266,6 @@ def test_a_shipped_trunk_keeps_its_contact_while_up_and_a_seek_opens_a_new_one()
                 step,
                 60.0,
                 0.0,
-                isl,
                 gs,
                 assoc,
                 teardowns,

@@ -443,11 +443,10 @@ class TestWindowAuthority:
         def window(inputs):
             return precompute_timeline_window(
                 long_delay_access_pairs=frozenset(),
-                assigned_space_pairs=(),
+                assigned_space_pairs=inputs.assigned_space_pairs,
                 satellites=inputs.satellites,
                 addressing=inputs.addressing,
                 gs_file=inputs.gs_file,
-                neighbors=frozenset(),
                 epoch_unix=window_epoch,
                 duration_s=30.0,
                 propagator_id=inputs.propagator_id,
@@ -462,8 +461,7 @@ class TestWindowAuthority:
         carried = window(inputs_a)
         reference = window(inputs_b)
 
-        assert carried.isl_state == reference.isl_state
-        assert carried.gs_state == reference.gs_state
+        assert carried.link_state == reference.link_state
         assert carried.associations == reference.associations
         assert carried.pending_teardowns == reference.pending_teardowns
 

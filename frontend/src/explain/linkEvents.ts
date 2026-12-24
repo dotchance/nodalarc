@@ -71,12 +71,6 @@ export const LINK_EVENT_REGISTRY: Record<string, LinkEventReasonRecord> = {
     label: "Polar seam",
     sentence: "The link crosses the polar seam, where the session keeps it down.",
   }),
-  isl_terminal_capacity: rec({
-    code: "isl_terminal_capacity",
-    family: "eligible_unselected",
-    label: "No free terminal",
-    sentence: "Both nodes were in view of each other and a node had no terminal free for the link.",
-  }),
   seek: rec({
     code: "seek",
     family: "expected_no_link",

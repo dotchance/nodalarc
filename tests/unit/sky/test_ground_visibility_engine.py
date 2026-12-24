@@ -707,7 +707,6 @@ def test_cislunar_resolved_terminal_facts_flow_through_build_context_to_engine()
         satellites=satellites,
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=frozenset(),
         propagator_id="keplerian-circular",
         ground_scheduling=_ground_scheduling(),
         ground_link_model="terminal_physics",

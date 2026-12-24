@@ -73,7 +73,6 @@ def _shipped_step_context(path: Path):
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -99,7 +98,6 @@ def _assert_tick_round_trips(cfg, ctx, result, step: int, step_seconds: float):
 
     link_snapshot = DeferredLinkStateSnapshot(
         source=result.link_snapshot_source,
-        interface_map=cfg.interface_map,
         terminal_interface_names=cfg.terminal_interface_names,
         handover_modes=ctx.gs_handover_modes,
         mbb_overlap_ticks=ctx.gs_mbb_overlap_ticks,
@@ -115,8 +113,8 @@ def _assert_tick_round_trips(cfg, ctx, result, step: int, step_seconds: float):
     decision_snapshot = DeferredLinkDecisionSnapshot(
         decisions=result.ground_decisions,
         unscheduled_pairs=result.ground_unscheduled_pairs,
-        policy_audit=result.ground_allocation.policy_audit,
-        allocation_events=result.ground_allocation.allocation_events,
+        policy_audit=result.link_allocation.policy_audit,
+        allocation_events=result.link_allocation.allocation_events,
         sim_time=result.sim_time,
         snapshot_seq=step,
         epoch_id=0,
@@ -148,7 +146,6 @@ def test_shipped_session_computes_real_steps(path: Path) -> None:
     epoch_unix = session_epoch_unix(cfg.resolved.time)
     step_seconds = float(cfg.resolved.time.step_seconds)
 
-    isl_state: dict = {}
     gs_state: dict = {}
     dwell_state: dict = {}
     associations: dict = {}
@@ -161,7 +158,6 @@ def test_shipped_session_computes_real_steps(path: Path) -> None:
             step,
             step_seconds,
             0.0,
-            isl_state,
             gs_state,
             associations,
             teardowns,
@@ -179,11 +175,10 @@ def test_shipped_session_computes_real_steps(path: Path) -> None:
     )
 
 
-def test_space_pairs_of_a_visible_candidates_rule_are_chosen_on_assigned_terminals() -> None:
+def test_space_pairs_of_a_visible_candidates_rule_link_on_terminals_of_the_selected_mount() -> None:
     """mars-ion-relay-network joins its Mars orbiters with a ``visible_candidates`` rule. Its
-    pairs carry no fixed interface: at each tick the allocator links every usable one that
-    fits its nodes' terminals, on a terminal of the mount the rule selects at each node, and
-    the static fixed-link scheduler never sees them."""
+    pairs have no home interface: at each tick the allocator links every usable one that
+    fits its nodes' terminals, on a terminal of the mount the rule selects at each node."""
     from nodalarc.models.session import session_epoch_unix
     from ome.event_stream import compute_step
 
@@ -191,26 +186,24 @@ def test_space_pairs_of_a_visible_candidates_rule_are_chosen_on_assigned_termina
     space_pairs = {item.pair: item for item in ctx.assigned_space_pairs}
     assert space_pairs, "the session resolves no assigned pair between space nodes"
     assert all(item.rule_id == "mars_relay_crosslink" for item in space_pairs.values())
-    assert not set(space_pairs) & set(cfg.interface_map)
+    assert not ctx.home_terminals
 
     epoch_unix = session_epoch_unix(cfg.resolved.time)
     step_seconds = float(cfg.resolved.time.step_seconds)
-    isl_state: dict = {}
     gs_state: dict = {}
     associations: dict = {}
     teardowns: dict = {}
     linked: set[tuple[str, str]] = set()
     for step in range(31):
         result = compute_step(
-            ctx, epoch_unix, step, step_seconds, 0.0, isl_state, gs_state, associations, teardowns
+            ctx, epoch_unix, step, step_seconds, 0.0, gs_state, associations, teardowns
         )
         associations = result.associations
         teardowns = result.pending_teardowns
-        assert not set(space_pairs) & set(result.isl_links)
         snapshot = _assert_tick_round_trips(cfg, ctx, result, step, step_seconds)
         rows = {(link.node_a, link.node_b): link for link in snapshot.links}
         for pair, item in space_pairs.items():
-            if pair not in result.ground_allocation.scheduled_pairs:
+            if pair not in result.link_allocation.scheduled_pairs:
                 continue
             linked.add(pair)
             index_a, index_b = result.associations[pair]
@@ -235,7 +228,6 @@ def test_a_make_before_break_teardown_tick_round_trips() -> None:
     cfg, ctx = _shipped_step_context(SESSIONS_DIR / "earth-leo-simple.yaml")
     epoch_unix = session_epoch_unix(cfg.resolved.time)
     step_seconds = float(cfg.resolved.time.step_seconds)
-    isl_state: dict = {}
     gs_state: dict = {}
     dwell_state: dict = {}
     associations: dict = {}
@@ -247,7 +239,6 @@ def test_a_make_before_break_teardown_tick_round_trips() -> None:
             step,
             step_seconds,
             0.0,
-            isl_state,
             gs_state,
             associations,
             teardowns,
@@ -520,13 +511,12 @@ def _steps_of_a_changed_session(tmp_path: Path, change, steps: int = 31):
     cfg, ctx = _shipped_step_context(path)
     epoch_unix = session_epoch_unix(cfg.resolved.time)
     step_seconds = float(cfg.resolved.time.step_seconds)
-    isl_state: dict = {}
     gs_state: dict = {}
     associations: dict = {}
     teardowns: dict = {}
     for step in range(steps):
         result = compute_step(
-            ctx, epoch_unix, step, step_seconds, 0.0, isl_state, gs_state, associations, teardowns
+            ctx, epoch_unix, step, step_seconds, 0.0, gs_state, associations, teardowns
         )
         associations = result.associations
         teardowns = result.pending_teardowns
@@ -549,7 +539,7 @@ def test_stations_that_state_no_scheduling_are_linked_by_nodalarcs_default(tmp_p
     for ctx, result in _steps_of_a_changed_session(tmp_path, change):
         assert ctx.stating_nodes == frozenset()
         assert not ctx.gs_selection_policies and not ctx.gs_handover_modes
-        for pair in result.ground_allocation.scheduled_pairs:
+        for pair in result.link_allocation.scheduled_pairs:
             linked.update(node for node in pair if node in ctx.gs_positions)
     assert linked, "no station was linked in thirty ticks"
 
@@ -567,7 +557,7 @@ def test_a_rule_that_states_n_holds_each_node_to_n_links(tmp_path) -> None:
     for ctx, result in _steps_of_a_changed_session(tmp_path, change):
         assert ctx.rule_n == {"leo_access": 1}
         held: dict[str, int] = defaultdict(int)
-        for pair in result.ground_allocation.scheduled_pairs:
+        for pair in result.link_allocation.scheduled_pairs:
             if pair in result.pending_teardowns or pair not in ctx.ground_pair_pools:
                 continue
             for node in pair:

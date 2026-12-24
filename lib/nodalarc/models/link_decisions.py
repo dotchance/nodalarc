@@ -64,7 +64,7 @@ ground-station boundary. These are independent of scheduling — a
 visible pair may still be unscheduled (see `GroundUnscheduledReason`).
 
 This is the GROUND-ONLY subset. ISL adds its own rejection reasons
-(`polar_seam`, `terminal_type_mismatch`, `terminal_role_mismatch`) on
+(`polar_seam`, `terminal_type_mismatch`) on
 `VisibilityEvent`, but those values must never appear on a
 `GroundVisibilityDecisionWire` — a ground decision rejected for an
 ISL-only reason is a producer bug, and the type system refuses it."""
@@ -94,7 +94,7 @@ type GroundUnscheduledReason = Literal[
     "not_strictly_nearer",
     "not_mutual",
 ]
-"""Allocation reason a visible GROUND pair is not currently scheduled.
+"""Allocation reason a visible pair is not currently scheduled, on the ground or in space.
 
 The last four belong to pairs with no single stated chooser. `cap_full`: a node holds its
 cap, or has no terminal, and has no link the pair may take. `taken_by_stated_choice`: a
@@ -102,12 +102,6 @@ link chosen by a stated policy holds the room a pair NodalArc chooses needs.
 `not_strictly_nearer`: the node's farthest link that NodalArc chose is at least as near.
 `not_mutual`: one of the pair's two stating nodes did not take the pair among its
 highest-ranked candidates.
-
-The ISL allocator's `isl_terminal_capacity` is intentionally absent
-from this enum. `UnscheduledPair` lives in the ground-decision
-snapshot (`GroundLinkDecisionSnapshot.unscheduled_pairs`), and a ground pair
-stamped with an ISL-only reason is a producer bug. Future ISL
-decision snapshots will carry their own typed reason.
 
 A pair in active MBB teardown overlap is `(visible=True,
 scheduled=True, scheduling_state="teardown")` and is NOT in

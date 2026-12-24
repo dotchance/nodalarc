@@ -223,8 +223,7 @@ class TestCrossBodyAuthority:
         )
 
     def test_cross_body_range_latency_and_verdict(self):
-        from nodalarc.models.addressing import NeighborAssignment
-        from ome.isl_engine import IslTerminalConstraints, evaluate_isl_feasibility
+        from ome.isl_engine import IslTerminalConstraints, SpacePair, evaluate_space_feasibility
 
         probe_unix = ISS_TLE_EPOCH_UNIX + 43200.0
         states, body_states, inputs = self._states_at(probe_unix)
@@ -241,37 +240,20 @@ class TestCrossBodyAuthority:
         expected_range_km = _distance(iss_common_truth, relay_common)
 
         # Production classification and limits: _isl_link_type maps every
-        # inter-body satellite pair to cross_plane_isl, whose role gate
-        # requires cross-plane terminals and whose tracking limit is
+        # inter-body satellite pair to cross_plane_isl. Its tracking limit is
         # enforced. Limits are the shipped optical-cislunar-crosslink
         # terminal's (450,000 km, 0.25 deg/s).
         def _evaluate(max_tracking_rate_deg_s):
             constraints = IslTerminalConstraints(
-                role="cross-plane",
                 max_range_km=450_000.0,
                 max_tracking_rate_deg_s=max_tracking_rate_deg_s,
                 field_of_regard_deg=360.0,
                 terminal_type="optical",
             )
-            results = evaluate_isl_feasibility(
-                node_order=["earth-iss-sat-p00s00", "luna-relay-sat-p00s00"],
+            pair = ("earth-iss-sat-p00s00", "luna-relay-sat-p00s00")
+            results = evaluate_space_feasibility(
+                pairs=[SpacePair(pair, "cross_plane_isl", constraints, constraints)],
                 sat_states=states,
-                by_node={
-                    "earth-iss-sat-p00s00": [
-                        NeighborAssignment(
-                            "isl0", "luna-relay-sat-p00s00", "cross_plane_isl", 0, False
-                        )
-                    ],
-                    "luna-relay-sat-p00s00": [
-                        NeighborAssignment(
-                            "isl0", "earth-iss-sat-p00s00", "cross_plane_isl", 0, False
-                        )
-                    ],
-                },
-                terminal_constraints={
-                    "earth-iss-sat-p00s00": {"isl0": constraints},
-                    "luna-relay-sat-p00s00": {"isl0": constraints},
-                },
                 body_frames=inputs.body_frames,
                 polar_seam_enabled=False,
                 latitude_threshold_deg=70.0,

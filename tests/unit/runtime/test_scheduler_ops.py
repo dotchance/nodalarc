@@ -588,10 +588,8 @@ def test_a_link_ome_stops_scheduling_goes_down_for_the_reason_ome_stated() -> No
     assert scheduler._link_down_reason(ISL) == "tracking_exceeded"
 
     # In view again with no terminal free: the allocation reason replaces the physics one.
-    asyncio.run(
-        scheduler._handle_visibility_event(_ome_states(True, False, "ok", "isl_terminal_capacity"))
-    )
-    assert scheduler._link_down_reason(ISL) == "isl_terminal_capacity"
+    asyncio.run(scheduler._handle_visibility_event(_ome_states(True, False, "ok", "cap_full")))
+    assert scheduler._link_down_reason(ISL) == "cap_full"
 
     # OME links the pair again: nothing is kept for a later loss.
     asyncio.run(scheduler._handle_visibility_event(_ome_states(True, True, "ok", None)))

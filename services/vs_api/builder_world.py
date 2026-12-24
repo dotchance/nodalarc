@@ -312,7 +312,7 @@ def _isl_request(
     """The frozen-epoch ISL check, or its verdict when no geometry is needed: LOS, range and
     field of regard through the runtime's per-direction evaluation, plus the one
     allocator-layer gate the runtime applies before geometry: terminal-type compatibility. The
-    runtime (evaluate_isl_feasibility) refuses to bring up a pair between incompatible ISL
+    runtime (evaluate_space_feasibility) refuses to bring up a pair between incompatible ISL
     terminal types, so the preview reports terminal_type_mismatch and draws no line rather than
     a false-positive candidate. (terminal_role_mismatch and the motion gates stay out — role
     compatibility is enforced upstream by the allocated interfaces, and the motion gates are
@@ -615,7 +615,6 @@ def world_from_resolution(resolution: SessionResolution) -> BuilderWorld:
             satellites=runtime.satellites,
             addressing=runtime.addressing,
             gs_file=runtime.gs_file,
-            neighbors=frozenset(),
             propagator_id=runtime.propagator_id,
             ground_scheduling=runtime.ground_scheduling,
             ground_link_model=runtime.ground_link_model,

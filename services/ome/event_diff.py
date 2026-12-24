@@ -23,19 +23,9 @@ from nodalarc.models.events import (
 )
 from nodalarc.models.link_state import SchedulingState
 
-from ome.isl_engine import IslFeasibilityResult, ScheduledIsl
+from ome.isl_engine import IslFeasibilityResult
 from ome.link_allocator import LinkAllocationResult
-
-IslVisibilityState = dict[tuple[str, str], tuple[bool, bool]]
-GroundVisibilityState = dict[tuple[str, str], tuple[bool, bool, SchedulingState]]
-
-
-@dataclass(frozen=True)
-class IslEventDiff:
-    """ISL transition result for one OME tick."""
-
-    events: tuple[VisibilityEvent, ...]
-    state: IslVisibilityState
+from ome.types import PairStates
 
 
 @dataclass(frozen=True)
@@ -43,7 +33,7 @@ class AllocatedEventDiff:
     """Transition result for one OME tick of the links the allocator chooses."""
 
     events: tuple[VisibilityEvent, ...]
-    state: GroundVisibilityState
+    state: PairStates
 
 
 class PairDecision(Protocol):
@@ -67,7 +57,7 @@ class PairDecision(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SpacePairDecision:
-    """What the space physics found for one pair whose terminals OME assigns per pass: the
+    """What the space physics found for one pair between two space nodes: the
     feasibility result's facts under the names the allocator's diff reads. A pair between two
     space nodes has no elevation."""
 
@@ -87,79 +77,6 @@ class SpacePairDecision:
             latency_b_to_a_ms=result.one_way_b_to_a_ms,
             reject_reason=cast(VisibilityRejectReason, result.reject_reason),
         )
-
-
-def diff_isl_visibility_events(
-    *,
-    sim_time: datetime,
-    feasibility: Mapping[tuple[str, str], IslFeasibilityResult],
-    scheduled_links: Mapping[tuple[str, str], ScheduledIsl],
-    previous_state: Mapping[tuple[str, str], tuple[bool, bool]],
-    long_delay_pairs: frozenset[tuple[str, str]],
-) -> IslEventDiff:
-    """Emit ISL VisibilityEvents for changed feasibility/scheduling state. The event that brings
-    a long-delay link up opens its contact, at the event's sim time."""
-    state = dict(previous_state)
-    events: list[VisibilityEvent] = []
-
-    for pair, result in feasibility.items():
-        visible = result.feasible
-        scheduled = scheduled_links[pair].scheduled if visible else False
-        new_state = (visible, scheduled)
-
-        if new_state == state.get(pair, (False, False)):
-            continue
-
-        state[pair] = new_state
-        # Propagate typed reasons onto the event.
-        # An ISL transition's reason is fully attributable from the
-        # feasibility result + scheduling result without consulting
-        # the snapshot. `IslFeasibilityResult.reject_reason` is `str`
-        # in its own contract; we cast at the boundary so the Pydantic
-        # validator on `VisibilityEvent` does the runtime check.
-        visibility_reject_reason: VisibilityRejectReason = (
-            "ok" if visible else cast(VisibilityRejectReason, result.reject_reason)
-        )
-
-        # ISL unscheduled_reason: only meaningful when visible AND not
-        # scheduled. The ISL engine's contract today writes "capacity"
-        # in that case. Anything else on a visible+unscheduled pair is
-        # an ISL engine contract violation — fail loud so we discover
-        # the bug instead of papering over it.
-        unscheduled_reason: UnscheduledReason | None = None
-        if visible and not scheduled:
-            isl_unscheduled = scheduled_links[pair].unscheduled_reason
-            if isl_unscheduled == "capacity":
-                unscheduled_reason = "isl_terminal_capacity"
-            else:
-                raise ValueError(
-                    f"ISL pair {pair} is visible+unscheduled but "
-                    f"scheduled_links[pair].unscheduled_reason="
-                    f"{isl_unscheduled!r} — expected 'capacity'. The ISL "
-                    "engine must not write physical-rejection values into "
-                    "the scheduling-axis field."
-                )
-        events.append(
-            VisibilityEvent(
-                sim_time=sim_time,
-                node_a=pair[0],
-                node_b=pair[1],
-                visible=visible,
-                scheduled=scheduled,
-                range_km=result.range_km,
-                latency_a_to_b_ms=result.one_way_a_to_b_ms,
-                latency_b_to_a_ms=result.one_way_b_to_a_ms,
-                elevation_deg=None,
-                terminal_type=result.terminal_type,
-                visibility_reject_reason=visibility_reject_reason,
-                unscheduled_reason=unscheduled_reason,
-                contact_opened_at=(
-                    sim_time if visible and scheduled and pair in long_delay_pairs else None
-                ),
-            )
-        )
-
-    return IslEventDiff(events=tuple(events), state=state)
 
 
 def diff_allocated_visibility_events(

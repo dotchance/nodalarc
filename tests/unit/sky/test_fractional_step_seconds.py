@@ -37,11 +37,10 @@ def leo_context():
     cfg = _load_session_config(str(SESSION), run_id="run-fractional-0001")
     ctx = build_step_context(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -58,7 +57,7 @@ def leo_context():
 
 
 def _states(ctx, epoch_unix, step, step_seconds):
-    result = compute_step(ctx, epoch_unix, step, step_seconds, 0.0, {}, {})
+    result = compute_step(ctx, epoch_unix, step, step_seconds, 0.0, {})
     return result.propagated_states
 
 
@@ -92,11 +91,10 @@ def test_fractional_step_advances_sim_time_fractionally(leo_context):
 def test_sub_second_steps_run_the_full_compute_loop(leo_context):
     """step_seconds 0.5 once became int() 0 and crashed live setup."""
     ctx, epoch_unix = leo_context
-    isl_state: dict = {}
     gs_state: dict = {}
     last = None
     for step in range(4):
-        last = compute_step(ctx, epoch_unix, step, 0.5, 0.0, isl_state, gs_state)
+        last = compute_step(ctx, epoch_unix, step, 0.5, 0.0, gs_state)
     assert last is not None
     for state in last.propagated_states.values():
         assert state.sim_time_unix == epoch_unix + 1.5
@@ -128,11 +126,10 @@ def test_fractional_longest_remaining_pass_lookahead_runs():
     cfg = _load_session_config(str(session), run_id="run-fractional-0002")
     ctx = build_step_context(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -147,14 +144,11 @@ def test_fractional_longest_remaining_pass_lookahead_runs():
     )
     epoch_unix = session_epoch_unix(cfg.resolved.time)
 
-    isl_state: dict = {}
     gs_state: dict = {}
     dwell_state: dict = {}
     last = None
     for step in range(3):
-        last = compute_step(
-            ctx, epoch_unix, step, 0.5, 0.0, isl_state, gs_state, dwell_state=dwell_state
-        )
+        last = compute_step(ctx, epoch_unix, step, 0.5, 0.0, gs_state, dwell_state=dwell_state)
     assert last is not None
     visible = [decision for decision in last.ground_decisions.values() if decision.visible]
     assert visible, "inmarsat gateways must see the GEO ring"

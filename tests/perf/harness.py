@@ -123,12 +123,11 @@ def run_scenario(
 
     epoch_unix = session_epoch_unix(session.time)
     step_ctx = build_step_context(
-        long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        long_delay_access_pairs=cfg.long_delay_access_pairs,
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -136,6 +135,9 @@ def run_scenario(
         ground_link_model=cfg.ground_link_model,
         ground_defaults_applied=True,
         ground_candidate_satellites_by_gs=cfg.ground_candidate_satellites_by_gs,
+        ground_pair_pools=cfg.ground_pair_pools,
+        ground_rule_pools=cfg.ground_rule_pools,
+        rule_n=cfg.rule_n,
         node_metadata=cfg.node_metadata,
         body_frames=cfg.body_frames,
         physics=cfg.physics,
@@ -145,7 +147,6 @@ def run_scenario(
     rep_step_ms: list[list[float]] = []
     rep_segments: list[list[dict[str, float]]] = []
     for _rep in range(repetitions):
-        isl_state: dict = {}
         gs_state: dict = {}
         associations: dict = {}
         teardowns: dict = {}
@@ -161,7 +162,6 @@ def run_scenario(
                 step,
                 step_seconds,
                 0.0,
-                isl_state,
                 gs_state,
                 associations,
                 teardowns,

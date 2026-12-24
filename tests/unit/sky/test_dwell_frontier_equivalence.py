@@ -85,7 +85,6 @@ class _Comparator:
 def _run_session_with_comparator(monkeypatch, ctx, *, epoch_unix, step_seconds, steps):
     comparator = _Comparator()
     monkeypatch.setattr(gve, "_estimate_remaining_visible_seconds", comparator)
-    isl_state: dict = {}
     gs_state: dict = {}
     associations: dict = {}
     teardowns: dict = {}
@@ -97,7 +96,6 @@ def _run_session_with_comparator(monkeypatch, ctx, *, epoch_unix, step_seconds, 
             step,
             step_seconds,
             0.0,
-            isl_state,
             gs_state,
             associations,
             teardowns,
@@ -115,11 +113,10 @@ def _ctx_from_session_file(session_path):
     cfg = _load_session_config(session_path, run_id="run-dwell-equiv-0001")
     ctx = build_step_context(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -220,7 +217,7 @@ def test_stale_memo_entries_are_discarded_and_rewalked(monkeypatch):
     )
     capture = _InputCapture()
     monkeypatch.setattr(gve, "_estimate_remaining_visible_seconds", capture)
-    compute_step(ctx, epoch_unix, 3, step_seconds, 0.0, {}, {}, {}, {})
+    compute_step(ctx, epoch_unix, 3, step_seconds, 0.0, {}, {}, {})
     assert capture.calls, "geo-tdrs tick 3 produced no dwell candidates"
     inputs = capture.calls[0]
     candidates = sorted(inputs["candidates"])

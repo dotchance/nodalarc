@@ -1,7 +1,7 @@
 # Copyright 2024-2026 .chance (dotchance)
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
-"""Direct tests for the OME ISL feasibility and scheduling engine.
+"""Direct tests of what OME finds physically possible between two space terminals.
 
 The engine decides each candidate from the tick's signals (both directions, light time,
 occlusion by every body). Tests that reach a verdict build satellites, propagate them, and take
@@ -19,7 +19,6 @@ import numpy as np
 import pytest
 from nodalarc.constants import SPEED_OF_LIGHT_KM_S
 from nodalarc.frames import CommonVec3, EcefVec3, GeoPosition, Vec3
-from nodalarc.models.addressing import NeighborAssignment
 from nodalarc.ome_runtime import SatelliteNode
 from nodalarc.orbital import OrbitalElements
 from nodalarc.physics import PhysicsContext
@@ -27,11 +26,10 @@ from nodalarc.physics.context import tdb_seconds_of
 from nodalarc.physics.lighttime import Endpoint, SiteEndpoint, signals_sent_at
 from ome.direction_checks import EndLimits, PairLimits, PairSignals, SpaceRegard
 from ome.isl_engine import (
-    IslFeasibilityResult,
     IslTerminalConstraints,
-    evaluate_isl_feasibility,
+    SpacePair,
+    evaluate_space_feasibility,
     isl_pair_reasons,
-    schedule_isl_links,
 )
 from ome.propagation_engine import PropagatedState, propagate_satellites, satellite_endpoints
 
@@ -99,19 +97,12 @@ def _propagated(
 
 
 def _tick_signals(
-    endpoints: dict[str, Endpoint],
-    by_node: dict[str, list[NeighborAssignment]],
-    sent_unix: float,
+    endpoints: dict[str, Endpoint], pairs: list[SpacePair], sent_unix: float
 ) -> PairSignals:
-    """Both directions of every ISL candidate, ends sorted, as compute_step builds them."""
-    pairs = sorted(
-        {
-            (min(node_id, assignment.peer_node_id), max(node_id, assignment.peer_node_id))
-            for node_id, assignments in by_node.items()
-            for assignment in assignments
-        }
+    """Both directions of every candidate, as compute_step builds them."""
+    return PairSignals.sent_at(
+        _physics(), TEST_BODY_FRAMES, endpoints, [item.pair for item in pairs], sent_unix
     )
-    return PairSignals.sent_at(_physics(), TEST_BODY_FRAMES, endpoints, pairs, sent_unix)
 
 
 def _state(
@@ -135,24 +126,23 @@ def _state(
     )
 
 
-def _assignment(interface: str, peer: str, link_type: str, priority: int) -> NeighborAssignment:
-    return NeighborAssignment(
-        interface=interface,
-        peer_node_id=peer,
-        link_type=link_type,
-        priority=priority,
-        long_delay=False,
-    )
+def _pair(
+    node_a: str,
+    node_b: str,
+    link_type: str,
+    end_a: IslTerminalConstraints,
+    end_b: IslTerminalConstraints | None = None,
+) -> SpacePair:
+    """A candidate pair; the second end has the first's limits unless it states its own."""
+    return SpacePair((node_a, node_b), link_type, end_a, end_b or end_a)
 
 
 def _constraints(
-    role: str,
     tracking: float = 4.0,
     *,
     max_range_km: float = 4400.0,
 ) -> IslTerminalConstraints:
     return IslTerminalConstraints(
-        role=role,
         max_range_km=max_range_km,
         max_tracking_rate_deg_s=tracking,
         field_of_regard_deg=360.0,
@@ -162,17 +152,9 @@ def _constraints(
 
 def test_isl_feasibility_fails_loud_when_node_state_missing():
     with pytest.raises(ValueError, match="missing propagated state.*sat-A"):
-        evaluate_isl_feasibility(
-            node_order=["sat-A", "sat-B"],
+        evaluate_space_feasibility(
             sat_states={"sat-B": _state("sat-B", Vec3(7121.0, 0.0, 0.0), Vec3(0.0, 7.59, 0.0))},
-            by_node={
-                "sat-A": [_assignment("isl0", "sat-B", "intra_plane_isl", 1)],
-                "sat-B": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-            },
-            terminal_constraints={
-                "sat-A": {"isl0": _constraints("intra-plane")},
-                "sat-B": {"isl0": _constraints("intra-plane")},
-            },
+            pairs=[_pair("sat-A", "sat-B", "intra_plane_isl", _constraints())],
             polar_seam_enabled=False,
             latitude_threshold_deg=70.0,
             body_frames=TEST_BODY_FRAMES,
@@ -182,17 +164,9 @@ def test_isl_feasibility_fails_loud_when_node_state_missing():
 
 def test_isl_feasibility_fails_loud_when_peer_state_missing():
     with pytest.raises(ValueError, match="missing propagated state.*sat-B.*sat-A.*sat-B"):
-        evaluate_isl_feasibility(
-            node_order=["sat-A"],
+        evaluate_space_feasibility(
             sat_states={"sat-A": _state("sat-A", Vec3(6921.0, 0.0, 0.0), Vec3(0.0, 7.59, 0.0))},
-            by_node={
-                "sat-A": [_assignment("isl0", "sat-B", "intra_plane_isl", 1)],
-                "sat-B": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-            },
-            terminal_constraints={
-                "sat-A": {"isl0": _constraints("intra-plane")},
-                "sat-B": {"isl0": _constraints("intra-plane")},
-            },
+            pairs=[_pair("sat-A", "sat-B", "intra_plane_isl", _constraints())],
             polar_seam_enabled=False,
             latitude_threshold_deg=70.0,
             body_frames=TEST_BODY_FRAMES,
@@ -227,30 +201,20 @@ def test_cross_plane_feasibility_applies_cross_plane_tracking_limit():
         "keplerian-circular",
         EPOCH,
     )
-    by_node = {
-        "sat-A": [_assignment("isl2", "sat-B", "cross_plane_isl", 2)],
-        "sat-B": [_assignment("isl2", "sat-A", "cross_plane_isl", 2)],
-    }
-    feasibility = evaluate_isl_feasibility(
-        node_order=["sat-A", "sat-B"],
+    pairs = [_pair("sat-A", "sat-B", "cross_plane_isl", _constraints(tracking=2.5))]
+    feasibility = evaluate_space_feasibility(
         sat_states=states,
-        by_node=by_node,
-        terminal_constraints={
-            "sat-A": {"isl2": _constraints("cross-plane", tracking=2.5)},
-            "sat-B": {"isl2": _constraints("cross-plane", tracking=2.5)},
-        },
+        pairs=pairs,
         polar_seam_enabled=False,
         latitude_threshold_deg=70.0,
         body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
+        signals=_tick_signals(endpoints, pairs, EPOCH),
     )
 
     result = feasibility[("sat-A", "sat-B")]
     assert not result.feasible
     assert result.reject_reason == "tracking_exceeded"
     assert result.applied_max_tracking_rate_deg_s == 2.5
-    assert result.terminal_role_a == "cross-plane"
-    assert result.terminal_role_b == "cross-plane"
 
 
 def test_cross_plane_tracking_recovery_restores_feasibility():
@@ -275,89 +239,24 @@ def test_cross_plane_tracking_recovery_restores_feasibility():
         )
 
     satellites = [seam_satellite("sat-A", 5, 0), seam_satellite("sat-B", 0, 2)]
-    by_node = {
-        "sat-A": [_assignment("isl0", "sat-B", "cross_plane_isl", 1)],
-        "sat-B": [_assignment("isl0", "sat-A", "cross_plane_isl", 1)],
-    }
+    pairs = [
+        _pair("sat-A", "sat-B", "cross_plane_isl", _constraints(tracking=2.0, max_range_km=6000.0))
+    ]
     for t_s, expected in ((2870, "ok"), (2890, "tracking_exceeded"), (2910, "ok")):
         states, endpoints = _propagated(satellites, "j2-mean-elements", EPOCH + t_s)
-        feasibility = evaluate_isl_feasibility(
-            node_order=["sat-A", "sat-B"],
+        feasibility = evaluate_space_feasibility(
             sat_states=states,
-            by_node=by_node,
-            terminal_constraints={
-                "sat-A": {"isl0": _constraints("cross-plane", tracking=2.0, max_range_km=6000.0)},
-                "sat-B": {"isl0": _constraints("cross-plane", tracking=2.0, max_range_km=6000.0)},
-            },
+            pairs=pairs,
             polar_seam_enabled=False,
             latitude_threshold_deg=70.0,
             body_frames=TEST_BODY_FRAMES,
-            signals=_tick_signals(endpoints, by_node, EPOCH + t_s),
+            signals=_tick_signals(endpoints, pairs, EPOCH + t_s),
         )
         result = feasibility[("sat-A", "sat-B")]
         assert result.reject_reason == expected, (t_s, result)
         assert result.feasible == (expected == "ok")
         assert result.applied_max_tracking_rate_deg_s == 2.0
         assert result.range_km < 400.0
-
-
-def _radially_aligned_pair() -> tuple[dict[str, PropagatedState], dict[str, Endpoint]]:
-    """Two prograde equatorial satellites at 6921 km and 7121 km, 200 km apart on one radial
-    line at the tick."""
-    return _propagated(
-        [
-            _satellite(
-                "sat-A",
-                OrbitalElements(
-                    semi_major_axis_km=6921.0,
-                    inclination_rad=0.0,
-                    raan_rad=0.0,
-                    mean_anomaly_rad=0.0,
-                ),
-            ),
-            _satellite(
-                "sat-B",
-                OrbitalElements(
-                    semi_major_axis_km=7121.0,
-                    inclination_rad=0.0,
-                    raan_rad=0.0,
-                    mean_anomaly_rad=0.0,
-                ),
-            ),
-        ],
-        "keplerian-circular",
-        EPOCH,
-    )
-
-
-def test_terminal_role_mismatch_is_auditable_rejection():
-    states, endpoints = _radially_aligned_pair()
-    by_node = {
-        "sat-A": [_assignment("isl0", "sat-B", "cross_plane_isl", 1)],
-        "sat-B": [_assignment("isl0", "sat-A", "cross_plane_isl", 1)],
-    }
-    feasibility = evaluate_isl_feasibility(
-        node_order=["sat-A", "sat-B"],
-        sat_states=states,
-        by_node=by_node,
-        terminal_constraints={
-            "sat-A": {"isl0": _constraints("intra-plane")},
-            "sat-B": {"isl0": _constraints("cross-plane")},
-        },
-        polar_seam_enabled=False,
-        latitude_threshold_deg=70.0,
-        body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
-    )
-
-    result = feasibility[("sat-A", "sat-B")]
-    assert not result.feasible
-    assert result.reject_reason == "terminal_role_mismatch"
-    assert result.interface_a == "isl0"
-    assert result.interface_b == "isl0"
-    assert result.range_km > 0.0
-    assert result.one_way_a_to_b_ms > 0.0
-    assert result.one_way_b_to_a_ms > 0.0
 
 
 def test_every_result_carries_each_directions_signal_light_time():
@@ -383,47 +282,30 @@ def test_every_result_carries_each_directions_signal_light_time():
         )
     ]
     states, endpoints = _propagated(satellites, "keplerian-circular", EPOCH)
-    by_node = {
-        "sat-A": [
-            _assignment("isl0", "sat-B", "intra_plane_isl", 1),
-            _assignment("isl1", "sat-C", "cross_plane_isl", 2),
-        ],
-        "sat-B": [
-            _assignment("isl0", "sat-A", "intra_plane_isl", 1),
-            _assignment("isl1", "sat-C", "intra_plane_isl", 1),
-        ],
-        "sat-C": [
-            _assignment("isl0", "sat-A", "cross_plane_isl", 2),
-            _assignment("isl1", "sat-B", "intra_plane_isl", 1),
-        ],
-    }
     optical = IslTerminalConstraints(
-        role="intra-plane",
         max_range_km=4400.0,
         max_tracking_rate_deg_s=4.0,
         field_of_regard_deg=360.0,
         terminal_type="optical",
     )
-    feasibility = evaluate_isl_feasibility(
-        node_order=["sat-A", "sat-B", "sat-C"],
+    pairs = [
+        _pair("sat-A", "sat-B", "intra_plane_isl", _constraints()),
+        _pair("sat-A", "sat-C", "cross_plane_isl", _constraints()),
+        # sat-C's link to sat-B pairs an optical terminal with an RF one.
+        _pair("sat-B", "sat-C", "intra_plane_isl", _constraints(), optical),
+    ]
+    feasibility = evaluate_space_feasibility(
         sat_states=states,
-        by_node=by_node,
-        terminal_constraints={
-            # sat-A's cross-plane link runs on an intra-plane terminal: a role mismatch.
-            "sat-A": {"isl0": _constraints("intra-plane"), "isl1": _constraints("intra-plane")},
-            "sat-B": {"isl0": _constraints("intra-plane"), "isl1": _constraints("intra-plane")},
-            # sat-C's link to sat-B pairs an optical terminal with an RF one.
-            "sat-C": {"isl0": _constraints("cross-plane"), "isl1": optical},
-        },
+        pairs=pairs,
         polar_seam_enabled=False,
         latitude_threshold_deg=70.0,
         body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
+        signals=_tick_signals(endpoints, pairs, EPOCH),
     )
 
     assert {pair: result.reject_reason for pair, result in feasibility.items()} == {
         ("sat-A", "sat-B"): "ok",
-        ("sat-A", "sat-C"): "terminal_role_mismatch",
+        ("sat-A", "sat-C"): "ok",
         ("sat-B", "sat-C"): "terminal_type_mismatch",
     }
     for (node_a, node_b), result in feasibility.items():
@@ -463,22 +345,14 @@ def test_lunar_same_body_isl_uses_lunar_occluder_not_earth_default():
     states, endpoints = _propagated(
         [lunar_satellite("luna-a", 0.0), lunar_satellite("luna-b", 60.0)], "two-body", EPOCH
     )
-    by_node = {
-        "luna-a": [_assignment("isl0", "luna-b", "intra_plane_isl", 1)],
-        "luna-b": [_assignment("isl0", "luna-a", "intra_plane_isl", 1)],
-    }
-    feasibility = evaluate_isl_feasibility(
-        node_order=["luna-a", "luna-b"],
+    pairs = [_pair("luna-a", "luna-b", "intra_plane_isl", _constraints(max_range_km=5000.0))]
+    feasibility = evaluate_space_feasibility(
         sat_states=states,
-        by_node=by_node,
-        terminal_constraints={
-            "luna-a": {"isl0": _constraints("intra-plane", max_range_km=5000.0)},
-            "luna-b": {"isl0": _constraints("intra-plane", max_range_km=5000.0)},
-        },
+        pairs=pairs,
         polar_seam_enabled=False,
         latitude_threshold_deg=70.0,
         body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
+        signals=_tick_signals(endpoints, pairs, EPOCH),
     )
 
     result = feasibility[("luna-a", "luna-b")]
@@ -568,110 +442,6 @@ def test_cross_body_occlusion_uses_the_oblate_ellipsoid_not_a_sphere():
     assert verdict(6370.0 * equatorial) == ("los_blocked", [True, True])
 
 
-def test_symmetric_isl_scheduling_respects_terminal_capacity_and_priority():
-    feasible_ab = IslFeasibilityResult(
-        pair=("sat-A", "sat-B"),
-        link_type="intra_plane_isl",
-        feasible=True,
-        range_km=1000.0,
-        one_way_a_to_b_ms=3.3356409519815204,
-        one_way_b_to_a_ms=3.3356409519815204,
-        reject_reason="ok",
-        terminal_type="optical",
-        terminal_role_a="intra-plane",
-        terminal_role_b="intra-plane",
-        interface_a="isl0",
-        interface_b="isl0",
-        applied_max_range_km=4400.0,
-        applied_max_tracking_rate_deg_s=None,
-        applied_field_of_regard_deg=360.0,
-    )
-    feasible_ac = IslFeasibilityResult(
-        pair=("sat-A", "sat-C"),
-        link_type="intra_plane_isl",
-        feasible=True,
-        range_km=1100.0,
-        one_way_a_to_b_ms=3.6692050471796723,
-        one_way_b_to_a_ms=3.6692050471796723,
-        reject_reason="ok",
-        terminal_type="optical",
-        terminal_role_a="intra-plane",
-        terminal_role_b="intra-plane",
-        interface_a="isl1",
-        interface_b="isl0",
-        applied_max_range_km=4400.0,
-        applied_max_tracking_rate_deg_s=None,
-        applied_field_of_regard_deg=360.0,
-    )
-
-    scheduled = schedule_isl_links(
-        feasibility={
-            ("sat-A", "sat-B"): feasible_ab,
-            ("sat-A", "sat-C"): feasible_ac,
-        },
-        by_node={
-            "sat-A": [
-                _assignment("isl0", "sat-B", "intra_plane_isl", 1),
-                _assignment("isl1", "sat-C", "intra_plane_isl", 2),
-            ],
-            "sat-B": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-            "sat-C": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-        },
-        terminal_counts={"sat-A": 1, "sat-B": 1, "sat-C": 1},
-    )
-
-    assert scheduled[("sat-A", "sat-B")].scheduled
-    assert not scheduled[("sat-A", "sat-C")].scheduled
-    assert scheduled[("sat-A", "sat-C")].unscheduled_reason == "capacity"
-
-
-def test_isl_feasibility_is_topology_bounded_not_all_pairs():
-    sat_count = 200
-    node_ids = [f"sat-{idx:04d}" for idx in range(sat_count)]
-    radius_km = 6921.0
-
-    satellites = []
-    by_node = {}
-    terminal_constraints = {}
-    for idx, node_id in enumerate(node_ids):
-        satellites.append(
-            _satellite(
-                node_id,
-                OrbitalElements(
-                    semi_major_axis_km=radius_km,
-                    inclination_rad=0.0,
-                    raan_rad=0.0,
-                    mean_anomaly_rad=2.0 * math.pi * idx / sat_count,
-                ),
-            )
-        )
-        prev_id = node_ids[(idx - 1) % sat_count]
-        next_id = node_ids[(idx + 1) % sat_count]
-        by_node[node_id] = [
-            _assignment("isl0", prev_id, "intra_plane_isl", 1),
-            _assignment("isl1", next_id, "intra_plane_isl", 1),
-        ]
-        terminal_constraints[node_id] = {
-            "isl0": _constraints("intra-plane"),
-            "isl1": _constraints("intra-plane"),
-        }
-    sat_states, endpoints = _propagated(satellites, "keplerian-circular", EPOCH)
-
-    feasibility = evaluate_isl_feasibility(
-        node_order=node_ids,
-        sat_states=sat_states,
-        by_node=by_node,
-        terminal_constraints=terminal_constraints,
-        polar_seam_enabled=False,
-        latitude_threshold_deg=70.0,
-        body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
-    )
-
-    assert len(feasibility) == sat_count
-    assert len(feasibility) < sat_count * (sat_count - 1) // 20
-
-
 def test_the_tracking_limit_applies_on_an_intra_plane_link_too():
     """The counter-rotating pair of the cross-plane test, declared intra-plane: its line of sight
     turns at 4.3 deg/s, above both terminals' 2.5 deg/s. A link's class does not exempt it from
@@ -700,22 +470,14 @@ def test_the_tracking_limit_applies_on_an_intra_plane_link_too():
         "keplerian-circular",
         EPOCH,
     )
-    by_node = {
-        "sat-A": [_assignment("isl0", "sat-B", "intra_plane_isl", 1)],
-        "sat-B": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-    }
-    feasibility = evaluate_isl_feasibility(
-        node_order=["sat-A", "sat-B"],
+    pairs = [_pair("sat-A", "sat-B", "intra_plane_isl", _constraints(tracking=2.5))]
+    feasibility = evaluate_space_feasibility(
         sat_states=states,
-        by_node=by_node,
-        terminal_constraints={
-            "sat-A": {"isl0": _constraints(None, tracking=2.5)},
-            "sat-B": {"isl0": _constraints(None, tracking=2.5)},
-        },
+        pairs=pairs,
         polar_seam_enabled=False,
         latitude_threshold_deg=70.0,
         body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
+        signals=_tick_signals(endpoints, pairs, EPOCH),
     )
     result = feasibility[("sat-A", "sat-B")]
     assert result.reject_reason == "tracking_exceeded"
@@ -751,28 +513,22 @@ def test_each_end_is_held_to_its_own_field_of_regard():
         "keplerian-circular",
         EPOCH,
     )
-    by_node = {
-        "sat-A": [_assignment("isl0", "sat-B", "intra_plane_isl", 1)],
-        "sat-B": [_assignment("isl0", "sat-A", "intra_plane_isl", 1)],
-    }
 
     def terminal(field_of_regard_deg: float) -> IslTerminalConstraints:
         return IslTerminalConstraints(
-            role=None,
             max_range_km=4400.0,
             max_tracking_rate_deg_s=4.0,
             field_of_regard_deg=field_of_regard_deg,
             terminal_type="rf",
         )
 
-    feasibility = evaluate_isl_feasibility(
-        node_order=["sat-A", "sat-B"],
+    pairs = [_pair("sat-A", "sat-B", "intra_plane_isl", terminal(50.0), terminal(70.0))]
+    feasibility = evaluate_space_feasibility(
         sat_states=states,
-        by_node=by_node,
-        terminal_constraints={"sat-A": {"isl0": terminal(50.0)}, "sat-B": {"isl0": terminal(70.0)}},
+        pairs=pairs,
         polar_seam_enabled=False,
         latitude_threshold_deg=70.0,
         body_frames=TEST_BODY_FRAMES,
-        signals=_tick_signals(endpoints, by_node, EPOCH),
+        signals=_tick_signals(endpoints, pairs, EPOCH),
     )
     assert feasibility[("sat-A", "sat-B")].reject_reason == "ok"

@@ -142,7 +142,6 @@ class TestGroundVisibilityDecisionHotPath:
         for isl_only in (
             "polar_seam",
             "terminal_type_mismatch",
-            "terminal_role_mismatch",
         ):
             kwargs = _decision_kwargs_hot()
             kwargs["visible"] = False
@@ -200,7 +199,6 @@ class TestGroundVisibilityDecisionWire:
         for isl_only in (
             "polar_seam",
             "terminal_type_mismatch",
-            "terminal_role_mismatch",
         ):
             kwargs = _decision_kwargs_wire()
             kwargs["visible"] = False
@@ -227,25 +225,6 @@ class TestGroundVisibilityDecisionWire:
 
 
 class TestUnscheduledPair:
-    def test_isl_only_unscheduled_reason_rejected_on_ground_decision(self) -> None:
-        """The ISL allocator's `isl_terminal_capacity` is a satellite-
-        side resource exhaustion. It cannot describe a ground-link
-        rejection. A `GroundLinkDecisionSnapshot` is ground-context, so
-        `UnscheduledPair` refuses the ISL-only reason at construction."""
-        kwargs = _unscheduled_kwargs()
-        kwargs["unscheduled_reason"] = "isl_terminal_capacity"
-        with pytest.raises(ValidationError):
-            UnscheduledPair(
-                **kwargs,
-                incumbent_pair=None,
-                capacity_constraint=None,
-                node_id="gs-a",
-                cap=None,
-                held_pairs=(("gs-a", "sat-other"),),
-                range_km=None,
-                incumbent_range_km=None,
-            )
-
     def test_a_reason_carries_exactly_what_it_names(self) -> None:
         """`cap_full` names a node, a limit and the links held; `not_strictly_nearer` names a
         held link and both ranges; a reason that names none of these carries none."""

@@ -46,7 +46,6 @@ class TestAllocationContractInvariants:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -55,7 +54,6 @@ class TestAllocationContractInvariants:
             physics=session.physics,
         )
 
-        isl_state: dict = {}
         gs_state: dict = {}
         associations: dict = {}
         observed_associations = 0
@@ -67,7 +65,6 @@ class TestAllocationContractInvariants:
                 step,
                 step_seconds,
                 0.0,
-                isl_state,
                 gs_state,
                 associations,
             )

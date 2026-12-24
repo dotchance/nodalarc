@@ -17,6 +17,7 @@ from nodalarc.models.link_decisions import (
     GroundVisibilityRejectReason,
     ObserverFrame,
 )
+from nodalarc.models.link_state import SchedulingState
 from nodalarc.models.terminal_physics import GroundBoresightMode, SatGroundBoresightMode
 
 
@@ -42,11 +43,14 @@ class ReceiveWindow:
     released_by: GroundTerminalReleaseCause
 
 
+# Each pair's state after a tick: visible, scheduled, and whether it is being torn down.
+PairStates = dict[tuple[str, str], tuple[bool, bool, SchedulingState]]
+
 # Keyed by (node id, terminal index): a station's termN or a satellite's gndN.
 ReceiveWindows = dict[tuple[str, int], ReceiveWindow]
 
-# The sim time each fixed long-delay link's open contact opened, by canonical pair. Carried from
-# tick to tick like the ISL state, reset at a seek, and captured in the replay anchor.
+# The sim time each long-delay link's open contact opened, by node pair. Carried from
+# tick to tick like the pair states, reset at a seek, and captured in the replay anchor.
 LongDelayContacts = dict[tuple[str, str], datetime]
 
 
@@ -126,7 +130,7 @@ class GroundVisibilityDecision:
                 f"reject_reason={self.reject_reason!r} is not a valid "
                 "ground rejection reason. Allowed: "
                 f"{sorted(_GROUND_REJECT_REASONS)!r}. ISL-only values "
-                "(polar_seam, terminal_type_mismatch, terminal_role_mismatch) "
+                "(polar_seam, terminal_type_mismatch) "
                 "must never appear on a ground decision."
             )
         if self.rejecting_endpoint not in _GROUND_REJECTING_ENDPOINTS:

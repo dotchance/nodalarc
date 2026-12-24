@@ -255,7 +255,6 @@ def test_compute_step_schedules_only_pairs_that_pass_applied_ground_physics():
         satellites=[sat],
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=frozenset(),
         propagator_id="keplerian-circular",
         ground_scheduling=_ground_scheduling(),
         ground_link_model="terminal_physics",
@@ -276,8 +275,7 @@ def test_compute_step_schedules_only_pairs_that_pass_applied_ground_physics():
             step=step,
             step_seconds=1,
             timestamp_offset=0.0,
-            isl_state={},
-            gs_state=gs_state,
+            link_state=gs_state,
             current_associations=associations,
         )
         associations = result.associations

@@ -135,7 +135,7 @@ class DwellPassState:
     the absolute tick, so samples never expire on their own — entries are
     discarded only when they cannot answer for the current tick (the pass
     ended, or candidacy lapsed and left a coverage gap). Carried through
-    compute_step exactly like isl_state/gs_state: mutated in place by the
+    compute_step exactly like link_state: mutated in place by the
     estimator, owned by the caller, reset wherever those reset (seek /
     epoch change / fresh session).
     """

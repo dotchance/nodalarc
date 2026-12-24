@@ -109,8 +109,8 @@ class PositionEvent(BaseModel):
     vel_z_km_s: float
 
 
-# Reasons an ISL pair fails visibility or allocation. The ground sets are owned
-# by nodalarc.models.link_decisions, whose decision snapshots carry them.
+# Reasons a pair between two space nodes fails visibility. The ground set is owned
+# by nodalarc.models.link_decisions, whose decision snapshots carry it.
 IslVisibilityRejectReason = Literal[
     "ok",
     "los_blocked",
@@ -119,15 +119,13 @@ IslVisibilityRejectReason = Literal[
     "tracking_exceeded",
     "polar_seam",
     "terminal_type_mismatch",
-    "terminal_role_mismatch",
 ]
-IslUnscheduledReason = Literal["isl_terminal_capacity"]
 
 VisibilityRejectReason = GroundVisibilityRejectReason | IslVisibilityRejectReason
 """Every physical or geometric reason a pair is not visible, whichever engine evaluated it."""
 
-UnscheduledReason = GroundUnscheduledReason | IslUnscheduledReason
-"""Every reason a visible pair is not scheduled, whichever chooser decided it."""
+UnscheduledReason = GroundUnscheduledReason
+"""Every reason a visible pair is not scheduled. One allocator chooses every link."""
 
 
 class VisibilityEvent(BaseModel):
@@ -833,8 +831,8 @@ class ReplayAnchor(BaseModel):
     facts that cannot be recomputed; recovery rebuilds everything else
     by replaying from step zero, which costs minutes once a session has
     lived for hours. The anchor captures the complete replay-carried
-    state as of one step — the event-diff baselines (isl_state and
-    gs_state ARE the prior-tick pair state) plus the allocator
+    state as of one step — the event-diff baseline (link_state IS the
+    prior-tick pair state) plus the allocator
     commitments at that step — so recovery replays only the gap from
     the anchor to the checkpoint. The dwell memo is deliberately
     excluded: it is a pure self-filling cache.
@@ -845,22 +843,20 @@ class ReplayAnchor(BaseModel):
     checkpoint step, or with an incompatible schema is discarded and
     recovery falls back to the full replay — slower, never wrong.
 
-    isl_state: pair_key -> (visible, scheduled)
-    gs_state:  pair_key -> (visible, scheduled, scheduling_state)
+    link_state: pair_key -> (visible, scheduled, scheduling_state)
     """
 
     model_config = ConfigDict(frozen=True)
 
     epoch_id: int
     step: int
-    isl_state: dict[str, tuple[bool, bool]]
-    gs_state: dict[str, tuple[bool, bool, SchedulingState]]
+    link_state: dict[str, tuple[bool, bool, SchedulingState]]
     associations: dict[str, CheckpointAssociation]
     pending_teardowns: dict[str, TeardownEntry]
     # Ground terminals still receiving from a peer the allocator released, keyed "node:index".
     receive_windows: dict[str, ReceiveWindowEntry]
-    # The opening sim time of each fixed long-delay link's open contact, keyed "a:b". Replay
-    # rebuilds it like isl_state: a contact keeps its name across an OME restart.
+    # The opening sim time of each long-delay link's open contact, keyed "a:b". Replay
+    # rebuilds it like link_state: a contact keeps its name across an OME restart.
     long_delay_contacts: dict[str, datetime]
     written_at: float
 

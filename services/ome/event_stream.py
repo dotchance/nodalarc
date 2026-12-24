@@ -33,8 +33,6 @@ from nodalarc.ground_terminals import (
 from nodalarc.models.addressing import (
     AssignedPairPools,
     AssignedSpacePair,
-    NeighborAssignment,
-    neighbors_by_node,
 )
 from nodalarc.models.events import (
     ClockTick,
@@ -51,7 +49,6 @@ from nodalarc.models.ground_policy import (
     SelectionPolicySpec,
 )
 from nodalarc.models.link_decisions import UnscheduledPair
-from nodalarc.models.link_state import SchedulingState
 from nodalarc.models.session import GroundSchedulingConfig
 from nodalarc.ome_inputs import ephemeris_body_frames
 from nodalarc.ome_runtime import (
@@ -69,7 +66,6 @@ from ome.event_diff import (
     PairDecision,
     SpacePairDecision,
     diff_allocated_visibility_events,
-    diff_isl_visibility_events,
 )
 from ome.ground_visibility_engine import (
     DwellPassState,
@@ -80,11 +76,8 @@ from ome.ground_visibility_engine import (
 from ome.isl_engine import (
     IslFeasibilityResult,
     IslTerminalConstraints,
-    ScheduledIsl,
     SpacePair,
-    evaluate_isl_feasibility,
     evaluate_space_feasibility,
-    schedule_isl_links,
 )
 from ome.link_allocator import (
     LinkAllocationResult,
@@ -115,6 +108,7 @@ from ome.types import (
     GroundVisibilityDecisionMap,
     LongDelayContacts,
     MbbTeardownState,
+    PairStates,
     ReceiveWindows,
 )
 from ome.visibility import GroundVisibility
@@ -423,8 +417,6 @@ class StepContext:
     rule_n: dict[str, int]
     ground_pair_terminal_types: dict[tuple[str, str], str]
     node_metadata: dict[str, dict[str, object]]
-    by_node: dict[str, list[NeighborAssignment]]
-    sat_isl_terminals: dict[str, int]
     sat_isl_terminal_constraints: dict[str, dict[str, IslTerminalConstraints]]
     propagator_id: SessionPropagatorId
     body_frames: dict[str, BodyFrame]
@@ -441,21 +433,14 @@ class StepContext:
 
     @cached_property
     def signal_pairs(self) -> list[tuple[str, str]]:
-        """Every fixed candidate (sorted ends), every ground candidate (station, satellite)
-        and every assigned candidate between two space nodes (sorted ends)."""
-        isl = sorted(
-            {
-                (min(node_id, assignment.peer_node_id), max(node_id, assignment.peer_node_id))
-                for node_id, assignments in self.by_node.items()
-                for assignment in assignments
-            }
-        )
+        """Every ground candidate (station, satellite) and every candidate between two space
+        nodes (sorted ends)."""
         ground = [
             (gs_id, sat_id)
             for gs_id, sat_ids in self.ground_candidate_satellites_by_gs.items()
             for sat_id in sat_ids
         ]
-        return isl + ground + [item.pair for item in self.assigned_space_pairs]
+        return ground + [item.pair for item in self.assigned_space_pairs]
 
     @cached_property
     def assigned_space_candidates(self) -> list[SpacePair]:
@@ -464,7 +449,6 @@ class StepContext:
 
         def limits(end) -> IslTerminalConstraints:
             return IslTerminalConstraints(
-                role=None,
                 max_range_km=end.max_range_km,
                 max_tracking_rate_deg_s=end.max_tracking_rate_deg_s,
                 field_of_regard_deg=end.field_of_regard_deg,
@@ -519,16 +503,6 @@ class StepContext:
         return bodies
 
     @cached_property
-    def long_delay_pairs(self) -> frozenset[tuple[str, str]]:
-        """The fixed links the resolver classed long-delay, by canonical pair."""
-        return frozenset(
-            (min(node_id, assignment.peer_node_id), max(node_id, assignment.peer_node_id))
-            for node_id, assignments in self.by_node.items()
-            for assignment in assignments
-            if assignment.long_delay
-        )
-
-    @cached_property
     def ground_geometry(self) -> GroundGeometry:
         """Every declared ground candidate's limits, resolved once for the session."""
         return GroundGeometry(
@@ -563,10 +537,10 @@ class StepResult:
 
     events: list[TimelineEvent]
     positions: dict[str, NodePosition]
-    isl_scheduled: dict[tuple[str, str], bool]
-    isl_feasibility: dict[tuple[str, str], IslFeasibilityResult]
-    isl_links: dict[tuple[str, str], ScheduledIsl]
-    ground_allocation: LinkAllocationResult
+    # What physics found for every pair between two space nodes.
+    space_feasibility: dict[tuple[str, str], IslFeasibilityResult]
+    # The links chosen this tick, on the ground and in space.
+    link_allocation: LinkAllocationResult
     ground_decisions: GroundVisibilityDecisionMap
     link_snapshot_source: LinkSnapshotSource
     propagated_states: dict[str, PropagatedState]
@@ -581,7 +555,7 @@ class StepResult:
 
     @property
     def associations(self) -> dict[tuple[str, str], tuple[int, int]]:
-        return self.ground_allocation.associations
+        return self.link_allocation.associations
 
     @property
     def ground_unscheduled_pairs(self) -> tuple[UnscheduledPair, ...]:
@@ -590,13 +564,13 @@ class StepResult:
         states its reason on its VisibilityEvent."""
         return tuple(
             unscheduled
-            for unscheduled in self.ground_allocation.unscheduled_pairs
+            for unscheduled in self.link_allocation.unscheduled_pairs
             if unscheduled.pair in self.ground_decisions
         )
 
     @property
     def pending_teardowns(self) -> MbbTeardownState:
-        return self.ground_allocation.pending_teardowns
+        return self.link_allocation.pending_teardowns
 
 
 @dataclass(frozen=True)
@@ -609,8 +583,7 @@ class TimelineWindowResult:
     """
 
     events: list[TimelineEvent]
-    isl_state: dict[tuple[str, str], tuple[bool, bool]]
-    gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]]
+    link_state: PairStates
     associations: dict[tuple[str, str], tuple[int, int]]
     pending_teardowns: MbbTeardownState
     receive_windows: ReceiveWindows
@@ -677,7 +650,6 @@ def build_step_context(
     satellites: list[SatelliteNode],
     addressing: OmeAddressing,
     gs_file: GroundStationFile | None,
-    neighbors: frozenset[tuple[str, NeighborAssignment]],
     propagator_id: SessionPropagatorId,
     ground_scheduling: GroundSchedulingConfig | None = None,
     polar_seam_enabled: bool = False,
@@ -723,7 +695,6 @@ def build_step_context(
             "build_step_context requires the session's physics context; OME never "
             "places bodies without the platform's ephemeris data"
         )
-    by_node = neighbors_by_node(neighbors)
     node_metadata_map = {node_id: dict(value) for node_id, value in (node_metadata or {}).items()}
     has_ground_stations = gs_file is not None and bool(gs_file.stations)
     if has_ground_stations and ground_scheduling is None:
@@ -732,7 +703,6 @@ def build_step_context(
             "exist; NodalArc does not silently choose selection or handover policy"
         )
     ground_scheduling = ground_scheduling or GroundSchedulingConfig()
-    sat_isl_terminals: dict[str, int] = {}
     sat_isl_terminal_constraints: dict[str, dict[str, IslTerminalConstraints]] = {}
     sat_ground_terminal_types: dict[str, str] = {}
     sat_ground_terminal_profiles: dict[str, tuple[TerminalPhysicsProfile, ...]] = {}
@@ -741,7 +711,6 @@ def build_step_context(
     require_ground_physics = ground_link_model == "terminal_physics" and has_ground_stations
     for sat in satellites:
         nid = satellite_node_id(sat, addressing)
-        sat_isl_terminals[nid] = sat.isl_terminal_count
         if has_ground_stations:
             sat_ground_terminal_indices_by_body[nid] = (
                 satellite_terminal_index_pools_by_target_body(
@@ -768,7 +737,6 @@ def build_step_context(
             iface = f"isl{idx}"
             term = isl_terminal_for_interface(sat.isl_terminals, iface)
             constraints_by_iface[iface] = IslTerminalConstraints(
-                role=getattr(term, "role", None),
                 max_range_km=float(term.max_range_km),
                 max_tracking_rate_deg_s=float(term.max_tracking_rate_deg_s),
                 field_of_regard_deg=float(term.field_of_regard_deg),
@@ -925,7 +893,7 @@ def build_step_context(
             terminal_pools.setdefault(node_id, {})[pool_name] = tuple(indices)
     for item in assigned_space_pairs:
         for node_id, end in zip(item.pair, (item.end_a, item.end_b), strict=True):
-            if node_id not in sat_isl_terminals:
+            if node_id not in sat_isl_terminal_constraints:
                 raise ValueError(
                     f"assigned pair {item.pair} of link rule {item.rule_id!r} names "
                     f"{node_id!r}, which is not a space node of this session"
@@ -971,8 +939,6 @@ def build_step_context(
         rule_n=dict(rule_n or {}),
         ground_pair_terminal_types=ground_pair_terminal_types,
         node_metadata=node_metadata_map,
-        by_node=by_node,
-        sat_isl_terminals=sat_isl_terminals,
         sat_isl_terminal_constraints=sat_isl_terminal_constraints,
         propagator_id=propagator_id,
         body_frames=resolved_body_frames,
@@ -987,66 +953,49 @@ def build_step_context(
 
 def _build_link_snapshot_source(
     *,
-    isl_feasibility: Mapping[tuple[str, str], IslFeasibilityResult],
-    isl_links: Mapping[tuple[str, str], ScheduledIsl],
     long_delay_contacts: LongDelayContacts,
-    ground_decisions: Mapping[tuple[str, str], PairDecision],
-    ground_allocation: LinkAllocationResult,
+    decisions: Mapping[tuple[str, str], PairDecision],
+    allocation: LinkAllocationResult,
 ) -> LinkSnapshotSource:
     """Derive authoritative snapshot state from current tick facts.
 
     This does not inspect emitted VisibilityEvents or event-diff transition
     state. Snapshots are committed state; events are deltas after state.
     """
-    isl_state: dict[tuple[str, str], tuple[bool, bool]] = {}
-    for pair, feasibility in sorted(isl_feasibility.items()):
-        visible = feasibility.feasible
-        scheduled = isl_links[pair].scheduled if visible else False
-        if not visible and not scheduled:
-            continue
-        isl_state[pair] = (visible, scheduled)
-
-    ground_state: dict[tuple[str, str], tuple[bool, bool]] = {}
+    link_state: dict[tuple[str, str], tuple[bool, bool]] = {}
+    latencies_ms: dict[tuple[str, str], tuple[float, float]] = {}
+    ranges_km: dict[tuple[str, str], float] = {}
     forwarding_pairs = (
-        set(ground_allocation.scheduled_pairs)
-        | set(ground_allocation.pending_teardowns)
-        | {unscheduled.pair for unscheduled in ground_allocation.unscheduled_pairs}
+        set(allocation.scheduled_pairs)
+        | set(allocation.pending_teardowns)
+        | {unscheduled.pair for unscheduled in allocation.unscheduled_pairs}
     )
     for pair in sorted(forwarding_pairs):
-        decision = ground_decisions.get(pair)
+        decision = decisions.get(pair)
         if decision is None:
             raise ValueError(
-                "Cannot build authoritative LinkStateSnapshot source for ground pair "
-                f"{pair}: allocator referenced a pair missing from ground visibility decisions"
+                "Cannot build authoritative LinkStateSnapshot source for pair "
+                f"{pair}: the allocator referenced a pair physics gave no decision for"
             )
-        visible = decision.visible
-        scheduled = pair in ground_allocation.scheduled_pairs
-        if not visible:
+        scheduled = pair in allocation.scheduled_pairs
+        if not decision.visible:
             raise ValueError(
-                "Cannot build authoritative LinkStateSnapshot source for ground pair "
+                "Cannot build authoritative LinkStateSnapshot source for pair "
                 f"{pair}: allocator referenced an invisible pair"
             )
-        if scheduled and pair not in ground_allocation.associations:
+        if scheduled and pair not in allocation.associations:
             raise ValueError(
                 "Cannot build authoritative LinkStateSnapshot source for scheduled "
-                f"ground pair {pair}: missing terminal association"
+                f"pair {pair}: missing terminal association"
             )
-        ground_state[pair] = (visible, scheduled)
-
-    latencies_ms: dict[tuple[str, str], tuple[float, float]] = {
-        pair: (isl_feasibility[pair].one_way_a_to_b_ms, isl_feasibility[pair].one_way_b_to_a_ms)
-        for pair in isl_state
-    }
-    ranges_km = {pair: isl_feasibility[pair].range_km for pair in isl_state}
-    for pair in ground_state:
-        decision = ground_decisions[pair]
+        link_state[pair] = (decision.visible, scheduled)
         latencies_ms[pair] = (decision.latency_a_to_b_ms, decision.latency_b_to_a_ms)
         ranges_km[pair] = decision.range_km
+
     return LinkSnapshotSource(
-        isl_state=isl_state,
-        ground_state=ground_state,
-        associations=dict(ground_allocation.associations),
-        pending_teardowns=dict(ground_allocation.pending_teardowns),
+        link_state=link_state,
+        associations=dict(allocation.associations),
+        pending_teardowns=dict(allocation.pending_teardowns),
         ranges_km=ranges_km,
         latencies_ms=latencies_ms,
         # A copy: the pacing loop changes the contacts in place on the next tick, and the
@@ -1063,9 +1012,8 @@ def _track_long_delay_contacts(
     sim_time: datetime,
 ) -> None:
     """Open a contact on each long-delay link of ``pairs`` that is visible and scheduled (``up``)
-    and has none, at this tick; end the contact of each that is not. The fixed long-delay links
-    and the long-delay ground pairs are tracked alike: a ground pass that ends and a later pass
-    between the same pair are two contacts. A caller that starts with no contacts (one tick, or
+    and has none, at this tick; end the contact of each that is not. A pass that ends and a later
+    pass between the same pair are two contacts. A caller that starts with no contacts (one tick, or
     a window from a given state) opens the contacts of the links already up at its first tick."""
     for pair in pairs:
         if up(pair):
@@ -1080,28 +1028,27 @@ def compute_step(
     step: int,
     step_seconds: float,
     timestamp_offset: float,
-    isl_state: dict[tuple[str, str], tuple[bool, bool]],
-    gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]],
+    link_state: PairStates,
     current_associations: dict[tuple[str, str], tuple[int, int]] | None = None,
     mbb_pending_teardowns: MbbTeardownState | None = None,
     dwell_state: dict[tuple[str, str], DwellPassState] | None = None,
     receive_windows: ReceiveWindows | None = None,
     long_delay_contacts: LongDelayContacts | None = None,
 ) -> StepResult:
-    """Compute one step of the timeline. Mutates isl_state and gs_state in place.
+    """Compute one step of the timeline. Mutates link_state in place.
 
     dwell_state is the rolling pass-frontier memo for longest-remaining-pass
-    stations, mutated in place like isl_state/gs_state and reset wherever
-    they reset. Callers that do not thread it still get identical results,
+    stations, mutated in place like link_state and reset wherever
+    it resets. Callers that do not thread it still get identical results,
     at full-horizon re-walk cost per tick.
 
     receive_windows holds the ground terminals still receiving from a peer the allocator
-    released, mutated in place and reset wherever isl_state/gs_state reset. It is allocator
+    released, mutated in place and reset wherever link_state resets. It is allocator
     state: a caller that runs more than one tick threads it, or terminals look free while they
     still receive. A single-tick caller passes None and starts from no reception.
 
     long_delay_contacts holds the opening of each long-delay link's open contact, mutated in place and
-    reset wherever isl_state resets. A caller that passes None starts from no contacts, so the
+    reset wherever link_state resets. A caller that passes None starts from no contacts, so the
     long-delay links up at this tick open their contacts at it.
 
     Returns a StepResult with named physics, scheduling, and allocation fields.
@@ -1145,7 +1092,7 @@ def compute_step(
         TimelineEvent(timestamp_s, "ClockTick", clock_tick),
     ]
 
-    # 3. Signals for both directions of every ISL and ground candidate, sent at this tick
+    # 3. Signals for both directions of every candidate, sent at this tick
     #    from the endpoints propagation used for the tick's states, in one call.
     node_order = [satellite_node_id(sat, ctx.addressing) for sat in ctx.satellites]
     signal_endpoints = {
@@ -1162,47 +1109,7 @@ def compute_step(
             ctx.physics, ctx.body_frames, signal_endpoints, ctx.signal_pairs, epoch_unix + dt
         )
 
-    # 4. Evaluate ISL physics and allocate ISL terminals.
-    with timings.measure(SEG_ISL):
-        isl_feasibility = evaluate_isl_feasibility(
-            node_order=node_order,
-            sat_states=sat_states,
-            by_node=ctx.by_node,
-            terminal_constraints=ctx.sat_isl_terminal_constraints,
-            body_frames=ctx.body_frames,
-            polar_seam_enabled=ctx.polar_seam_enabled,
-            latitude_threshold_deg=ctx.latitude_threshold_deg,
-            signals=tick_signals,
-        )
-        isl_links = schedule_isl_links(
-            feasibility=isl_feasibility,
-            by_node=ctx.by_node,
-            terminal_counts=ctx.sat_isl_terminals,
-        )
-    isl_scheduled = {pair: link.scheduled for pair, link in isl_links.items()}
-
-    # 5. Emit ISL visibility events on state changes.
-    with timings.measure(SEG_DIFF):
-        isl_diff = diff_isl_visibility_events(
-            sim_time=sim_time,
-            feasibility=isl_feasibility,
-            scheduled_links=isl_links,
-            previous_state=isl_state,
-            long_delay_pairs=ctx.long_delay_pairs,
-        )
-        isl_state.clear()
-        isl_state.update(isl_diff.state)
-        _track_long_delay_contacts(
-            long_delay_contacts,
-            pairs=ctx.long_delay_pairs,
-            up=lambda pair: isl_state.get(pair) == (True, True),
-            sim_time=sim_time,
-        )
-        events.extend(
-            TimelineEvent(timestamp_s, "VisibilityEvent", event) for event in isl_diff.events
-        )
-
-    # 6. Check ground station visibility and schedule
+    # 4. What physics finds for every ground candidate.
     with timings.measure(SEG_VISIBILITY):
         ground_visibility = evaluate_ground_visibility(
             timings=timings,
@@ -1237,8 +1144,7 @@ def compute_step(
             station_positions_common=ctx.ground_geometry.station_positions_common(epoch_unix + dt),
         )
 
-    # 7. The pairs between two space nodes whose terminals OME assigns per pass: the same
-    # space check as a fixed link's, with each end's limits from the mount its rule selects.
+    # 5. What physics finds for every candidate between two space nodes.
     with timings.measure(SEG_ISL):
         space_feasibility = evaluate_space_feasibility(
             pairs=ctx.assigned_space_candidates,
@@ -1248,7 +1154,7 @@ def compute_step(
             latitude_threshold_deg=ctx.latitude_threshold_deg,
             signals=tick_signals,
         )
-    # What physics found for every pair the allocator chooses among, in either frame.
+    # What physics found for every pair, in either frame.
     allocated_decisions: dict[tuple[str, str], PairDecision] = {
         **ground_visibility.decisions,
         **{
@@ -1257,11 +1163,11 @@ def compute_step(
         },
     }
 
-    # 8. Scored, hysteresis-aware link allocation of every usable pair on assigned terminals.
+    # 6. Scored, hysteresis-aware link allocation of every usable pair on assigned terminals.
     # A ground station that states scheduling chooses by its policy. NodalArc's default
     # chooses for every other station and among the pairs between two space nodes.
     with timings.measure(SEG_ALLOCATOR):
-        ground_allocation = allocate_links(
+        link_allocation = allocate_links(
             step=step,
             usable=[
                 *ground_usable_pairs(
@@ -1300,46 +1206,42 @@ def compute_step(
             },
             receive_windows=receive_windows if receive_windows is not None else {},
         )
-    if receive_windows is not None and ground_allocation.receive_windows is not None:
+    if receive_windows is not None and link_allocation.receive_windows is not None:
         receive_windows.clear()
-        receive_windows.update(ground_allocation.receive_windows)
-    # 9. Emit visibility events on state changes of the allocated pairs (triple state).
+        receive_windows.update(link_allocation.receive_windows)
+    # 7. Emit visibility events on state changes of the allocated pairs (triple state).
     with timings.measure(SEG_DIFF):
-        ground_diff = diff_allocated_visibility_events(
+        link_diff = diff_allocated_visibility_events(
             sim_time=sim_time,
             visibility_decisions=allocated_decisions,
-            allocation=ground_allocation,
-            previous_state=gs_state,
+            allocation=link_allocation,
+            previous_state=link_state,
             terminal_types=ctx.allocated_pair_terminal_types,
             long_delay_pairs=ctx.long_delay_access_pairs,
         )
-        gs_state.clear()
-        gs_state.update(ground_diff.state)
+        link_state.clear()
+        link_state.update(link_diff.state)
         _track_long_delay_contacts(
             long_delay_contacts,
             pairs=ctx.long_delay_access_pairs,
-            up=lambda pair: gs_state.get(pair, (False, False, "active"))[:2] == (True, True),
+            up=lambda pair: link_state.get(pair, (False, False, "active"))[:2] == (True, True),
             sim_time=sim_time,
         )
         events.extend(
-            TimelineEvent(timestamp_s, "VisibilityEvent", event) for event in ground_diff.events
+            TimelineEvent(timestamp_s, "VisibilityEvent", event) for event in link_diff.events
         )
 
         link_snapshot_source = _build_link_snapshot_source(
-            isl_feasibility=isl_feasibility,
-            isl_links=isl_links,
             long_delay_contacts=long_delay_contacts,
-            ground_decisions=allocated_decisions,
-            ground_allocation=ground_allocation,
+            decisions=allocated_decisions,
+            allocation=link_allocation,
         )
 
     return StepResult(
         events=events,
         positions=positions,
-        isl_scheduled=isl_scheduled,
-        isl_feasibility=isl_feasibility,
-        isl_links=isl_links,
-        ground_allocation=ground_allocation,
+        space_feasibility=space_feasibility,
+        link_allocation=link_allocation,
         ground_decisions=ground_visibility.decisions,
         link_snapshot_source=link_snapshot_source,
         propagated_states=sat_states,
@@ -1360,8 +1262,7 @@ def precompute_timeline_window_from_context(
     epoch_unix: float,
     duration_s: float,
     step_seconds: float = 1.0,
-    initial_isl_state: dict[tuple[str, str], tuple[bool, bool]] | None = None,
-    initial_gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]] | None = None,
+    initial_link_state: PairStates | None = None,
     initial_associations: dict[tuple[str, str], tuple[int, int]] | None = None,
     initial_pending_teardowns: MbbTeardownState | None = None,
     initial_receive_windows: ReceiveWindows | None = None,
@@ -1378,12 +1279,7 @@ def precompute_timeline_window_from_context(
     Returns named boundary state so callers can carry the result into the next
     window without tuple-position coupling.
     """
-    isl_state: dict[tuple[str, str], tuple[bool, bool]] = (
-        dict(initial_isl_state) if initial_isl_state else {}
-    )
-    gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]] = (
-        dict(initial_gs_state) if initial_gs_state else {}
-    )
+    link_state: PairStates = dict(initial_link_state or {})
     associations: dict[tuple[str, str], tuple[int, int]] = (
         dict(initial_associations) if initial_associations else {}
     )
@@ -1403,8 +1299,7 @@ def precompute_timeline_window_from_context(
             s,
             step_seconds,
             timestamp_offset,
-            isl_state,
-            gs_state,
+            link_state,
             associations,
             pending_teardowns,
             dwell_state=dwell_state,
@@ -1417,8 +1312,7 @@ def precompute_timeline_window_from_context(
 
     return TimelineWindowResult(
         events=events,
-        isl_state=isl_state,
-        gs_state=gs_state,
+        link_state=link_state,
         associations=associations,
         pending_teardowns=pending_teardowns,
         receive_windows=receive_windows,
@@ -1431,7 +1325,6 @@ def precompute_timeline_window(
     satellites: list[SatelliteNode],
     addressing: OmeAddressing,
     gs_file: GroundStationFile | None,
-    neighbors: frozenset[tuple[str, NeighborAssignment]],
     epoch_unix: float,
     duration_s: float,
     propagator_id: SessionPropagatorId,
@@ -1442,8 +1335,7 @@ def precompute_timeline_window(
     ground_link_model: Literal["geometry_only", "terminal_physics"] = "terminal_physics",
     ground_defaults_applied: bool = False,
     ground_candidate_satellites_by_gs: Mapping[str, tuple[str, ...]] | None = None,
-    initial_isl_state: dict[tuple[str, str], tuple[bool, bool]] | None = None,
-    initial_gs_state: dict[tuple[str, str], tuple[bool, bool, SchedulingState]] | None = None,
+    initial_link_state: PairStates | None = None,
     initial_associations: dict[tuple[str, str], tuple[int, int]] | None = None,
     initial_pending_teardowns: MbbTeardownState | None = None,
     initial_receive_windows: ReceiveWindows | None = None,
@@ -1468,7 +1360,6 @@ def precompute_timeline_window(
         satellites=satellites,
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=neighbors,
         propagator_id=propagator_id,
         ground_scheduling=ground_scheduling,
         polar_seam_enabled=polar_seam_enabled,
@@ -1490,8 +1381,7 @@ def precompute_timeline_window(
         epoch_unix=epoch_unix,
         duration_s=duration_s,
         step_seconds=step_seconds,
-        initial_isl_state=initial_isl_state,
-        initial_gs_state=initial_gs_state,
+        initial_link_state=initial_link_state,
         initial_associations=initial_associations,
         initial_pending_teardowns=initial_pending_teardowns,
         initial_receive_windows=initial_receive_windows,
@@ -1504,7 +1394,6 @@ def precompute_timeline(
     satellites: list[SatelliteNode],
     addressing: OmeAddressing,
     gs_file: GroundStationFile | None,
-    neighbors: frozenset[tuple[str, NeighborAssignment]],
     epoch_unix: float,
     duration_s: float,
     propagator_id: SessionPropagatorId,
@@ -1532,7 +1421,6 @@ def precompute_timeline(
         satellites=satellites,
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=neighbors,
         epoch_unix=epoch_unix,
         duration_s=duration_s,
         propagator_id=propagator_id,

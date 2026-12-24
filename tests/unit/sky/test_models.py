@@ -150,7 +150,7 @@ class TestVisibilityEvent:
                 elevation_deg=None,
                 terminal_type="optical",
                 visibility_reject_reason="ok",
-                unscheduled_reason="isl_terminal_capacity",
+                unscheduled_reason="cap_full",
             )
 
     def test_unscheduled_reason_on_invisible_pair_rejected(self):
@@ -168,7 +168,7 @@ class TestVisibilityEvent:
                 elevation_deg=None,
                 terminal_type="optical",
                 visibility_reject_reason="los_blocked",
-                unscheduled_reason="isl_terminal_capacity",
+                unscheduled_reason="cap_full",
             )
 
     def test_visible_unscheduled_without_reason_rejected(self):

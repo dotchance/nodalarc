@@ -37,11 +37,10 @@ def _session_ctx(tmp_path):
     cfg = _load_session_config(str(session_path), run_id="run-anchor-equality")
     ctx = build_step_context(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -59,7 +58,7 @@ def _session_ctx(tmp_path):
     return ctx, epoch_unix, step_seconds
 
 
-def _run(ctx, epoch_unix, step_seconds, *, start, end, isl, gs, assoc, td, windows, contacts):
+def _run(ctx, epoch_unix, step_seconds, *, start, end, gs, assoc, td, windows, contacts):
     """Drive compute_step over [start, end], returning gap events + state."""
     dwell: dict = {}
     events = []
@@ -71,7 +70,6 @@ def _run(ctx, epoch_unix, step_seconds, *, start, end, isl, gs, assoc, td, windo
             step,
             step_seconds,
             0.0,
-            isl,
             gs,
             assoc,
             td,
@@ -82,14 +80,13 @@ def _run(ctx, epoch_unix, step_seconds, *, start, end, isl, gs, assoc, td, windo
         assoc = result.associations
         td = result.pending_teardowns
         events.extend((step, e.event_type, e.data.model_dump_json()) for e in result.events)
-    return events, isl, gs, assoc, td, windows, contacts, result
+    return events, gs, assoc, td, windows, contacts, result
 
 
 def _full_run_with_anchor(tmp_path):
     """Full replay 0..FINAL, capturing the anchor at ANCHOR_STEP through
     the wire codec. Returns (anchor, gap events, final state tuple)."""
     ctx, epoch_unix, step_seconds = _session_ctx(tmp_path)
-    isl: dict = {}
     gs: dict = {}
     assoc: dict = {}
     td: dict = {}
@@ -106,7 +103,6 @@ def _full_run_with_anchor(tmp_path):
             step,
             step_seconds,
             0.0,
-            isl,
             gs,
             assoc,
             td,
@@ -121,8 +117,7 @@ def _full_run_with_anchor(tmp_path):
                 build_replay_anchor(
                     epoch_id=0,
                     step=step,
-                    isl_state=isl,
-                    gs_state=gs,
+                    link_state=gs,
                     associations=assoc,
                     teardowns=td,
                     receive_windows=windows,
@@ -139,7 +134,7 @@ def _full_run_with_anchor(tmp_path):
         step_seconds,
         anchor,
         gap_events,
-        (isl, gs, assoc, td, windows, contacts, result),
+        (gs, assoc, td, windows, contacts, result),
     )
 
 
@@ -148,16 +143,15 @@ def test_anchor_plus_gap_replay_equals_full_replay(tmp_path):
         tmp_path
     )
     assert anchor is not None and anchor.step == ANCHOR_STEP
-    assert anchor.gs_state, "anchor captured no ground state — scenario has no churn"
+    assert anchor.link_state, "anchor captured no link state — scenario has no churn"
 
-    isl, gs, assoc, td, windows, contacts = replay_state_from_anchor(anchor)
-    gap_events, isl, gs, assoc, td, windows, contacts, result = _run(
+    gs, assoc, td, windows, contacts = replay_state_from_anchor(anchor)
+    gap_events, gs, assoc, td, windows, contacts, result = _run(
         ctx,
         epoch_unix,
         step_seconds,
         start=ANCHOR_STEP + 1,
         end=FINAL_STEP,
-        isl=isl,
         gs=gs,
         assoc=assoc,
         td=td,
@@ -165,9 +159,8 @@ def test_anchor_plus_gap_replay_equals_full_replay(tmp_path):
         contacts=contacts,
     )
 
-    full_isl, full_gs, full_assoc, full_td, full_windows, full_contacts, full_result = full_final
+    full_gs, full_assoc, full_td, full_windows, full_contacts, full_result = full_final
     assert gap_events == full_gap_events  # every event of the gap, byte-equal
-    assert isl == full_isl
     assert gs == full_gs
     assert assoc == full_assoc
     assert td == full_td
@@ -175,27 +168,25 @@ def test_anchor_plus_gap_replay_equals_full_replay(tmp_path):
     assert contacts == full_contacts
     # The recovery-published snapshot is built from the final StepResult:
     # its authoritative source must match too.
-    assert result.link_snapshot_source.ground_state == full_result.link_snapshot_source.ground_state
-    assert result.link_snapshot_source.isl_state == full_result.link_snapshot_source.isl_state
+    assert result.link_snapshot_source.link_state == full_result.link_snapshot_source.link_state
     assert result.sim_time == full_result.sim_time
 
 
 def test_anchor_equality_has_teeth(tmp_path):
     """Dropping a seeded field must break the equality — otherwise the
-    test above could pass vacuously. gs_state carries the ground
+    test above could pass vacuously. link_state is the
     event-diff baseline; seeding it empty fabricates a different event
     history for the gap."""
     ctx, epoch_unix, step_seconds, anchor, full_gap_events, _full_final = _full_run_with_anchor(
         tmp_path
     )
-    isl, _gs, assoc, td, windows, contacts = replay_state_from_anchor(anchor)
+    _gs, assoc, td, windows, contacts = replay_state_from_anchor(anchor)
     gap_events, *_ = _run(
         ctx,
         epoch_unix,
         step_seconds,
         start=ANCHOR_STEP + 1,
         end=FINAL_STEP,
-        isl=isl,
         gs={},  # deliberately dropped
         assoc=assoc,
         td=td,

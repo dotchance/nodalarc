@@ -133,11 +133,10 @@ def test_ome_inputs_are_resolved_owned_and_materialize_ground_candidates(tmp_pat
 def _step_context_from_bundle(cfg):
     return build_step_context(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=cfg.assigned_space_pairs,
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=frozenset(),
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,

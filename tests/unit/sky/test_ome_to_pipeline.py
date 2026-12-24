@@ -437,7 +437,7 @@ class TestPolarVisibilityTransitions:
         for event in events:
             if self._isl(event) and event["data"]["visible"]:
                 event["data"]["scheduled"] = False
-                event["data"]["unscheduled_reason"] = "isl_terminal_capacity"
+                event["data"]["unscheduled_reason"] = "cap_full"
         with pytest.raises(AssertionError):
             self.check_tracking_experiment(
                 events, self._declared_start("earth-leo-polar-seam-tracking.yaml")

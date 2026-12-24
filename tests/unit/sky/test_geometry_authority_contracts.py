@@ -52,15 +52,13 @@ def _propagated_state(node_id: str, lat: float, lon: float, alt_km: float) -> Pr
 
 def _snapshot_source(
     *,
-    isl_state: dict[tuple[str, str], tuple[bool, bool]] | None = None,
-    ground_state: dict[tuple[str, str], tuple[bool, bool, str]] | None = None,
+    link_state: dict[tuple[str, str], tuple[bool, bool]],
     ranges_km: dict[tuple[str, str], float],
     latencies_ms: dict[tuple[str, str], tuple[float, float]],
 ) -> LinkSnapshotSource:
     return LinkSnapshotSource(
-        isl_state=isl_state or {},
-        ground_state=ground_state or {},
-        associations={},
+        link_state=link_state,
+        associations=dict.fromkeys(link_state, (0, 0)),
         pending_teardowns={},
         ranges_km=ranges_km,
         latencies_ms=latencies_ms,
@@ -92,12 +90,11 @@ class TestOmeSnapshotGeometry:
         committed = (2.08291, 2.08297)
         snapshot = build_link_state_snapshot(
             _snapshot_source(
-                isl_state={pair: (True, True)},
+                link_state={pair: (True, True)},
                 ranges_km={pair: 624.4},
                 latencies_ms={pair: committed},
             ),
-            interface_map={pair: ("isl0", "isl1")},
-            terminal_interface_names={},
+            terminal_interface_names={node_id: {0: "isl0"} for node_id in pair},
             handover_modes={},
             mbb_overlap_ticks={},
             sim_time=SIM,
@@ -126,7 +123,6 @@ class TestOmeSnapshotGeometry:
             satellites=satellites,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=candidates,
@@ -140,14 +136,12 @@ class TestOmeSnapshotGeometry:
             step=0,
             step_seconds=session.time.step_seconds,
             timestamp_offset=0.0,
-            isl_state={},
-            gs_state={},
+            link_state={},
             current_associations={},
         )
         ome_inputs = build_ome_inputs_from_resolved(resolved)
         snapshot = build_link_state_snapshot(
             result.link_snapshot_source,
-            interface_map={},
             terminal_interface_names=ome_inputs.terminal_interface_names,
             handover_modes=ctx.gs_handover_modes,
             mbb_overlap_ticks=ctx.gs_mbb_overlap_ticks,
@@ -226,12 +220,11 @@ class TestOmeSnapshotGeometry:
         with pytest.raises(ValueError, match="committed no range"):
             build_link_state_snapshot(
                 _snapshot_source(
-                    isl_state={pair: (True, True)},
+                    link_state={pair: (True, True)},
                     ranges_km={},
                     latencies_ms={pair: (2.08291, 2.08297)},
                 ),
-                interface_map={pair: ("isl0", "isl1")},
-                terminal_interface_names={},
+                terminal_interface_names={node_id: {0: "isl0"} for node_id in pair},
                 handover_modes={},
                 mbb_overlap_ticks={},
                 sim_time=SIM,
@@ -248,12 +241,11 @@ class TestOmeSnapshotGeometry:
         with pytest.raises(ValueError, match="committed no light time"):
             build_link_state_snapshot(
                 _snapshot_source(
-                    isl_state={pair: (True, True)},
+                    link_state={pair: (True, True)},
                     ranges_km={pair: 624.4},
                     latencies_ms={},
                 ),
-                interface_map={pair: ("isl0", "isl1")},
-                terminal_interface_names={},
+                terminal_interface_names={node_id: {0: "isl0"} for node_id in pair},
                 handover_modes={},
                 mbb_overlap_ticks={},
                 sim_time=SIM,

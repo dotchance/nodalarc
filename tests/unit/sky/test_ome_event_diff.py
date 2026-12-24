@@ -9,8 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 from nodalarc.models.link_decisions import GroundPolicyAudit
-from ome.event_diff import diff_allocated_visibility_events, diff_isl_visibility_events
-from ome.isl_engine import IslFeasibilityResult, ScheduledIsl
+from ome.event_diff import SpacePairDecision, diff_allocated_visibility_events
 from ome.link_allocator import LinkAllocationResult
 from ome.types import GroundVisibilityDecision, MbbTeardown
 
@@ -85,88 +84,42 @@ SIM = datetime(2026, 1, 1, tzinfo=UTC)
 ISL_ONE_WAY_MS = (4.1178, 4.1189)
 
 
-def _isl_result(pair: tuple[str, str], *, feasible: bool = True) -> IslFeasibilityResult:
-    return IslFeasibilityResult(
-        pair=pair,
-        link_type="intra_plane_isl",
-        feasible=feasible,
-        range_km=1234.5,
-        one_way_a_to_b_ms=ISL_ONE_WAY_MS[0],
-        one_way_b_to_a_ms=ISL_ONE_WAY_MS[1],
-        reject_reason="ok" if feasible else "range_exceeded",
-        terminal_type="optical",
-        terminal_role_a="intra-plane",
-        terminal_role_b="intra-plane",
-        interface_a="isl0",
-        interface_b="isl1",
-        applied_max_range_km=5016.0,
-        applied_max_tracking_rate_deg_s=None,
-        applied_field_of_regard_deg=60.0,
-    )
-
-
-def _scheduled(pair: tuple[str, str], *, scheduled: bool = True) -> ScheduledIsl:
-    return ScheduledIsl(
-        pair=pair,
-        terminal_role_a="intra-plane",
-        terminal_role_b="intra-plane",
-        range_km=1234.5,
-        one_way_a_to_b_ms=ISL_ONE_WAY_MS[0],
-        one_way_b_to_a_ms=ISL_ONE_WAY_MS[1],
-        scheduled=scheduled,
-        unscheduled_reason=None if scheduled else "capacity",
-    )
-
-
-def test_isl_event_diff_emits_only_state_changes_and_preserves_authority_values():
+def test_a_link_between_satellites_emits_only_state_changes_and_keeps_the_ticks_values():
     pair = ("sat-a", "sat-b")
-    result = _isl_result(pair)
-    diff = diff_isl_visibility_events(
-        sim_time=SIM,
-        feasibility={pair: result},
-        scheduled_links={pair: _scheduled(pair)},
-        previous_state={},
-        long_delay_pairs=frozenset(),
+    decision = SpacePairDecision(
+        visible=True,
+        range_km=1234.5,
+        latency_a_to_b_ms=ISL_ONE_WAY_MS[0],
+        latency_b_to_a_ms=ISL_ONE_WAY_MS[1],
+        reject_reason="ok",
     )
+    tick = {
+        "sim_time": SIM,
+        "visibility_decisions": {pair: decision},
+        "allocation": LinkAllocationResult(
+            associations={pair: (2, 1)},
+            pending_teardowns={},
+            scheduled_pairs=frozenset({pair}),
+            unscheduled_pairs=(),
+            policy_audit=_policy_audit(),
+            allocation_events=(),
+        ),
+        "terminal_types": {pair: "optical"},
+        "long_delay_pairs": frozenset(),
+    }
+    diff = diff_allocated_visibility_events(**tick, previous_state={})
 
-    assert diff.state[pair] == (True, True)
-    assert len(diff.events) == 1
-    event = diff.events[0]
-    # A link on fixed interfaces names no assigned terminal.
-    assert (event.terminal_index_a, event.terminal_index_b) == (None, None)
-    assert event.range_km == result.range_km
-    # The event carries the result's committed delay of each direction, in pair order.
-    assert event.latency_a_to_b_ms == result.one_way_a_to_b_ms
-    assert event.latency_b_to_a_ms == result.one_way_b_to_a_ms
+    assert diff.state[pair] == (True, True, "active")
+    [event] = diff.events
+    assert (event.terminal_index_a, event.terminal_index_b) == (2, 1)
+    assert event.elevation_deg is None
+    assert event.range_km == decision.range_km
+    # The event carries the decision's committed delay of each direction, in pair order.
+    assert (event.latency_a_to_b_ms, event.latency_b_to_a_ms) == ISL_ONE_WAY_MS
 
-    unchanged = diff_isl_visibility_events(
-        sim_time=SIM,
-        feasibility={pair: result},
-        scheduled_links={pair: _scheduled(pair)},
-        previous_state=diff.state,
-        long_delay_pairs=frozenset(),
-    )
+    unchanged = diff_allocated_visibility_events(**tick, previous_state=diff.state)
     assert unchanged.events == ()
     assert unchanged.state == diff.state
-
-
-def test_isl_event_diff_maps_capacity_to_terminal_capacity_reason():
-    pair = ("sat-a", "sat-b")
-    diff = diff_isl_visibility_events(
-        sim_time=SIM,
-        feasibility={pair: _isl_result(pair)},
-        scheduled_links={pair: _scheduled(pair, scheduled=False)},
-        previous_state={},
-        long_delay_pairs=frozenset(),
-    )
-
-    assert diff.state[pair] == (True, False)
-    assert len(diff.events) == 1
-    event = diff.events[0]
-    assert event.visible is True
-    assert event.scheduled is False
-    assert event.visibility_reject_reason == "ok"
-    assert event.unscheduled_reason == "isl_terminal_capacity"
 
 
 def test_ground_event_diff_sets_terminal_indices_and_one_way_latency():

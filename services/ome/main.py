@@ -76,7 +76,13 @@ from ome.event_stream import (
     precompute_timeline,
     write_timeline_jsonl,
 )
-from ome.types import LongDelayContacts, MbbTeardownLifecycleEvent, MbbTeardownState, ReceiveWindows
+from ome.types import (
+    LongDelayContacts,
+    MbbTeardownLifecycleEvent,
+    MbbTeardownState,
+    PairStates,
+    ReceiveWindows,
+)
 
 if TYPE_CHECKING:
     pass
@@ -91,11 +97,9 @@ class _SessionBundle(NamedTuple):
     satellites: list[SatelliteNode]
     period: float
     addressing: ResolvedAddressingView
-    neighbors: frozenset
     polar_seam_enabled: bool
     latitude_threshold_deg: float
     propagator_id: str
-    interface_map: dict[tuple[str, str], tuple[str, str]]
     terminal_interface_names: dict[str, dict[int, str]]
     rule_map: dict[tuple[str, str], LinkRuleMetadata]
     ground_candidate_satellites_by_gs: dict[str, tuple[str, ...]]
@@ -173,11 +177,9 @@ def _session_bundle_from_resolution(resolution: SessionResolution) -> _SessionBu
         satellites=runtime.satellites,
         period=runtime.period,
         addressing=runtime.addressing,
-        neighbors=frozenset(),
         polar_seam_enabled=polar_seam_enabled,
         latitude_threshold_deg=latitude_threshold_deg,
         propagator_id=runtime.propagator_id,
-        interface_map={},
         terminal_interface_names=runtime.terminal_interface_names,
         rule_map=runtime.rule_map,
         ground_candidate_satellites_by_gs=runtime.ground_candidate_satellites_by_gs,
@@ -487,7 +489,6 @@ def run(
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=cfg.neighbors,
         epoch_unix=epoch_unix,
         duration_s=cfg.period,
         propagator_id=cfg.propagator_id,
@@ -859,7 +860,6 @@ def _run_pacing(
     _coverage_limit = None
     platform_snapshot_interval_s = get_platform_config().ome_link_state_snapshot_interval_s
 
-    interface_map = cfg.interface_map
     rule_map = cfg.rule_map
 
     # Optional file output
@@ -947,7 +947,7 @@ def _run_pacing(
         _enqueue(subj_mbb_lifecycle, event)
 
     def _publish_mbb_lifecycle_events(step_result, *, epoch_id: int) -> None:
-        for lifecycle_event in step_result.ground_allocation.lifecycle_events:
+        for lifecycle_event in step_result.link_allocation.lifecycle_events:
             details = MbbTeardownLifecycleDetails(
                 session_id=session_id,
                 epoch_id=epoch_id,
@@ -1045,7 +1045,6 @@ def _run_pacing(
         satellites=cfg.satellites,
         addressing=cfg.addressing,
         gs_file=cfg.gs_file,
-        neighbors=cfg.neighbors,
         propagator_id=cfg.propagator_id,
         polar_seam_enabled=cfg.polar_seam_enabled,
         latitude_threshold_deg=cfg.latitude_threshold_deg,
@@ -1093,13 +1092,12 @@ def _run_pacing(
             session.dispatch.max_latency_age_ticks,
         )
 
-    isl_state: dict[tuple[str, str], tuple[bool, bool]] = {}
-    gs_state: dict[tuple[str, str], tuple[bool, bool, str]] = {}
+    link_state: PairStates = {}
     dwell_state: dict[tuple[str, str], DwellPassState] = {}
     # Ground terminals still receiving from a released peer; allocator state carried like the
     # pending teardowns, mutated in place by compute_step.
     receive_windows: ReceiveWindows = {}
-    # The opening of each fixed long-delay link's open contact; carried like isl_state.
+    # The opening of each long-delay link's open contact; carried like link_state.
     long_delay_contacts: LongDelayContacts = {}
     current_associations: dict[tuple[str, str], tuple[int, int]] = {}
     mbb_pending_teardowns: MbbTeardownState = {}
@@ -1233,7 +1231,6 @@ def _run_pacing(
             subj_link_snapshot,
             DeferredLinkStateSnapshot(
                 source=step_result.link_snapshot_source,
-                interface_map=interface_map,
                 terminal_interface_names=cfg.terminal_interface_names,
                 handover_modes=step_ctx.gs_handover_modes,
                 mbb_overlap_ticks=step_ctx.gs_mbb_overlap_ticks,
@@ -1250,8 +1247,8 @@ def _run_pacing(
             DeferredLinkDecisionSnapshot(
                 decisions=step_result.ground_decisions,
                 unscheduled_pairs=step_result.ground_unscheduled_pairs,
-                policy_audit=step_result.ground_allocation.policy_audit,
-                allocation_events=step_result.ground_allocation.allocation_events,
+                policy_audit=step_result.link_allocation.policy_audit,
+                allocation_events=step_result.link_allocation.allocation_events,
                 sim_time=step_result.sim_time,
                 snapshot_seq=snapshot_seq,
                 epoch_id=epoch_id,
@@ -1292,8 +1289,7 @@ def _run_pacing(
             DeferredReplayAnchor(
                 epoch_id=epoch_id,
                 step=step_result.step,
-                isl_state=dict(isl_state),
-                gs_state=dict(gs_state),
+                link_state=dict(link_state),
                 associations=step_result.associations,
                 teardowns=step_result.pending_teardowns,
                 receive_windows=dict(receive_windows),
@@ -1486,12 +1482,11 @@ def _run_pacing(
             from ome.replay_anchor import replay_state_from_anchor
 
             seeded = replay_state_from_anchor(recovered_anchor)
-            isl_state.update(seeded[0])
-            gs_state.update(seeded[1])
-            current_associations = seeded[2]
-            mbb_pending_teardowns = seeded[3]
-            receive_windows.update(seeded[4])
-            long_delay_contacts.update(seeded[5])
+            link_state.update(seeded[0])
+            current_associations = seeded[1]
+            mbb_pending_teardowns = seeded[2]
+            receive_windows.update(seeded[3])
+            long_delay_contacts.update(seeded[4])
             replay_start = recovered_anchor.step + 1
             logging.info(
                 "Bounded replay: anchor at step %d covers %d steps; replaying %d",
@@ -1533,8 +1528,7 @@ def _run_pacing(
                 replay_step,
                 step_seconds,
                 0.0,
-                isl_state,
-                gs_state,
+                link_state,
                 current_associations,
                 mbb_pending_teardowns,
                 dwell_state=dwell_state,
@@ -1564,8 +1558,7 @@ def _run_pacing(
             0,
             step_seconds,
             0.0,
-            isl_state,
-            gs_state,
+            link_state,
             current_associations,
             mbb_pending_teardowns,
             dwell_state=dwell_state,
@@ -1603,7 +1596,7 @@ def _run_pacing(
     initial_epoch_id = _epoch_id
     active_epoch_id = initial_epoch_id
     _publish_link_authority(initial_step_result, epoch_id=initial_epoch_id)
-    if recovered_checkpoint is None and initial_step_result.ground_allocation.lifecycle_events:
+    if recovered_checkpoint is None and initial_step_result.link_allocation.lifecycle_events:
         _publish_mbb_lifecycle_events(initial_step_result, epoch_id=initial_epoch_id)
     _publish_checkpoint(initial_step_result, epoch_id=initial_epoch_id)
 
@@ -1684,8 +1677,7 @@ def _run_pacing(
                     anchor_epoch_unix=epoch_unix,
                     body_frames=step_ctx.body_frames,
                 )
-                isl_state = {}
-                gs_state = {}
+                link_state = {}
                 dwell_state = {}
                 receive_windows = {}
                 long_delay_contacts = {}
@@ -1707,8 +1699,7 @@ def _run_pacing(
                         0,
                         step_seconds,
                         0.0,
-                        isl_state,
-                        gs_state,
+                        link_state,
                         current_associations,
                         mbb_pending_teardowns,
                         dwell_state=dwell_state,
@@ -1750,7 +1741,7 @@ def _run_pacing(
                 _enqueue(subj_ephemeris, eph)
                 _publish_body_samples(seek_result, epoch_id=seek_epoch_id)
                 _publish_link_authority(seek_result, epoch_id=seek_epoch_id)
-                if seek_result.ground_allocation.lifecycle_events:
+                if seek_result.link_allocation.lifecycle_events:
                     _publish_mbb_lifecycle_events(seek_result, epoch_id=seek_epoch_id)
                 _publish_checkpoint(seek_result, epoch_id=seek_epoch_id)
 
@@ -1850,8 +1841,7 @@ def _run_pacing(
                 step,
                 step_seconds,
                 0.0,
-                isl_state,
-                gs_state,
+                link_state,
                 current_associations,
                 mbb_pending_teardowns,
                 dwell_state=dwell_state,
@@ -1885,7 +1875,7 @@ def _run_pacing(
             # lifecycle outcomes so the OpsEvent can reference a same-tick
             # GroundPolicyAudit by (epoch_id, snapshot_seq).
             sim_s = step * step_seconds
-            force_lifecycle_snapshot = bool(step_result.ground_allocation.lifecycle_events)
+            force_lifecycle_snapshot = bool(step_result.link_allocation.lifecycle_events)
             with tick_timings.measure(SEG_PUBLISH_AUTHORITY):
                 if (
                     sim_s - last_snapshot_sim_s >= snapshot_interval_s
@@ -1897,7 +1887,7 @@ def _run_pacing(
                     # snapshots are serialized from committed StepResult state.
                     _publish_link_authority(step_result, epoch_id=tick_epoch_id)
 
-                if step_result.ground_allocation.lifecycle_events:
+                if step_result.link_allocation.lifecycle_events:
                     _publish_mbb_lifecycle_events(step_result, epoch_id=tick_epoch_id)
 
             # Retain the latest authoritative scheduling state every tick, not

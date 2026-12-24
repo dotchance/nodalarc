@@ -4,7 +4,7 @@
 """Test timeline precomputation and JSON Lines I/O."""
 
 import pytest
-from nodalarc.models.addressing import NeighborAssignment
+from nodalarc.models.addressing import AssignedSpaceEnd, AssignedSpacePair
 from nodalarc.models.ground_policy import HandoverPolicySpec, SelectionPolicySpec
 from nodalarc.models.session import GroundSchedulingConfig
 from nodalarc.models.terminal_physics import SatGroundTerminalBoresight, TerminalBoresight
@@ -77,45 +77,38 @@ def _four_node_runtime():
         )
 
     by_location = {(node.plane, node.slot): str(node.node_id) for node in nodes}
-    assignments = []
-    for plane, slot in by_location:
-        node_id = by_location[(plane, slot)]
-        assignments.extend(
-            (
-                (
-                    node_id,
-                    NeighborAssignment(
-                        interface="isl0",
-                        peer_node_id=by_location[(plane, 1 - slot)],
-                        link_type="intra_plane_isl",
-                        priority=0,
-                        long_delay=False,
-                    ),
-                ),
-                (
-                    node_id,
-                    NeighborAssignment(
-                        interface="isl1",
-                        peer_node_id=by_location[(1 - plane, slot)],
-                        link_type="cross_plane_isl",
-                        priority=1,
-                        long_delay=False,
-                    ),
-                ),
-            )
+    end = AssignedSpaceEnd(
+        pool="mount:isl",
+        terminal_indices=(1, 2),
+        home_terminal=None,
+        terminal_type=str(terminal.type),
+        max_range_km=terminal.max_range_km,
+        max_tracking_rate_deg_s=terminal.max_tracking_rate_deg_s,
+        field_of_regard_deg=terminal.field_of_regard_deg,
+        tenant_id="default",
+        central_body="earth",
+    )
+    space_pairs = tuple(
+        AssignedSpacePair((by_location[a], by_location[b]), "isl", link_type, end, end)
+        for a, b, link_type in (
+            ((0, 0), (0, 1), "intra_plane_isl"),
+            ((1, 0), (1, 1), "intra_plane_isl"),
+            ((0, 0), (1, 0), "cross_plane_isl"),
+            ((0, 1), (1, 1), "cross_plane_isl"),
         )
+    )
     addressing = StaticOmeAddressing(
         satellite_ids=tuple(by_location.values()),
         ground_station_ids=("gs-equator",),
         ground_aliases={"equator": "gs-equator"},
     )
-    return nodes, addressing, frozenset(assignments)
+    return nodes, addressing, space_pairs
 
 
 @pytest.fixture(scope="module")
 def four_node_timeline():
     """Precompute a short timeline for the custom-example constellation."""
-    sats, addressing, neighbors = _four_node_runtime()
+    sats, addressing, space_pairs = _four_node_runtime()
     gs_file = GroundStationFile(
         default_terminals=[
             GroundTerminal(
@@ -143,11 +136,10 @@ def four_node_timeline():
 
     events = precompute_timeline(
         long_delay_access_pairs=frozenset(),
-        assigned_space_pairs=(),
+        assigned_space_pairs=space_pairs,
         satellites=sats,
         addressing=addressing,
         gs_file=gs_file,
-        neighbors=neighbors,
         epoch_unix=EPOCH,
         duration_s=60.0,  # Short: 60 seconds
         propagator_id="keplerian-circular",
@@ -202,15 +194,14 @@ class TestJsonLinesIO:
 class TestNoGroundStations:
     def test_timeline_without_gs(self):
         """Timeline works without ground stations."""
-        sats, addressing, neighbors = _four_node_runtime()
+        sats, addressing, space_pairs = _four_node_runtime()
 
         events = precompute_timeline(
             long_delay_access_pairs=frozenset(),
-            assigned_space_pairs=(),
+            assigned_space_pairs=space_pairs,
             satellites=sats,
             addressing=addressing,
             gs_file=None,
-            neighbors=neighbors,
             epoch_unix=EPOCH,
             duration_s=10.0,
             propagator_id="keplerian-circular",

@@ -48,8 +48,8 @@ from nodalarc.models.link_state import (
 from ome.link_allocator import teardown_remaining_ticks
 from ome.types import GroundVisibilityDecisionMap, MbbTeardownState
 
-IslSnapshotState = Mapping[tuple[str, str], tuple[bool, bool]]
-GroundSnapshotState = Mapping[tuple[str, str], tuple[bool, bool]]
+# Each link's (visible, scheduled) at the tick.
+LinkSnapshotState = Mapping[tuple[str, str], tuple[bool, bool]]
 
 
 @dataclass(frozen=True)
@@ -61,18 +61,17 @@ class LinkSnapshotSource:
     Publisher consumes it directly when serializing authoritative snapshots.
     """
 
-    isl_state: IslSnapshotState
-    ground_state: GroundSnapshotState
+    link_state: LinkSnapshotState
     # The terminal index each association holds at pair[0] and at pair[1].
     associations: Mapping[tuple[str, str], tuple[int, int]]
     pending_teardowns: MbbTeardownState
-    # Each link's committed same-instant range (km) from the tick's ISL feasibility and ground
-    # decisions, measured in the common frame when its ends belong to two bodies.
+    # Each link's committed same-instant range (km) from the tick's decisions,
+    # measured in the common frame when its ends belong to two bodies.
     ranges_km: Mapping[tuple[str, str], float]
     # Each link's committed one-way light times (pair[0] to pair[1], pair[1] to pair[0]) from
     # the tick's signals.
     latencies_ms: Mapping[tuple[str, str], tuple[float, float]]
-    # The opening sim time of each fixed long-delay link's open contact.
+    # The opening sim time of each long-delay link's open contact.
     contacts_opened: Mapping[tuple[str, str], datetime]
 
 
@@ -127,7 +126,6 @@ def build_link_decision_snapshot(
 def build_link_state_snapshot(
     source: LinkSnapshotSource,
     *,
-    interface_map: dict[tuple[str, str], tuple[str, str]],
     terminal_interface_names: Mapping[str, Mapping[int, str]],
     handover_modes: Mapping[str, str],
     mbb_overlap_ticks: Mapping[str, int],
@@ -144,9 +142,8 @@ def build_link_state_snapshot(
     value for an up link is fatal here; publishing an up link without geometry would force
     downstream components to decide whether to invent or reject physics.
 
-    A link with fixed interfaces takes them from ``interface_map``. A link whose terminals
-    the allocator chose takes each end's interface from ``terminal_interface_names``, the
-    resolved session's interface for that node's terminal index. ``handover_modes`` and
+    A link takes each end's interface from ``terminal_interface_names``, the resolved session's
+    interface for that node's terminal index. ``handover_modes`` and
     ``mbb_overlap_ticks`` are the stated scheduling of the nodes that state it; a pending
     teardown's remaining ticks follow from the node that hands over.
     """
@@ -177,46 +174,11 @@ def build_link_state_snapshot(
     links: list[LinkState] = []
 
     for pair in source.contacts_opened:
-        state = source.isl_state.get(pair, source.ground_state.get(pair))
-        if state != (True, True):
+        if source.link_state.get(pair) != (True, True):
             raise ValueError(
                 f"Cannot build LinkStateSnapshot: long-delay link {pair[0]}<->{pair[1]} has an "
                 "open contact but its carrier is not up"
             )
-
-    for pair, (visible, scheduled) in source.isl_state.items():
-        if pair not in interface_map:
-            raise ValueError(
-                f"Cannot build LinkStateSnapshot for ISL link {pair}: "
-                "missing configured interface metadata"
-            )
-        ifaces = interface_map[pair]
-        carrier = CarrierState.UP if visible and scheduled else CarrierState.DOWN
-        up = carrier == CarrierState.UP
-        range_km = _link_range(pair) if up else None
-        latencies = _committed_latencies(pair) if up else None
-        rule_meta = _link_rule_metadata(pair)
-        links.append(
-            LinkState.model_construct(
-                node_a=pair[0],
-                node_b=pair[1],
-                interface_a=ifaces[0],
-                interface_b=ifaces[1],
-                admin=AdminState.UP,
-                carrier=carrier,
-                routing=RoutingState.UNKNOWN,
-                range_km=range_km,
-                latency_a_to_b_ms=latencies[0] if latencies else None,
-                latency_b_to_a_ms=latencies[1] if latencies else None,
-                # A link on fixed interfaces has no make-before-break teardown.
-                scheduling_state="active",
-                link_rule_id=rule_meta.link_rule_id if rule_meta is not None else None,
-                topology_mode=rule_meta.topology_mode if rule_meta is not None else None,
-                endpoint_segments=rule_meta.endpoint_segments if rule_meta is not None else None,
-                contact_opened_at=source.contacts_opened.get(pair),
-                sim_time=sim_time,
-            )
-        )
 
     assoc = source.associations
     td_state = source.pending_teardowns
@@ -230,7 +192,7 @@ def build_link_state_snapshot(
                 f"no terminal interface with index {index}"
             ) from exc
 
-    for pair, (visible, scheduled) in source.ground_state.items():
+    for pair, (visible, scheduled) in source.link_state.items():
         sched_state: SchedulingState = "teardown" if pair in td_state else "active"
         if visible and scheduled:
             carrier = CarrierState.UP
@@ -244,7 +206,7 @@ def build_link_state_snapshot(
         if carrier == CarrierState.UP and pair not in assoc:
             raise ValueError(
                 "Cannot build authoritative LinkStateSnapshot for active "
-                f"ground link {pair}: missing OME terminal association"
+                f"link {pair}: missing OME terminal association"
             )
         indices = assoc.get(pair)
         if indices is not None:
@@ -318,7 +280,6 @@ class DeferredLinkStateSnapshot:
     """
 
     source: LinkSnapshotSource
-    interface_map: dict[tuple[str, str], tuple[str, str]]
     terminal_interface_names: Mapping[str, Mapping[int, str]]
     handover_modes: Mapping[str, str]
     mbb_overlap_ticks: Mapping[str, int]
@@ -332,7 +293,6 @@ class DeferredLinkStateSnapshot:
     def build(self) -> LinkStateSnapshot:
         return build_link_state_snapshot(
             self.source,
-            interface_map=self.interface_map,
             terminal_interface_names=self.terminal_interface_names,
             handover_modes=self.handover_modes,
             mbb_overlap_ticks=self.mbb_overlap_ticks,

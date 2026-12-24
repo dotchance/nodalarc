@@ -53,7 +53,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -73,7 +72,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -81,11 +79,10 @@ class TestComputeStepMatchesWindow:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        isl_state: dict = {}
         gs_state: dict = {}
         step_events_all = []
         for step in range(n_steps + 1):
-            result = compute_step(ctx, epoch_unix, step, step_seconds, 0.0, isl_state, gs_state)
+            result = compute_step(ctx, epoch_unix, step, step_seconds, 0.0, gs_state)
             step_events_all.extend(result.events)
 
         # Must produce identical event count
@@ -106,8 +103,8 @@ class TestComputeStepMatchesWindow:
                 f"Event {i} ({se.event_type}): data mismatch"
             )
 
-    def test_isl_state_continuity(self):
-        """isl_state after N per-step calls matches window's returned isl_state."""
+    def test_link_state_continuity(self):
+        """link_state after N per-step calls matches the window's returned link_state."""
         session, cc, gs_file, sats, addressing, space_pairs, ground_candidates = (
             _load_test_session()
         )
@@ -121,7 +118,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -139,7 +135,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -147,13 +142,11 @@ class TestComputeStepMatchesWindow:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        isl_state: dict = {}
         gs_state: dict = {}
         for step in range(n_steps + 1):
-            compute_step(ctx, epoch_unix, step, step_seconds, 0.0, isl_state, gs_state)
+            compute_step(ctx, epoch_unix, step, step_seconds, 0.0, gs_state)
 
-        assert isl_state == window.isl_state
-        assert gs_state == window.gs_state
+        assert gs_state == window.link_state
 
     def test_context_precompute_uses_exact_context_configuration(self):
         """Context precompute uses the already-normalized StepContext."""
@@ -185,7 +178,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             ground_scheduling=GroundSchedulingConfig(
                 selection_policy=SelectionPolicySpec(name="lowest-elevation"),
                 handover_mode="bbm",
@@ -235,7 +227,6 @@ class TestComputeStepMatchesWindow:
                 satellites=sats,
                 addressing=addressing,
                 gs_file=gs_file,
-                neighbors=frozenset(),
                 ground_scheduling=GroundSchedulingConfig(
                     ranking_order=["selection_score", "lex_pair"],
                 ),
@@ -267,7 +258,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -275,22 +265,17 @@ class TestComputeStepMatchesWindow:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        isl_state: dict = {}
         gs_state: dict = {}
 
-        first = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, isl_state, gs_state)
+        first = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, gs_state)
         previously_visible = {
             pair
-            for pair, (visible, _scheduled) in first.link_snapshot_source.isl_state.items()
-            if visible
-        } | {
-            pair
-            for pair, (visible, _scheduled) in first.link_snapshot_source.ground_state.items()
+            for pair, (visible, _scheduled) in first.link_snapshot_source.link_state.items()
             if visible
         }
         assert previously_visible
 
-        stable = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, isl_state, gs_state)
+        stable = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, gs_state)
         emitted_visibility = [
             event for event in stable.events if event.event_type == "VisibilityEvent"
         ]
@@ -298,10 +283,10 @@ class TestComputeStepMatchesWindow:
 
         source = stable.link_snapshot_source
         stable_visible = {
-            pair for pair, (visible, _scheduled) in source.isl_state.items() if visible
-        } | {pair for pair, (visible, _scheduled) in source.ground_state.items() if visible}
+            pair for pair, (visible, _scheduled) in source.link_state.items() if visible
+        }
         assert previously_visible <= stable_visible
-        links = set(source.isl_state) | set(source.ground_state)
+        links = set(source.link_state)
         assert set(source.ranges_km) == links
         assert set(source.latencies_ms) == links
         assert source.associations == stable.associations
@@ -328,7 +313,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -337,22 +321,21 @@ class TestComputeStepMatchesWindow:
             physics=session.physics,
         )
 
-        result = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, {}, {})
+        result = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, {})
         source = result.link_snapshot_source
 
-        expected_ground_pairs = (
-            set(result.ground_allocation.scheduled_pairs)
-            | set(result.ground_allocation.pending_teardowns)
-            | {pair.pair for pair in result.ground_allocation.unscheduled_pairs}
+        expected_pairs = (
+            set(result.link_allocation.scheduled_pairs)
+            | set(result.link_allocation.pending_teardowns)
+            | {pair.pair for pair in result.link_allocation.unscheduled_pairs}
         )
-        expected_isl_pairs = {
-            pair for pair, feasibility in result.isl_feasibility.items() if feasibility.feasible
+        between_satellites = {
+            pair for pair, found in result.space_feasibility.items() if found.feasible
         }
 
-        assert set(source.ground_state) == expected_ground_pairs
-        assert set(source.isl_state) == expected_isl_pairs
-        # The state also holds the pairs between satellites; the ground decisions do not.
-        ground = {pair for pair in source.ground_state if pair in result.ground_decisions}
+        assert set(source.link_state) == expected_pairs
+        assert between_satellites and between_satellites <= expected_pairs
+        ground = set(source.link_state) - between_satellites
         assert ground and ground < set(result.ground_decisions)
         assert all(result.ground_decisions[pair].visible for pair in ground)
 
@@ -376,7 +359,6 @@ class TestComputeStepMatchesWindow:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -384,8 +366,8 @@ class TestComputeStepMatchesWindow:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        result = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, {}, {})
-        allocation = result.ground_allocation
+        result = compute_step(ctx, epoch_unix, 0, step_seconds, 0.0, {})
+        allocation = result.link_allocation
         unscheduled = {item.pair: item for item in allocation.unscheduled_pairs}
 
         assert result.ground_decisions

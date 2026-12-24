@@ -48,7 +48,6 @@ class TestFoldDeterminism:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             epoch_unix=epoch_unix,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
@@ -67,7 +66,6 @@ class TestFoldDeterminism:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -75,7 +73,6 @@ class TestFoldDeterminism:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        isl_state: dict = {}
         gs_state: dict = {}
         associations: dict = {}
         pending: dict = {}
@@ -87,7 +84,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                isl_state,
                 gs_state,
                 associations,
                 pending,
@@ -122,7 +118,6 @@ class TestFoldDeterminism:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -130,7 +125,6 @@ class TestFoldDeterminism:
             body_frames=session.body_frames,
             physics=session.physics,
         )
-        seed_isl: dict = {}
         seed_gs: dict = {}
         seed_assoc: frozenset = {}
         seed_pending: dict = {}
@@ -141,7 +135,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                seed_isl,
                 seed_gs,
                 seed_assoc,
                 seed_pending,
@@ -158,15 +151,13 @@ class TestFoldDeterminism:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             epoch_unix=seed_epoch,
             duration_s=n_steps * step_seconds,
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
             step_seconds=step_seconds,
-            initial_isl_state=dict(seed_isl),
-            initial_gs_state=dict(seed_gs),
+            initial_link_state=dict(seed_gs),
             initial_associations=seed_assoc,
             initial_pending_teardowns=seed_pending,
             ground_link_model=session.ground_link_model,
@@ -175,7 +166,6 @@ class TestFoldDeterminism:
         )
         window_events = window.events
 
-        tick_isl = dict(seed_isl)
         tick_gs = dict(seed_gs)
         tick_assoc = seed_assoc
         tick_pending = seed_pending
@@ -188,7 +178,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                tick_isl,
                 tick_gs,
                 tick_assoc,
                 tick_pending,
@@ -232,7 +221,6 @@ class TestFoldDeterminism:
             satellites=sats,
             addressing=addressing,
             gs_file=gs_file,
-            neighbors=frozenset(),
             propagator_id=session.orbit.propagator,
             ground_scheduling=session.scheduling.ground,
             ground_candidate_satellites_by_gs=ground_candidates,
@@ -242,7 +230,6 @@ class TestFoldDeterminism:
         )
 
         # --- Path A: continuous 60 ticks ---
-        a_isl: dict = {}
         a_gs: dict = {}
         a_assoc: frozenset = {}
         a_pending: dict = {}
@@ -254,7 +241,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                a_isl,
                 a_gs,
                 a_assoc,
                 a_pending,
@@ -264,7 +250,6 @@ class TestFoldDeterminism:
             a_events.extend(result.events)
 
         # --- Path B: two halves with explicit state handoff ---
-        b_isl: dict = {}
         b_gs: dict = {}
         b_assoc: frozenset = {}
         b_pending: dict = {}
@@ -278,7 +263,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                b_isl,
                 b_gs,
                 b_assoc,
                 b_pending,
@@ -299,7 +283,6 @@ class TestFoldDeterminism:
                 step,
                 step_seconds,
                 0.0,
-                b_isl,
                 b_gs,
                 b_assoc,
                 b_pending,

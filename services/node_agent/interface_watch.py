@@ -180,7 +180,8 @@ class InterfaceWatch:
                 log.warning("Link events overran the socket; reading every interface again")
                 self._read_again(changed, turned_on)
                 continue
-            node = self._nodes.get(_sender_namespace(ancillary))
+            namespace = _sender_namespace(ancillary)
+            node = self._nodes.get(namespace) if namespace is not None else None
             if node is None:
                 continue
             for name, up in _link_flags(data):

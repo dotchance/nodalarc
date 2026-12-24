@@ -4698,6 +4698,7 @@ class Dispatcher:
                 admission_stopped=False,
                 receive_latency_ms=0.0,
                 carried_peer="",
+                carrier=False,
             )
             by_pair: dict[tuple[str, str], list[tuple[ActiveLinkInfo, object]]] = {}
             for (pair, name), (interfaces, surveys) in ground_contacts(surveyed.surveys).items():

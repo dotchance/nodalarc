@@ -1397,15 +1397,15 @@ class SessionContext:
         """``link`` with what the kernel says of its two ends now. A pair the kernel holds on
         other terminals than OME names is a link still being moved: its ends have no carrier on
         these interfaces yet. Caller holds ``state_lock``."""
-        pair = tuple(sorted((link.node_a, link.node_b)))
-        interfaces = {link.node_a: link.interface_a, link.node_b: link.interface_b}
+        in_order = link.node_a < link.node_b
+        a, b = (link.node_a, link.interface_a), (link.node_b, link.interface_b)
+        first, second = (a, b) if in_order else (b, a)
+        pair = (first[0], second[0])
         ends = in_kernel.get(pair)
-        if ends is None or not self._kernel_uses(pair, (interfaces[pair[0]], interfaces[pair[1]])):
-            ends = tuple(self._link_end(node, interfaces[node], None) for node in pair)
-        by_node = dict(zip(pair, ends, strict=True))
-        return link.model_copy(
-            update={"end_a": by_node[link.node_a], "end_b": by_node[link.node_b]}
-        )
+        if ends is None or not self._kernel_uses(pair, (first[1], second[1])):
+            ends = (self._link_end(*first, None), self._link_end(*second, None))
+        end_a, end_b = ends if in_order else (ends[1], ends[0])
+        return link.model_copy(update={"end_a": end_a, "end_b": end_b})
 
     def _kernel_uses(self, pair: tuple[str, str], interfaces: tuple[str, str]) -> bool:
         return any(

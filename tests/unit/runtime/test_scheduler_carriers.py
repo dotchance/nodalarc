@@ -40,6 +40,8 @@ class _NodeAgent:
     """Proves every command, and keeps each entry with the time it came."""
 
     def __init__(self) -> None:
+        # What a survey finds, by node: the entry's contact, received delay, peer and carrier.
+        self.in_kernel: dict[str, dict] = {}
         self.carriers: list[tuple[float, str, int]] = []
         self.opened: list[tuple[float, str, int, int]] = []
         self.stopped: list[tuple[float, str]] = []
@@ -69,6 +71,17 @@ class _NodeAgent:
             success=True, interface_results=self._proven(request.interfaces)
         )
 
+    async def async_set_latency(self, request, **_kwargs):
+        return node_agent_pb2.SetLatencyResponse(
+            success=True,
+            entry_results=[
+                node_agent_pb2.LatencyResult(
+                    node_id=e.node_id, interface_name=e.interface_name, success=True, verified=True
+                )
+                for e in request.entries
+            ],
+        )
+
     async def async_set_carrier(self, request, **_kwargs):
         for e in request.entries:
             self.carriers.append((time.monotonic(), e.node_id, e.carrier))
@@ -81,7 +94,11 @@ class _NodeAgent:
             success=True,
             entry_results=[
                 node_agent_pb2.KernelInventoryEntryResult(
-                    node_id=e.node_id, interface_name=e.interface_name, success=True, verified=True
+                    node_id=e.node_id,
+                    interface_name=e.interface_name,
+                    success=True,
+                    verified=True,
+                    **(self.in_kernel.get(e.node_id, {}) if e.survey else {}),
                 )
                 for e in request.entries
             ],
@@ -308,5 +325,48 @@ def test_one_direction_ends_and_the_other_goes_on() -> None:
             assert deaf == ["moon", OFF]
             assert deaf_at - stopped_at == pytest.approx(RELAY_TO_MOON_S, abs=0.05)
             assert session.shown()[FAR] == (False, True)
+
+    asyncio.run(scenario())
+
+
+def _open_in_the_kernel(agent: _NodeAgent) -> None:
+    """The far link as an earlier Scheduler left it: one open contact, both ends with carrier."""
+    contact = "0@2027-02-19T00:00:00.000000Z"
+    for node_id, peer, delay_ms in (
+        ("moon", "relay/isl0", RELAY_TO_MOON_S * 1000),
+        ("relay", "moon/isl0", MOON_TO_RELAY_S * 1000),
+    ):
+        agent.in_kernel[node_id] = {
+            "carried_contact_id": contact,
+            "receive_latency_ms": delay_ms,
+            "carried_peer": peer,
+            "carrier": ON,
+        }
+
+
+@pytest.mark.parametrize("relay_on", [True, False], ids=["nothing changed", "a router shut"])
+def test_a_restarted_scheduler_goes_on_from_what_the_kernel_has(relay_on: bool) -> None:
+    """It takes nothing from a link that works, whatever it has not read yet. It then acts on
+    what a router did while no Scheduler was there."""
+
+    async def scenario() -> None:
+        session = _Session()
+        _open_in_the_kernel(session.agent)
+        await session.scheduler._adopt_long_delay_state()
+        await session.scheduler._publish_actual_links()
+        async with session:
+            await session.ome_says(FAR, signals=("open", "open"), delays_ms=FAR_DELAYS_MS)
+            await asyncio.sleep(0.05)
+            assert session.shown()[FAR] == (True, True)
+
+            await session.router("moon", on=True)
+            await session.router("relay", on=relay_on)
+            await asyncio.sleep(0.05)
+            assert session.agent.carriers == [], "acted before the light could have arrived"
+            await asyncio.sleep(MOON_TO_RELAY_S)
+            expected = [] if relay_on else [("moon", OFF)]
+            assert [entry[1:] for entry in session.agent.carriers] == expected
+            assert session.shown()[FAR] == (relay_on, True)
+            assert session.agent.opened == session.agent.stopped == [], "the contact was reopened"
 
     asyncio.run(scenario())

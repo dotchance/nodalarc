@@ -294,13 +294,16 @@ async def main() -> None:
     interface_states: asyncio.Queue[NodeLinkInterfaces] = asyncio.Queue()
     watch_failures: list[BaseException] = []
 
+    def _interface_state_read(state: NodeLinkInterfaces) -> None:
+        loop.call_soon_threadsafe(interface_states.put_nowait, state)
+
     def _interface_watch_failed(exc: BaseException) -> None:
         watch_failures.append(exc)
         stop.set()
 
     interface_watch = InterfaceWatch(
         hostname=hostname,
-        report=lambda state: loop.call_soon_threadsafe(interface_states.put_nowait, state),
+        report=_interface_state_read,
         turned_on=lambda node_id, ifname: restore_access_neighbors(node_id, ifname, shared_handles),
         failed=_interface_watch_failed,
     )
@@ -559,9 +562,12 @@ async def main() -> None:
 
     interface_watch.start()
     interface_publisher = asyncio.create_task(_publish_interface_states())
-    interface_publisher.add_done_callback(
-        lambda task: None if task.cancelled() else _interface_watch_failed(task.exception())
-    )
+
+    def _interface_publisher_done(task: asyncio.Task) -> None:
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            _interface_watch_failed(exc)
+
+    interface_publisher.add_done_callback(_interface_publisher_done)
 
     # Start wiring watcher in thread pool.
     wiring_task = loop.run_in_executor(None, _wiring_watcher)
@@ -771,9 +777,7 @@ def following(manifest: WiringManifest, session_id: str, handles: dict) -> Follo
         wiring_generation=manifest.wiring_generation,
         handles=dict(handles),
         interfaces={
-            node_id: tuple(
-                interface["name"] for interface in manifest.nodes[node_id].gnd_interfaces
-            )
+            node_id: tuple(interface.name for interface in manifest.nodes[node_id].gnd_interfaces)
             for node_id in handles
             if manifest.nodes[node_id].gnd_interfaces
         },

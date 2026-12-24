@@ -3,6 +3,8 @@
 // Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
 /** Ground station detail panel — role, area, terminals, uplinks, flows. */
 
+import { linkStatus } from "../explain/linkStatus";
+import { LinkStateBadge } from "./LinkStateBadge";
 import { useEffect, useState } from "react";
 import type { Selection } from "../types";
 import { useDecisionExplanation } from "../explain/useDecisionExplanation";
@@ -274,9 +276,7 @@ export function GroundStationDetail({ node, snapshot, onSelect }: GroundStationD
               {localIface ? `${localIface}: ` : ""}{peer}
             </span>
             <span className="detail-value">
-              <span className={l.state === "active" ? "link-state--up" : "link-state--down"}>
-                {l.state === "active" ? "UP" : "DOWN"}
-              </span>{" "}
+              <LinkStateBadge status={linkStatus(l)} />{" "}
               <span
                 title={`Latency out of and into this node, as of ${formatTimeShort(l.range_sim_time)} sim time`}
               >

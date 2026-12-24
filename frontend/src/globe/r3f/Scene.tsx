@@ -98,7 +98,6 @@ export type SceneSnapshot = Pick<
   | "constellation_name"
   | "nodes"
   | "links"
-  | "kernel_actual_pairs"
   | "traced_paths"
   | "actuation_notices"
   | "playback_speed"
@@ -467,7 +466,6 @@ export function Scene({
           <>
             <Links
               links={snapshot?.links ?? []}
-              kernelActualPairs={snapshot?.kernel_actual_pairs ?? []}
               showIslLinks={showIslLinks}
               showGroundLinks={showGroundLinks}
               resetKey={constellation ?? "none"}

@@ -29,6 +29,7 @@ export const GATE_LABELS: Record<FunnelGate, string> = {
   capacity: "Capacity",
   handover_policy: "Handover policy",
   actuation_proof: "Actuation proof",
+  both_ends_up: "Both ends up",
 };
 
 /** Operator-facing label for the authoritative producer of a gate's verdict (the spec's
@@ -168,7 +169,9 @@ export function headline(facts: DecisionExplanationFacts): string {
   const fam = deriveFamily(facts);
   const sat = facts.pair.find((n) => n !== facts.gs_id) ?? facts.pair[1];
   if (fam === "connected") return `Connected to ${sat}.`;
-  if (fam === "in_flight") return `Converging on ${sat} (handover in flight).`;
+  if (facts.binding_gate === "actuation_proof" && fam === "in_flight") {
+    return `Converging on ${sat} (handover in flight).`;
+  }
 
   const code = facts.binding_reason_code;
   if (code === null) return "State unknown.";

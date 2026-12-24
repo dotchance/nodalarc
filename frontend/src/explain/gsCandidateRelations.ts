@@ -13,6 +13,7 @@
  */
 import type { Family } from "./families";
 import { candidateStatus } from "./derive";
+import { linkStatus } from "./linkStatus";
 import { reasonLabel } from "./reasons";
 import type { GroundLinkDecisionSnapshot } from "../generated/vsApi";
 import type { LinkState } from "../generated/vsApi";
@@ -30,11 +31,14 @@ export function gsCandidateRelations(
 ): Map<string, SatRelation> {
   const rel = new Map<string, SatRelation>();
 
-  // Connected wins: an active ground link with this GS is the strongest relation.
+  // A scheduled ground link with this GS is the strongest relation: connected while both its
+  // ends are up, and otherwise what keeps it from connecting.
   for (const l of links) {
     if (l.state !== "active") continue;
     const sat = l.node_a === gsId ? l.node_b : l.node_b === gsId ? l.node_a : null;
-    if (sat) rel.set(sat, { family: "connected", reason: null });
+    if (!sat) continue;
+    const { family, reason } = linkStatus(l);
+    rel.set(sat, { family, reason });
   }
 
   // Eligible but withheld (viable, not selected).

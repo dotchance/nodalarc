@@ -33,7 +33,7 @@ import sqlite3
 import threading
 import time as _time
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -66,6 +66,7 @@ from nodalarc.models.events import (
 )
 from nodalarc.models.link_decisions import GroundLinkDecisionSnapshot
 from nodalarc.models.link_events import LatencyUpdate, LinkDown, LinkUp
+from nodalarc.models.link_interfaces import LinkEnd, NodeLinkInterfaces
 from nodalarc.models.link_rules import LinkLabel
 from nodalarc.models.link_state import contact_id
 from nodalarc.models.ome_lifecycle import MbbTeardownLifecycleDetails
@@ -115,6 +116,7 @@ from nodalarc.nats_channels import (
     ground_link_decision_snapshot_subject,
     latency_update_subject,
     link_down_subject,
+    link_interfaces_subscribe_subject,
     link_state_snapshot_subject,
     link_up_subject,
     ome_clock_subject,
@@ -141,6 +143,14 @@ STALE_THRESHOLD_S: float = 15.0
 GROUND_DECISION_SAMPLE_LIMIT: int = 720
 # The ended contacts with losses that the page lists, newest last.
 _CONTACT_LOSSES_KEPT: int = 50
+
+
+# Every state one end of a link can be in. A frame carries two per link, once a second.
+_LINK_ENDS = {
+    (interface_on, has_carrier): LinkEnd(interface_on=interface_on, has_carrier=has_carrier)
+    for interface_on in (None, False, True)
+    for has_carrier in (None, False, True)
+}
 
 
 class SessionInactiveError(RuntimeError):
@@ -313,13 +323,17 @@ class SessionContext:
         self.actuation_latest_by_node: dict[tuple[str, str], dict] = {}
         # Recoverable kernel-actual + pending state per Scheduler instance, replace-not-
         # merge per instance, from the retained ActualLinkSnapshot. value = {"generation":
-        # str, "snapshot": ActualLinkSnapshot, "pairs": frozenset[ordered pair], "pending":
-        # dict[ordered pair, pending_since], "emitted_at": datetime, "received_at": datetime}. actual_kernel_pairs() unions
-        # "pairs" into kernel-actual truth (for kernel_up — NOT ctx.links, OME's model);
+        # str, "snapshot": ActualLinkSnapshot, "ends": dict[ordered pair, (interfaces, carriers)
+        # in the pair's order], "pending": dict[ordered pair, pending_since], "emitted_at":
+        # datetime, "received_at": datetime}. links_in_kernel() turns "ends" into kernel-actual
+        # truth (NOT ctx.links, OME's model);
         # pending_actuation() turns "pending" into the Scheduler-owned divergence clock.
         # "received_at" (VS-API wall clock at receipt) + "emitted_at" (Scheduler publish
         # clock) give skew-free divergence age without cross-pod NTP drift.
         self.actual_links_by_instance: dict[str, dict] = {}
+        # What each node's router last did with its link interfaces, from the retained records its
+        # Node Agent publishes.
+        self.router_interfaces: dict[str, NodeLinkInterfaces] = {}
         # Recorded sessions open their link history with the kernel-actual links.
         # _history_baseline_after_seq is the link-stream sequence of the newest
         # LinkUp or LinkDown published before the link-event subscriptions existed;
@@ -634,6 +648,15 @@ class SessionContext:
             # actually has up — LinkUp/LinkDown (NEW) do not survive a resubscribe, so
             # without this the explanation composer falls back to the OME LinkStateSnapshot
             # and masks scheduled-but-unactuated pairs as connected.
+            self._subscriptions.append(
+                await js.subscribe(
+                    link_interfaces_subscribe_subject(sid),
+                    stream=STREAM_LINK_EVENTS,
+                    ordered_consumer=True,
+                    deliver_policy=DeliverPolicy.LAST_PER_SUBJECT,
+                    cb=self._on_link_interfaces,
+                )
+            )
             self._subscriptions.append(
                 await js.subscribe(
                     actual_links_subscribe_subject(sid),
@@ -1300,6 +1323,14 @@ class SessionContext:
         if not instance_id:
             return
         pairs = frozenset(tuple(sorted((link.pair[0], link.pair[1]))) for link in snap.active_links)
+        # Each link's interfaces and carriers, by its ordered pair and in that order.
+        ends = {}
+        for link in snap.active_links:
+            rows = sorted(zip(link.pair, link.interfaces, link.carrier, strict=True))
+            ends[(rows[0][0], rows[1][0])] = (
+                (rows[0][1], rows[1][1]),
+                (rows[0][2], rows[1][2]),
+            )
         pending = {
             tuple(sorted((pp.pair[0], pp.pair[1]))): pp.pending_since
             for pp in snap.pending_pairs
@@ -1333,7 +1364,7 @@ class SessionContext:
             self.actual_links_by_instance[instance_id] = {
                 "generation": snap.wiring_generation,
                 "snapshot": snap,
-                "pairs": pairs,
+                "ends": ends,
                 "pending": pending,
                 "draining": tuple(snap.draining_contacts),
                 "emitted_at": snap.emitted_at,
@@ -1341,19 +1372,68 @@ class SessionContext:
             }
         self._record_history_baseline(msg, snap, pairs)
 
-    def actual_kernel_pairs(self) -> frozenset[tuple[str, str]]:
-        """Scheduler-verified kernel-actual pairs for the current session owner.
+    def links_in_kernel(self) -> dict[tuple[str, str], tuple[LinkEnd, LinkEnd]]:
+        """Every link the current session's Scheduler has proven in the kernel, by ordered pair,
+        with its two ends in the same order.
 
         Recoverable kernel truth (the Scheduler's ``_actual_links``), NOT the OME
-        ``LinkStateSnapshot``. The union form is degenerate under single-owner-per-
+        ``LinkStateSnapshot``. The union over instances is degenerate under single-owner-per-
         session (dead predecessors are pruned on receipt). Empty until the first
-        ``ActualLinkSnapshot`` lands — honest: an unrecovered set reports no kernel
-        links (reads as in-flight/divergence), never a masked connected. Caller must
-        hold ``state_lock`` (mirrors ``build_actuation_health``).
+        ``ActualLinkSnapshot`` lands: an unrecovered set reports no kernel links (reads as
+        in-flight/divergence), never a masked connected. Caller must hold ``state_lock``.
         """
-        if not self.actual_links_by_instance:
-            return frozenset()
-        return frozenset().union(*(rec["pairs"] for rec in self.actual_links_by_instance.values()))
+        links = {}
+        for rec in self.actual_links_by_instance.values():
+            for pair, (interfaces, carrier) in rec["ends"].items():
+                links[pair] = (
+                    self._link_end(pair[0], interfaces[0], carrier[0]),
+                    self._link_end(pair[1], interfaces[1], carrier[1]),
+                )
+        return links
+
+    def with_ends(
+        self, link: LinkState, in_kernel: Mapping[tuple[str, str], tuple[LinkEnd, LinkEnd]]
+    ) -> LinkState:
+        """``link`` with what the kernel says of its two ends now. A pair the kernel holds on
+        other terminals than OME names is a link still being moved: its ends have no carrier on
+        these interfaces yet. Caller holds ``state_lock``."""
+        pair = tuple(sorted((link.node_a, link.node_b)))
+        interfaces = {link.node_a: link.interface_a, link.node_b: link.interface_b}
+        ends = in_kernel.get(pair)
+        if ends is None or not self._kernel_uses(pair, (interfaces[pair[0]], interfaces[pair[1]])):
+            ends = tuple(self._link_end(node, interfaces[node], None) for node in pair)
+        by_node = dict(zip(pair, ends, strict=True))
+        return link.model_copy(
+            update={"end_a": by_node[link.node_a], "end_b": by_node[link.node_b]}
+        )
+
+    def _kernel_uses(self, pair: tuple[str, str], interfaces: tuple[str, str]) -> bool:
+        return any(
+            pair in rec["ends"] and rec["ends"][pair][0] == interfaces
+            for rec in self.actual_links_by_instance.values()
+        )
+
+    def _link_end(self, node_id: str, interface: str, carrier: bool | None) -> LinkEnd:
+        record = self.router_interfaces.get(node_id)
+        state = record.interfaces.get(interface) if record is not None else None
+        return _LINK_ENDS[(None if state is None else state.admin_up, carrier)]
+
+    async def _on_link_interfaces(self, msg) -> None:
+        """What a node's router does with its link interfaces, as its Node Agent read the kernel.
+        Each record replaces the node's last one. Retained, so a restarted VS-API knows every
+        node's state from the start."""
+        try:
+            state = NodeLinkInterfaces.model_validate_json(msg.data)
+        except ValidationError as exc:
+            log.warning(
+                "Ignoring schema-incompatible retained NodeLinkInterfaces on %s; waiting for the "
+                "Node Agent to publish again: %s",
+                msg.subject,
+                exc,
+            )
+            return
+        with self.state_lock:
+            self.router_interfaces[state.node_id] = state
 
     def draining_directions(self) -> list[DrainingDirection]:
         """Each direction of a long-delay link still delivering after its contact ended: every

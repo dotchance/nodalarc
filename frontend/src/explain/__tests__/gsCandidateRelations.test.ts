@@ -22,6 +22,8 @@ function link(a: string, b: string): LinkState {
     traffic_load_pct: null,
     interface_a: "",
     interface_b: "",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
   } as LinkState;
 }
 
@@ -35,6 +37,18 @@ describe("gsCandidateRelations (single source: globe agrees with the card)", () 
   it("marks an active-linked sat connected (and connected wins over a decision)", () => {
     const rel = gsCandidateRelations("gs-1", decisions, [link("gs-1", "sat-conn")]);
     expect(rel.get("sat-conn")?.family).toBe("connected");
+  });
+
+  it("a scheduled sat whose link does not connect says why instead of connected", () => {
+    const pending = {
+      ...link("gs-1", "sat-conn"),
+      end_a: { interface_on: true, has_carrier: null },
+      end_b: { interface_on: true, has_carrier: null },
+    };
+    expect(gsCandidateRelations("gs-1", decisions, [pending]).get("sat-conn")).toEqual({
+      family: "in_flight",
+      reason: "The link is not in the kernel yet.",
+    });
   });
 
   it("marks an unscheduled (withheld) sat eligible (not selected)", () => {

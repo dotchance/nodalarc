@@ -4,6 +4,7 @@
 /** Bottom bar — link/node counts, convergence, history recording, WS status, build provenance.
  *  The build hash line is part of the deploy drift-gate workflow — keep it. */
 
+import { linkStatus } from "../explain/linkStatus";
 import { WS_URL } from "../config";
 import { StatusDot } from "../ui/Badge";
 import type { StateSnapshot } from "../generated/vsApi";
@@ -28,7 +29,7 @@ export function BottomBar({ snapshot, connected, historicalMode, logPanelOpen, o
       {snapshot !== null && (
         <>
           <span className="bottombar-stat">
-            Links {snapshot.links.filter((l) => l.state === "active").length}/{snapshot.links.length}
+            Links {snapshot.links.filter((l) => linkStatus(l).connected).length}/{snapshot.links.length}
           </span>
           <span className="bottombar-stat">Nodes {snapshot.nodes.length}</span>
         </>

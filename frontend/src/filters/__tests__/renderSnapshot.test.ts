@@ -86,6 +86,8 @@ function link(node_a: string, node_b: string): LinkState {
     traffic_load_pct: null,
     interface_a: "isl0",
     interface_b: "isl0",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
   };
 }
 
@@ -105,10 +107,6 @@ function snapshot(): StateSnapshot {
     links: [
       link("leo-sat-p00s00", "meo-sat-p00s00"),
       link("ground-gs-denver", "leo-sat-p00s00"),
-    ],
-    kernel_actual_pairs: [
-      ["leo-sat-p00s00", "meo-sat-p00s00"],
-      ["ground-gs-denver", "leo-sat-p00s00"],
     ],
     draining_directions: [],
     contact_losses: [],
@@ -142,7 +140,7 @@ function snapshot(): StateSnapshot {
 }
 
 describe("filterSnapshotForRender", () => {
-  it("filters nodes, links and kernel pairs by visible segment and keeps every trace", () => {
+  it("filters nodes and links by visible segment and keeps every trace", () => {
     const filtered = filterSnapshotForRender(snapshot(), new Set(["leo", "ground"]), null);
 
     expect(filtered?.nodes.map((n) => n.node_id)).toEqual([
@@ -150,9 +148,6 @@ describe("filterSnapshotForRender", () => {
       "ground-gs-denver",
     ]);
     expect(filtered?.links.map((l) => [l.node_a, l.node_b])).toEqual([
-      ["ground-gs-denver", "leo-sat-p00s00"],
-    ]);
-    expect(filtered?.kernel_actual_pairs).toEqual([
       ["ground-gs-denver", "leo-sat-p00s00"],
     ]);
     // A trace is drawn whole; hops on hidden nodes are bridged where it is drawn.

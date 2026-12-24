@@ -34,15 +34,11 @@ export function filterSnapshotForRender(
   const links = snapshot.links.filter(
     (link) => visibleNodeIds.has(link.node_a) && visibleNodeIds.has(link.node_b),
   );
-  const kernelActualPairs = snapshot.kernel_actual_pairs.filter(
-    ([a, b]) => visibleNodeIds.has(a) && visibleNodeIds.has(b),
-  );
 
   return {
     ...snapshot,
     nodes,
     links,
-    kernel_actual_pairs: kernelActualPairs,
     // Traces are drawn whole whatever the filters show: a hop on a hidden node is
     // bridged like any other hop the view cannot place.
   };

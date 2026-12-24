@@ -7,6 +7,7 @@
  *  (an area, or area border routers). GS row below.
  */
 
+import { linkStatus, type LinkEnds } from "../explain/linkStatus";
 import { isGroundLinkState } from "../networkIdentity";
 import type { LinkState, NodeState } from "../generated/vsApi";
 
@@ -24,14 +25,17 @@ export interface LayoutNode {
 
 /** A link the topology draws: an active one from the feed, or one that left
  *  the feed and is fading out. */
-export type TopologyLink = Pick<LinkState, "node_a" | "node_b" | "link_type"> & {
-  state: "active" | "failed";
-};
+export type TopologyLink = Pick<LinkState, "link_type"> &
+  LinkEnds & {
+    state: "active" | "failed";
+  };
 
 export interface LayoutLink {
   nodeA: string;
   nodeB: string;
   state: TopologyLink["state"];
+  /** Both ends are up; a scheduled link that does not connect is drawn faint. */
+  connected: boolean;
   isGround: boolean;
 }
 
@@ -206,6 +210,7 @@ export function computeLayout(
     nodeA: l.node_a,
     nodeB: l.node_b,
     state: l.state,
+    connected: linkStatus(l).connected,
     isGround: isGroundLinkState(l),
   }));
 

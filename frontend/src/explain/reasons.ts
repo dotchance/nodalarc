@@ -389,5 +389,43 @@ export const REASON_REGISTRY: Record<ReasonCode, ReasonRecord> = {
     producer: "scheduler",
   }),
 
+  // --- The link is in the kernel; what one of its ends lacks (Node Agent) ---
+  station_interface_shut: rec({
+    code: "station_interface_shut",
+    gate: "both_ends_up",
+    family: "expected_no_link",
+    severity: "info",
+    label: "Station interface shut",
+    sentence: "The station's router has its interface to this satellite shut, so the satellite does not hear it.",
+    producer: "node_agent",
+  }),
+  satellite_interface_shut: rec({
+    code: "satellite_interface_shut",
+    gate: "both_ends_up",
+    family: "expected_no_link",
+    severity: "info",
+    label: "Satellite interface shut",
+    sentence: "The satellite's router has its interface to this station shut, so the station does not hear it.",
+    producer: "node_agent",
+  }),
+  signal_on_its_way: rec({
+    code: "signal_on_its_way",
+    gate: "both_ends_up",
+    family: "in_flight",
+    severity: "info",
+    label: "Signal on its way",
+    sentence: "The link is open and its signal has not reached both ends yet.",
+    producer: "node_agent",
+  }),
+  interface_not_reported: rec({
+    code: "interface_not_reported",
+    gate: "both_ends_up",
+    family: "unknown",
+    severity: "warning",
+    label: "Interface not reported",
+    sentence: "The link is in the kernel, and the state of a router's interface has not been reported.",
+    producer: "node_agent",
+  }),
+
   // --- Actuation failure classes (Scheduler / Node Agent) ---
 };

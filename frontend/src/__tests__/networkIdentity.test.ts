@@ -65,6 +65,8 @@ function link(link_type: LinkState["link_type"]): LinkState {
     traffic_load_pct: null,
     interface_a: "a",
     interface_b: "b",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
   };
 }
 

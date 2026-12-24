@@ -59,6 +59,8 @@ function link(
     traffic_load_pct: null,
     interface_a: "a",
     interface_b: "b",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
   };
 }
 
@@ -119,20 +121,25 @@ describe("LinkBatch", () => {
     expect(segIsNaN(buf, e.bufferIndex, 16)).toBe(true);
   });
 
-  it("renders a kernel-proven link full color and an unproven one dimmed", () => {
-    batch.update([link("sat-a", "sat-b", "active")], parent, 0);
-    const e = batch._debugEntry("sat-a", "sat-b")!;
-    // Proven (key in the kernel-actual set) -> full ISL color.
-    batch.animate(true, true, 0, new Set(["sat-a:sat-b"]));
-    const provenR = batch._debugColors()![e.bufferIndex * 6] ?? 0;
-    // OME-active but NOT kernel-proven -> dimmed.
-    batch.animate(true, true, 0, new Set());
-    const dimR = batch._debugColors()![e.bufferIndex * 6] ?? 0;
-    expect(provenR).toBeGreaterThan(0);
-    expect(dimR).toBeCloseTo(provenR * 0.35, 5);
-    // null gate (legacy) -> full color, no dimming.
-    batch.animate(true, true, 0, null);
-    expect(batch._debugColors()![e.bufferIndex * 6] ?? 0).toBeCloseTo(provenR, 5);
+  it("renders a link full color only while both its ends are up, and dimmed otherwise", () => {
+    const redWith = (ends: Partial<Pick<LinkState, "end_a" | "end_b">>) => {
+      batch.update([{ ...link("sat-a", "sat-b", "active"), ...ends }], parent, 0);
+      batch.animate(true, true, 0);
+      const e = batch._debugEntry("sat-a", "sat-b")!;
+      return batch._debugColors()![e.bufferIndex * 6] ?? 0;
+    };
+    const full = redWith({});
+    expect(full).toBeGreaterThan(0);
+    for (const end_b of [
+      { interface_on: true, has_carrier: null },
+      { interface_on: true, has_carrier: false },
+      { interface_on: false, has_carrier: true },
+      { interface_on: null, has_carrier: true },
+    ]) {
+      expect(redWith({ end_b })).toBeCloseTo(full * 0.35, 5);
+    }
+    // The dimming ends with its cause.
+    expect(redWith({})).toBeCloseTo(full, 5);
   });
 
   it("a link that disappears from the snapshot flashes then hides past the fade window", () => {

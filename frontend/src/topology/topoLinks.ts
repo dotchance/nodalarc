@@ -21,6 +21,8 @@ import type { TraceSegment } from "../trace/traceSegments";
 
 const GROUND_STROKE = withAlpha(hexToCSS(LINK_GROUND_COLOR), 0.6);
 const ISL_STROKE = withAlpha(hexToCSS(LINK_ISL_COLOR), 0.5);
+const GROUND_STROKE_NOT_CONNECTED = withAlpha(hexToCSS(LINK_GROUND_COLOR), 0.18);
+const ISL_STROKE_NOT_CONNECTED = withAlpha(hexToCSS(LINK_ISL_COLOR), 0.15);
 const FLOW_BRIDGED_STROKE = hexToCSS(TRACE_BRIDGED_COLOR);
 
 /** One traced leg to draw: its segments by the shared trace rule, the color of
@@ -117,10 +119,10 @@ export function drawLinks(
       strokeStyle = `rgba(${FAIL_RGB[0]}, ${FAIL_RGB[1]}, ${FAIL_RGB[2]}, ${Math.max(0, opacity).toFixed(2)})`;
       lineWidth = 2;
     } else if (link.isGround) {
-      strokeStyle = GROUND_STROKE;
+      strokeStyle = link.connected ? GROUND_STROKE : GROUND_STROKE_NOT_CONNECTED;
       lineWidth = 2;
     } else {
-      strokeStyle = ISL_STROKE;
+      strokeStyle = link.connected ? ISL_STROKE : ISL_STROKE_NOT_CONNECTED;
       lineWidth = 1.5;
     }
 

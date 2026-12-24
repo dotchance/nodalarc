@@ -100,7 +100,7 @@ export interface AuthToken {
 }
 
 /**  */
-export type BindingReasonCode = DecisionReasonCode | FailingActuationState | ActuationExplanationReason;
+export type BindingReasonCode = DecisionReasonCode | FailingActuationState | ActuationExplanationReason | LinkEndReason;
 
 /** The latest body-sample window as the state socket sends it: on connect and whenever OME publishes a new window. */
 export interface BodySamplesFrame {
@@ -294,7 +294,7 @@ export type ExplanationProducer = "ome_visibility" | "ome_allocator" | "schedule
 export type FailingActuationState = "kernel_dirty" | "actuation_blocked";
 
 /**  */
-export type FunnelGate = "line_of_sight" | "range" | "elevation_mask" | "field_of_regard" | "tracking_rate" | "selection_policy" | "capacity" | "handover_policy" | "actuation_proof";
+export type FunnelGate = "line_of_sight" | "range" | "elevation_mask" | "field_of_regard" | "tracking_rate" | "selection_policy" | "capacity" | "handover_policy" | "actuation_proof" | "both_ends_up";
 
 /**  */
 export type GateState = "pass" | "fail" | "not_evaluated" | "not_applicable";
@@ -516,6 +516,12 @@ export interface LinkDecisionTracesQuery {
   readonly node_b?: string | null;
 }
 
+/** One end of a link, as the kernel has it now. The end is up when both are true. ``interface_on`` is whether the end's router has the interface on; None until the router's Node Agent has reported it. ``has_carrier`` is whether NodalArc gives the interface carrier, which it does while the end hears the far end; None while the link is not in the kernel. */
+export interface LinkEnd {
+  readonly interface_on: boolean | null;
+  readonly has_carrier: boolean | null;
+}
+
 /**  */
 export type LinkEndCloseCause = "end_of_contact" | "drain_deadline" | "seek" | "scenario" | "reopened" | "retargeted";
 
@@ -532,6 +538,9 @@ export interface LinkEndLoss {
   readonly discarded_at_close: number;
   readonly discarded_exact: boolean;
 }
+
+/**  */
+export type LinkEndReason = "station_interface_shut" | "satellite_interface_shut" | "signal_on_its_way" | "interface_not_reported";
 
 /** One recorded link event: a transition, a latency change, or a link active when the recording started (``LinkActive``, reason ``recording_start``). */
 export interface LinkHistoryEvent {
@@ -570,7 +579,7 @@ export interface LinkHistoryQuery {
   readonly cursor?: string | null;
 }
 
-/** State of a single link between two nodes. */
+/** State of a single link between two nodes. A listed link is one OME schedules. It connects its two nodes only while both its ends are up (``end_a``, ``end_b``): the link can still be on its way into the kernel, a router can have its interface shut, and on a long link the far end's signal can still be on its way. */
 export interface LinkState {
   readonly node_a: string;
   readonly node_b: string;
@@ -588,6 +597,8 @@ export interface LinkState {
   readonly traffic_load_pct: number | null;
   readonly interface_a: string;
   readonly interface_b: string;
+  readonly end_a: LinkEnd;
+  readonly end_b: LinkEnd;
   readonly link_rule_id: string | null;
   readonly topology_mode: TopologyMode | null;
   readonly endpoint_segments: readonly [string, string] | null;
@@ -786,7 +797,6 @@ export interface StateSnapshot {
   readonly session_id: string;
   readonly nodes: ReadonlyArray<NodeState>;
   readonly links: ReadonlyArray<LinkState>;
-  readonly kernel_actual_pairs: ReadonlyArray<readonly [string, string]>;
   readonly draining_directions: ReadonlyArray<DrainingDirection>;
   readonly contact_losses: ReadonlyArray<ContactLoss>;
   readonly traced_paths: ReadonlyArray<TracedPath>;

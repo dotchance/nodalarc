@@ -9,9 +9,8 @@
  * The fat-line material resolution tracks the actual canvas size (not the
  * window), so split-pane layouts render correct line widths.
  *
- * Truth gate: a link renders solid only when it is in the Scheduler-verified kernel-actual
- * set (`kernelActualPairs`); an OME-desired-but-not-kernel-proven link is dimmed, so a beam
- * never reads connected while the decision card says in_flight/faulted.
+ * Truth gate: a link renders solid only while both its ends are up (`linkStatus`); any other
+ * scheduled link is dimmed, so a beam never reads connected while a panel says otherwise.
  *
  * Default useFrame priority (after FrameDriver -2 and Constellation -1) so the endpoint
  * positions it reads from the registry are this frame's.
@@ -20,13 +19,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
-import { LinkBatch, linkKey } from "./linkBatch";
+import { LinkBatch } from "./linkBatch";
 import { getNodeWorldPosition } from "./positions";
 import type { LinkState } from "../../generated/vsApi";
 
 interface LinksProps {
   links: readonly LinkState[];
-  kernelActualPairs: ReadonlyArray<readonly [string, string]>;
   showIslLinks: boolean;
   showGroundLinks: boolean;
   /** Bump (e.g. constellation name) to drop the whole batch on a session switch — its links map
@@ -36,7 +34,6 @@ interface LinksProps {
 
 export function Links({
   links,
-  kernelActualPairs,
   showIslLinks,
   showGroundLinks,
   resetKey,
@@ -48,15 +45,6 @@ export function Links({
   const size = useThree((s) => s.size);
   const sizeRef = useRef(size);
   sizeRef.current = size;
-
-  // Kernel-PROVEN link keys (matching LinkBatch's sorted key) — beams in this set render
-  // solid, others dimmed. Read each frame via a ref so the useFrame closure stays stable.
-  const kernelActual = useMemo(
-    () => new Set(kernelActualPairs.map(([a, b]) => linkKey(a, b))),
-    [kernelActualPairs],
-  );
-  const kernelActualRef = useRef(kernelActual);
-  kernelActualRef.current = kernelActual;
 
   useEffect(() => () => batch.dispose(), [batch]);
 
@@ -74,7 +62,7 @@ export function Links({
   }, [batch, size]);
 
   useFrame(() => {
-    batch.animate(showIslLinks, showGroundLinks, performance.now(), kernelActualRef.current);
+    batch.animate(showIslLinks, showGroundLinks, performance.now());
   });
 
   return <group ref={groupRef} />;

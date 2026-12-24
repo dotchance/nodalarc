@@ -45,6 +45,7 @@ type FunnelGate = Literal[
     "capacity",
     "handover_policy",
     "actuation_proof",
+    "both_ends_up",
 ]
 
 type GateState = Literal["pass", "fail", "not_evaluated", "not_applicable"]
@@ -55,8 +56,18 @@ type ActuationExplanationReason = Literal["actuation_diverged"]
 # A decision's reason: OME's visibility or allocation reason for the pair.
 type DecisionReasonCode = GroundVisibilityRejectReason | GroundUnscheduledReason
 # The reason a binding gate states: a decision reason, a failing actuation state,
-# or the composer's actuation divergence.
-type BindingReasonCode = DecisionReasonCode | FailingActuationState | ActuationExplanationReason
+# the composer's actuation divergence, or what one end of the link lacks.
+# Why a pair the kernel has is not connected: a router has its interface shut, the far end's
+# signal has not reached both ends yet, or a router's interface has not been reported.
+type LinkEndReason = Literal[
+    "station_interface_shut",
+    "satellite_interface_shut",
+    "signal_on_its_way",
+    "interface_not_reported",
+]
+type BindingReasonCode = (
+    DecisionReasonCode | FailingActuationState | ActuationExplanationReason | LinkEndReason
+)
 
 # The constraint that sets a station's effective minimum elevation.
 type EnvelopeBindingSource = Literal["field_of_regard", "min_elevation_mask"]

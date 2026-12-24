@@ -28,6 +28,8 @@ function link(overrides: Partial<LinkState> = {}): LinkState {
     traffic_load_pct: null,
     interface_a: "isl0",
     interface_b: "isl1",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
     link_rule_id: "leo-to-meo-relay-candidates",
     topology_mode: "nearest_start",
     endpoint_segments: ["leo", "meo"],
@@ -45,7 +47,6 @@ function snapshot(): StateSnapshot {
     session_id: "test",
     nodes: [],
     links: [],
-    kernel_actual_pairs: [],
     draining_directions: [],
     contact_losses: [],
     traced_paths: [],
@@ -125,6 +126,24 @@ describe("LinkDetail", () => {
 
     render(<LinkDetail link={link()} snapshot={snapshot()} />);
     expect(screen.getByText("Class").nextElementSibling?.textContent).toBe("Local");
+  });
+
+  it("says which router shut its interface and what each end hears", () => {
+    render(
+      <LinkDetail
+        link={link({
+          end_a: { interface_on: false, has_carrier: true },
+          end_b: { interface_on: true, has_carrier: false },
+        })}
+        snapshot={snapshot()}
+      />,
+    );
+    const value = (label: string) =>
+      screen.getByText(label, { selector: ".detail-label" }).nextElementSibling?.textContent;
+    expect(value("State")).toBe("SHUT");
+    expect(value("Why")).toBe("leo-sat-p00s00 has isl0 shut.");
+    expect(value("leo-sat-p00s00 isl0")).toBe("interface shut by its router");
+    expect(value("meo-sat-p00s00 isl1")).toBe("interface on, does not hear the far end");
   });
 
   it("states the sim time its range and latency describe", () => {

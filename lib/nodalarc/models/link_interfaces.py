@@ -36,3 +36,20 @@ class NodeLinkInterfaces(BaseModel):
     # The server whose Node Agent read the kernel.
     hostname: str
     interfaces: dict[str, LinkInterfaceState]
+
+
+class LinkEnd(BaseModel):
+    """One end of a link, as the kernel has it now. The end is up when both are true.
+
+    ``interface_on`` is whether the end's router has the interface on; None until the router's Node
+    Agent has reported it. ``has_carrier`` is whether NodalArc gives the interface carrier, which it
+    does while the end hears the far end; None while the link is not in the kernel."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    interface_on: bool | None = None
+    has_carrier: bool | None = None
+
+    @property
+    def up(self) -> bool:
+        return self.interface_on is True and self.has_carrier is True

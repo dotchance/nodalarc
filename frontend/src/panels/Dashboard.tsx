@@ -5,6 +5,7 @@
 // and live fault rows. Values are neutral; tone appears only where a fact is
 // healthy/degraded/faulted (color-slot law).
 
+import { linkStatus } from "../explain/linkStatus";
 import { useMemo } from "react";
 import { schedulerOpsLabel } from "../explain/reasons";
 import { isGroundLinkState } from "../networkIdentity";
@@ -22,7 +23,7 @@ export function Dashboard({ snapshot }: DashboardProps) {
     const gsCount = snapshot.nodes.filter((n) => n.node_type === "ground_station").length;
     const gsLinks = snapshot.links.filter((l) => isGroundLinkState(l)).length;
     const islLinks = snapshot.links.length - gsLinks;
-    const activeLinks = snapshot.links.filter((l) => l.state === "active").length;
+    const activeLinks = snapshot.links.filter((l) => linkStatus(l).connected).length;
 
     let simTimeStr = "";
     try {

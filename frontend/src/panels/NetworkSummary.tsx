@@ -3,6 +3,7 @@
 // Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
 /** Network summary — shown when nothing is selected. */
 
+import { linkStatus } from "../explain/linkStatus";
 import { instanceLabel } from "../routing/instances";
 import { formatDuration, translateLinkType } from "../translate";
 import type {
@@ -65,7 +66,7 @@ interface NetworkSummaryProps {
 export function NetworkSummary({ snapshot }: NetworkSummaryProps) {
   const sats = snapshot.nodes.filter((n) => n.node_type === "satellite");
   const gss = snapshot.nodes.filter((n) => n.node_type === "ground_station");
-  const activeLinks = snapshot.links.filter((l) => l.state === "active");
+  const activeLinks = snapshot.links.filter((l) => linkStatus(l).connected);
 
   // Link breakdown by the kind VS-API reports.
   const kindCounts = new Map<PublicLinkType, number>(LINK_KINDS.map((kind) => [kind, 0]));

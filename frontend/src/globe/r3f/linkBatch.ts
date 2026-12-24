@@ -29,14 +29,15 @@ import {
   FAIL_HOLD_MS,
   FAIL_FADE_MS,
 } from "../../config";
+import { linkStatus } from "../../explain/linkStatus";
 import { isGroundLinkState } from "../../networkIdentity";
 import { SEGMENTS_PER_ISL, writeBowedArc } from "./linkCurve";
 import type { LinkState } from "../../generated/vsApi";
 
 const MIN_ISL_SLOTS = 200;
 const MIN_GROUND_SLOTS = 100;
-/** Brightness factor for an OME-desired link the kernel has not proven (in-flight/desired). */
-const UNPROVEN_DIM = 0.35;
+/** Brightness factor for a scheduled link that does not connect its two nodes. */
+const NOT_CONNECTED_DIM = 0.35;
 
 const ISL_R = ((LINK_ISL_COLOR >> 16) & 0xff) / 255;
 const ISL_G = ((LINK_ISL_COLOR >> 8) & 0xff) / 255;
@@ -91,6 +92,8 @@ interface LinkEntry {
   nodeA: string;
   nodeB: string;
   isGround: boolean;
+  /** Both ends are up, as of the last snapshot. */
+  connected: boolean;
   failTime: number | null;
   upTime: number | null;
 }
@@ -199,6 +202,7 @@ export class LinkBatch {
       nodeA,
       nodeB,
       isGround: ground,
+      connected: false,
       failTime: null,
       upTime: null,
     };
@@ -250,6 +254,7 @@ export class LinkBatch {
       const key = linkKey(ls.node_a, ls.node_b);
       active.add(key);
       const entry = this.links.get(key) ?? this.addLinkEntry(ls);
+      entry.connected = linkStatus(ls).connected;
       if (entry.state !== "active" && ls.state === "active") {
         entry.upTime = now;
         entry.failTime = null;
@@ -267,16 +272,10 @@ export class LinkBatch {
 
   /** Per-frame: resolve endpoints, write positions/colors, upload in place.
    *
-   * `kernelActual` (when provided) is the Scheduler-verified kernel-PROVEN link key set: a
-   * proven link renders at full color, an OME-desired-but-not-proven link is DIMMED so a beam
-   * never reads connected while the decision card says in_flight/faulted (truth over
-   * availability). Null disables gating (every active link full color — legacy behavior). */
-  animate(
-    showIslLinks: boolean,
-    showGroundLinks: boolean,
-    now: number,
-    kernelActual: ReadonlySet<string> | null = null,
-  ): void {
+   * A link that connects its two nodes (`linkStatus`) renders at full color; any other
+   * scheduled link is DIMMED, so a beam never reads connected while the link's panel or the
+   * decision card says otherwise. */
+  animate(showIslLinks: boolean, showGroundLinks: boolean, now: number): void {
     const pos = this.positionBuffer;
     const col = this.colorBuffer;
     if (!this.initialized || !pos || !col || !this.geometry || !this.batch) return;
@@ -332,11 +331,7 @@ export class LinkBatch {
           entry.failTime = null;
         }
       } else if (entry.state === "active") {
-        // Kernel-actual gate: a proven link is full color, an OME-desired-but-not-proven
-        // link is dimmed (in-flight / desired, not connected).
-        const proven =
-          kernelActual === null || kernelActual.has(linkKey(entry.nodeA, entry.nodeB));
-        const k = proven ? 1 : UNPROVEN_DIM;
+        const k = entry.connected ? 1 : NOT_CONNECTED_DIM;
         if (entry.isGround) {
           writeColor(col, entry.bufferIndex, entry.segmentCount, GND_R * k, GND_G * k, GND_B * k);
         } else {

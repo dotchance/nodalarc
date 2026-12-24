@@ -179,7 +179,6 @@ export function builderSnapshotFromWorld(world: BuilderWorld): SceneSnapshot {
     constellation_name: `builder:${world.session.name}`,
     nodes,
     links: [],
-    kernel_actual_pairs: [],
     traced_paths: [],
     actuation_notices: [],
     playback_speed: 1,

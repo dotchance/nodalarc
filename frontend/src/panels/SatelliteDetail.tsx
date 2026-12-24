@@ -3,6 +3,8 @@
 // Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
 /** Satellite detail panel — role, area, adjacencies, position. */
 
+import { linkStatus } from "../explain/linkStatus";
+import { LinkStateBadge } from "./LinkStateBadge";
 import { useEffect, useState } from "react";
 import { linkEventLabel } from "../explain/linkEvents";
 import { Icon } from "../ui/icons/Icon";
@@ -216,7 +218,7 @@ export function SatelliteDetail({ node, snapshot, anchorGsId,
           {islLinks.map((l) => {
             const peer = l.node_a === node.node_id ? l.node_b : l.node_a;
             const localIface = l.node_a === node.node_id ? l.interface_a : l.interface_b;
-            const stateUp = l.state === "active";
+            const status = linkStatus(l);
             return (
               <div className="detail-row detail-row--clickable" key={`${l.node_a}:${l.node_b}`}>
                 <span
@@ -231,9 +233,7 @@ export function SatelliteDetail({ node, snapshot, anchorGsId,
                   onClick={() => selectLink(l.node_a, l.node_b)}
                   title="Select link"
                 >
-                  <span className={stateUp ? "link-state--up" : "link-state--down"}>
-                    {stateUp ? "UP" : "DOWN"}
-                  </span>
+                  <LinkStateBadge status={status} />
                   {" "}
                   <span
                     title={`Latency out of and into this node, as of ${formatTimeShort(l.range_sim_time)} sim time`}
@@ -241,7 +241,6 @@ export function SatelliteDetail({ node, snapshot, anchorGsId,
                     {formatLinkEndLatency(l, node.node_id)}
                   </span>{" "}
                   {translateLinkType(l.link_type)}
-                  {!stateUp && l.link_reason ? ` — ${linkEventLabel(l.link_reason)}` : ""}
                 </span>
               </div>
             );
@@ -269,6 +268,7 @@ export function SatelliteDetail({ node, snapshot, anchorGsId,
                   onClick={() => selectLink(l.node_a, l.node_b)}
                   title="Select link"
                 >
+                  <LinkStateBadge status={linkStatus(l)} />{" "}
                   <span
                     title={`Latency out of and into this node, as of ${formatTimeShort(l.range_sim_time)} sim time`}
                   >

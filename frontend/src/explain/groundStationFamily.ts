@@ -6,7 +6,8 @@
  * when NOTHING is selected, derived from the snapshot alone (active links + actuation notices),
  * with no per-GS decision fetch. This is the snapshot APPROXIMATION the spec's "Globe Default
  * State" calls for: faulted / degraded come from the Scheduler actuation notices; connected from
- * an active ground link; everything else shows as expected_no_link (slate).
+ * a ground link both of whose ends are up; a scheduled link that is not up says why; everything
+ * else shows as expected_no_link (slate).
  *
  * The PRECISE family — and the expected-no-link vs eligible-unselected distinction — comes from
  * the decision-explanation on SELECT (the node card / on-select overlay via deriveFamily), not
@@ -15,6 +16,7 @@
  * but unselected" without the decision. Pure; unit-tested.
  */
 import type { Family } from "./families";
+import { linkStatus } from "./linkStatus";
 import type { ActuationNotice, ActuationState, LinkState } from "../generated/vsApi";
 
 /** The family an actuation state implies; a clean state implies none, so the glyph
@@ -46,10 +48,12 @@ export function groundStationFamily(
     // A retained clean heartbeat is health metadata, not a visual state. Fall through to the
     // actual link snapshot so clean notices cannot manufacture an in-flight/degraded glyph.
   }
-  const connected = links.some(
-    (l) => l.state === "active" && (l.node_a === gsId || l.node_b === gsId),
-  );
-  return connected
-    ? { family: "connected", reason: null }
+  // One link that connects is enough. Without one, the first scheduled link says why not.
+  const own = links
+    .filter((l) => l.state === "active" && (l.node_a === gsId || l.node_b === gsId))
+    .map(linkStatus);
+  const best = own.find((status) => status.connected) ?? own[0];
+  return best
+    ? { family: best.family, reason: best.reason }
     : { family: "expected_no_link", reason: null };
 }

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { formatDuration, formatTime, translateLinkType } from "../translate";
 import { linkEventLabel } from "../explain/linkEvents";
+import { linkEndText, linkStatus } from "../explain/linkStatus";
 import { REST_URL, authHeaders } from "../config";
 import { apiErrorFromException, apiErrorMessage } from "../ui/apiError";
 import { instanceLabel, interfaceInstances } from "../routing/instances";
@@ -166,15 +167,34 @@ export function LinkDetail({ link, snapshot }: LinkDetailProps) {
     return false;
   });
 
+  const status = linkStatus(link);
+
   return (
     <div>
       <h2>Link: {link.node_a} ↔ {link.node_b}</h2>
       <div className="detail-row">
         <span className="detail-label">State</span>
-        <span className={`detail-value detail-value--${link.state === "active" ? "active" : "failed"}`}>
-          {link.state}
+        <span className={`detail-value detail-value--${status.connected ? "active" : "failed"}`}>
+          {status.label}
         </span>
       </div>
+      {status.reason !== null && (
+        <div className="detail-row">
+          <span className="detail-label">Why</span>
+          <span className="detail-value">{status.reason}</span>
+        </div>
+      )}
+      {[
+        { node: link.node_a, interfaceName: link.interface_a, end: link.end_a },
+        { node: link.node_b, interfaceName: link.interface_b, end: link.end_b },
+      ].map(({ node, interfaceName, end }) => (
+        <div className="detail-row" key={node}>
+          <span className="detail-label">
+            {node} {interfaceName}
+          </span>
+          <span className="detail-value">{linkEndText(end)}</span>
+        </div>
+      ))}
       <div className="detail-row">
         <span className="detail-label">Reason</span>
         <span className="detail-value">{linkEventLabel(link.link_reason)}</span>

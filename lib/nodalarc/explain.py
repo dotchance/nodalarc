@@ -35,6 +35,7 @@ from nodalarc.models.decision_explanation import (
     GateState,
     GsDecisionTimelineSample,
     LadderGate,
+    LinkEndReason,
     PendingActuation,
 )
 from nodalarc.models.link_decisions import (
@@ -44,6 +45,7 @@ from nodalarc.models.link_decisions import (
     GroundVisibilityRejectReason,
     UnscheduledPair,
 )
+from nodalarc.models.link_interfaces import LinkEnd
 from nodalarc.models.scheduler_ops import (
     ActuationState,
     is_failing_actuation,
@@ -51,6 +53,8 @@ from nodalarc.models.scheduler_ops import (
 )
 
 Pair = tuple[str, str]
+# The two ends of a link in the kernel, in the pair's order.
+LinkEnds = tuple[LinkEnd, LinkEnd]
 
 # The binding-reason code the composer synthesizes for an actuation_proof binding (not a raw
 # ActuationState): a clean roster but OME-desired-and-not-kernel-up is a divergence, not "clean".
@@ -102,6 +106,7 @@ _GATE_PRODUCER: dict[FunnelGate, ExplanationProducer] = {
     "capacity": "ome_allocator",
     "handover_policy": "ome_allocator",
     "actuation_proof": "scheduler",
+    "both_ends_up": "node_agent",
 }
 
 
@@ -263,11 +268,24 @@ def _effective_envelope(d: GroundVisibilityDecisionWire) -> EffectiveEnvelopeFac
     )
 
 
+def _missing_at_an_end(gs_id: str, pair: Pair, ends: LinkEnds) -> LinkEndReason | None:
+    """Why a pair the kernel has is not connected, or None when both its ends are up. A shut
+    interface is named first: it is also why the far end has no carrier."""
+    station, satellite = ends if pair[0] == gs_id else (ends[1], ends[0])
+    if station.interface_on is False:
+        return "station_interface_shut"
+    if satellite.interface_on is False:
+        return "satellite_interface_shut"
+    if None in (station.interface_on, satellite.interface_on):
+        return "interface_not_reported"
+    return None if station.up and satellite.up else "signal_on_its_way"
+
+
 def compose_gs_explanation(
     *,
     gs_id: str,
     snapshot: GroundLinkDecisionSnapshot,
-    active_pairs: frozenset[Pair],
+    links_in_kernel: Mapping[Pair, LinkEnds],
     actuation_state_by_gs: Mapping[str, ActuationState | str],
     pending_by_pair: Mapping[Pair, PendingActuation] | None = None,
     expected_latency_ms: float | None = None,
@@ -279,8 +297,11 @@ def compose_gs_explanation(
     Returns None if the snapshot covers no decision for this GS (the caller should
     404), or — when ``focal_pair`` is given — no decision for that exact pair. With
     ``focal_pair`` the facts describe that pair (``node_focus="pair"``, the Per-Pair
-    Inspector); without it the GS card auto-selects by precedence: connected >
-    scheduled-but-not-up > visible-but-withheld > closest-to-visible rejected.
+    Inspector); without it the GS card auto-selects by precedence: scheduled (one that is
+    not up before a connected one) > visible-but-withheld > closest-to-visible rejected.
+
+    ``links_in_kernel`` holds the two ends of every pair the Scheduler has proven in the
+    kernel. Such a pair is connected only while both its ends are up.
 
     ``pending_by_pair`` carries the Scheduler-owned divergence timing (origin +
     skew-free elapsed) for each desired-but-not-kernel-actual pair, so the client can
@@ -331,9 +352,13 @@ def compose_gs_explanation(
         # Surface the WORST scheduled pair: a diverged (not-yet-kernel-up) one over a
         # connected one, so a multi-terminal GS never hides a faulting pair behind a
         # connected first entry. (Roster dirty/blocked is GS-level, applies to all.)
-        focal = next(
-            (d for d in scheduled if _ordered_pair(d.pair) not in active_pairs), scheduled[0]
-        )
+        def _shortfall(d: GroundVisibilityDecisionWire) -> int:
+            ends = links_in_kernel.get(_ordered_pair(d.pair))
+            if ends is None:
+                return 0
+            return 1 if _missing_at_an_end(gs_id, _ordered_pair(d.pair), ends) else 2
+
+        focal = min(scheduled, key=_shortfall)
         category = "scheduled"
     elif withheld:
         focal = withheld[0]
@@ -357,14 +382,15 @@ def compose_gs_explanation(
         # an unactuated link would mask as connected — the divergence this UX exists to
         # reveal. (Per-pair recoverable actual-kernel state is a separate follow-on; the
         # roster already catches the dirty/blocked masking case.)
-        kernel_up = _ordered_pair(focal.pair) in active_pairs
+        ends = links_in_kernel.get(_ordered_pair(focal.pair))
+        kernel_up = ends is not None
         ome_desired = True
         viable_withheld = False
         if is_failing_actuation(actuation_state):
             binding_gate = "actuation_proof"
             binding_reason = actuation_state
             actuation_pass = False
-        elif not kernel_up:
+        elif ends is None:
             # OME desires it and the roster is not failing, but the kernel does not have
             # it: a real divergence. NOT binding_reason="clean" — that renders "the link
             # is proven", backwards for a red state. Emit an explicit divergence code; the
@@ -373,11 +399,13 @@ def compose_gs_explanation(
             binding_reason = _ACTUATION_DIVERGED
             actuation_pass = False
         else:
-            # kernel_up and roster not failing. Connected when the roster is clean; when
+            # In the kernel and roster not failing. Not connected while one end lacks something
+            # of its own (its router's interface, the far end's signal). Otherwise connected
+            # when the roster is clean; when
             # the roster is unknown the client renders "unknown" (proven up but health
             # unconfirmed), never silently clean — driven by actuation.state, not a gate.
-            binding_gate = None
-            binding_reason = None
+            binding_reason = _missing_at_an_end(gs_id, _ordered_pair(focal.pair), ends)
+            binding_gate = "both_ends_up" if binding_reason is not None else None
             actuation_pass = True
     elif category == "withheld":
         # Connectivity was available but policy/capacity withheld it (the message to surface).
@@ -386,7 +414,7 @@ def compose_gs_explanation(
         binding_reason = u.unscheduled_reason
         viable_withheld = True
         ome_desired = False
-        kernel_up = _ordered_pair(focal.pair) in active_pairs
+        kernel_up = _ordered_pair(focal.pair) in links_in_kernel
         actuation_pass = None
     else:
         # Physically rejected (not visible) — the closest-to-connecting near-miss.

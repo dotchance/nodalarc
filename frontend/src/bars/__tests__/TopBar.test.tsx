@@ -30,7 +30,6 @@ function snapshotWithActuationNotice(): StateSnapshot {
     playback_speed: 1,
     stale: false,
     history_recording: null,
-    kernel_actual_pairs: [],
     draining_directions: [],
     contact_losses: [],
     playback_achieved: null,

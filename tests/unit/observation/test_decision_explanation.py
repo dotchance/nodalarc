@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
 from nodalarc.explain import compose_gs_explanation
 from nodalarc.models.decision_explanation import PendingActuation
 from nodalarc.models.link_decisions import (
@@ -15,6 +16,7 @@ from nodalarc.models.link_decisions import (
     GroundVisibilityDecisionWire,
     UnscheduledPair,
 )
+from nodalarc.models.link_interfaces import LinkEnd
 
 GS = "gs-denver"
 
@@ -94,6 +96,12 @@ def _snapshot(
     )
 
 
+UP = LinkEnd(interface_on=True, has_carrier=True)
+BOTH_UP = (UP, UP)
+DEAF = LinkEnd(interface_on=True, has_carrier=False)
+SHUT = LinkEnd(interface_on=False, has_carrier=True)
+
+
 def _gate(facts, name):
     return next(g for g in facts.ladder if g.gate == name)
 
@@ -109,7 +117,7 @@ def test_connected_pair_passes_every_gate():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset({(GS, "sat-P00S03")}),
+        links_in_kernel={(GS, "sat-P00S03"): BOTH_UP},
         actuation_state_by_gs={GS: "clean"},
     )
     assert facts is not None
@@ -120,6 +128,66 @@ def test_connected_pair_passes_every_gate():
     assert facts.actuation.diverged is False
     assert _gate(facts, "elevation_mask").state == "pass"
     assert _gate(facts, "actuation_proof").state == "pass"
+
+
+@pytest.mark.parametrize(
+    ("station", "satellite", "reason"),
+    [
+        (SHUT, DEAF, "station_interface_shut"),
+        (DEAF, SHUT, "satellite_interface_shut"),
+        (UP, DEAF, "signal_on_its_way"),
+        (LinkEnd(has_carrier=True), UP, "interface_not_reported"),
+    ],
+)
+def test_a_pair_in_the_kernel_is_connected_only_while_both_its_ends_are_up(
+    station, satellite, reason
+):
+    snap = _snapshot(
+        [
+            _decision(
+                "sat-P00S03", visible=True, range_km=960.0, elevation_deg=31.6, reject_reason="ok"
+            )
+        ]
+    )
+    # The pair in its canonical order, whichever of the two names sorts first.
+    for gs_id, sat in ((GS, "sat-P00S03"),):
+        pair = tuple(sorted((gs_id, sat)))
+        ends = (station, satellite) if pair[0] == gs_id else (satellite, station)
+        facts = compose_gs_explanation(
+            gs_id=gs_id,
+            snapshot=snap,
+            links_in_kernel={pair: ends},
+            actuation_state_by_gs={GS: "clean"},
+        )
+        assert (facts.binding_gate, facts.binding_reason_code) == ("both_ends_up", reason)
+        assert facts.actuation.kernel_up and not facts.actuation.diverged
+        assert _gate(facts, "actuation_proof").state == "pass"
+        row = _gate(facts, "both_ends_up")
+        assert (row.state, row.producer, row.is_binding) == ("fail", "node_agent", True)
+
+
+def test_the_station_card_shows_the_scheduled_pair_that_is_furthest_from_connected():
+    pairs = ("sat-up", "sat-shut", "sat-down")
+    snap = _snapshot(
+        [
+            _decision(sat, visible=True, range_km=900.0, elevation_deg=40.0, reject_reason="ok")
+            for sat in pairs
+        ]
+    )
+    up, shut, down = (tuple(sorted((GS, sat))) for sat in pairs)
+    kernel = {up: BOTH_UP, shut: (DEAF, SHUT) if shut[0] == GS else (SHUT, DEAF)}
+
+    def shown(links_in_kernel):
+        return compose_gs_explanation(
+            gs_id=GS,
+            snapshot=snap,
+            links_in_kernel=links_in_kernel,
+            actuation_state_by_gs={GS: "clean"},
+        )
+
+    assert shown(kernel).pair == down
+    in_kernel = shown({**kernel, down: BOTH_UP})
+    assert (in_kernel.pair, in_kernel.binding_reason_code) == (shut, "satellite_interface_shut")
 
 
 def test_denver_gap_is_expected_no_link_with_for_derived_floor():
@@ -144,7 +212,7 @@ def test_denver_gap_is_expected_no_link_with_for_derived_floor():
         ]
     )
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
     )
     assert facts is not None
     # Closest-to-visible rejected candidate leads (highest elevation).
@@ -201,7 +269,7 @@ def test_viable_but_withheld_dominates_and_is_flagged():
         ],
     )
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={GS: "clean"}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={GS: "clean"}
     )
     assert facts is not None
     assert facts.best_candidate.viable_withheld is True
@@ -224,7 +292,7 @@ def test_scheduled_but_not_up_is_divergence_with_actuation_state():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset(),  # OME desired it, kernel does NOT have it
+        links_in_kernel={},  # OME desired it, kernel does NOT have it
         actuation_state_by_gs={GS: "kernel_dirty"},
     )
     assert facts is not None
@@ -246,7 +314,7 @@ def test_no_decision_for_gs_returns_none():
     )
     assert (
         compose_gs_explanation(
-            gs_id="gs-tokyo", snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+            gs_id="gs-tokyo", snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
         )
         is None
     )
@@ -266,7 +334,7 @@ def test_dirty_roster_overrides_snapshot_up():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset({(GS, "sat-P00S03")}),  # OME snapshot: up
+        links_in_kernel={(GS, "sat-P00S03"): BOTH_UP},  # OME snapshot: up
         actuation_state_by_gs={GS: "kernel_dirty"},  # Scheduler roster: dirty
     )
     assert facts is not None
@@ -291,7 +359,7 @@ def test_divergence_carries_elapsed_and_contract_bounds():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset(),  # OME desires it, kernel does NOT have it -> diverged
+        links_in_kernel={},  # OME desires it, kernel does NOT have it -> diverged
         actuation_state_by_gs={GS: "clean"},
         # VS-API supplies the Scheduler-owned origin + skew-free elapsed; the composer
         # copies them through and never reads a clock.
@@ -318,7 +386,7 @@ def test_connected_pair_has_no_divergence_timing_but_keeps_bounds():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset({pair}),  # kernel HAS it -> connected, not diverged
+        links_in_kernel={pair: BOTH_UP},  # kernel HAS it -> connected, not diverged
         actuation_state_by_gs={GS: "clean"},
         pending_by_pair={
             pair: PendingActuation(
@@ -348,7 +416,7 @@ def test_clean_divergence_uses_a_divergence_reason_not_clean():
         ]
     )
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={GS: "clean"}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={GS: "clean"}
     )
     assert facts.binding_gate == "actuation_proof"
     assert facts.actuation.state == "clean"
@@ -373,7 +441,7 @@ def test_gs_card_surfaces_a_diverged_scheduled_pair_over_a_connected_one():
     facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset({tuple(sorted((GS, "sat-up")))}),
+        links_in_kernel={tuple(sorted((GS, "sat-up"))): BOTH_UP},
         actuation_state_by_gs={GS: "clean"},
     )
     assert facts.pair == tuple(sorted((GS, "sat-down")))
@@ -416,7 +484,7 @@ def test_pair_inspector_composes_the_requested_pair_not_the_auto_focal():
         ],
     )
     gs_facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
     )
     assert gs_facts.node_focus == "gs"
     assert gs_facts.pair == tuple(sorted((GS, "sat-vis")))
@@ -425,7 +493,7 @@ def test_pair_inspector_composes_the_requested_pair_not_the_auto_focal():
     pair_facts = compose_gs_explanation(
         gs_id=GS,
         snapshot=snap,
-        active_pairs=frozenset(),
+        links_in_kernel={},
         actuation_state_by_gs={},
         focal_pair=tuple(sorted((GS, "sat-rej"))),
     )
@@ -447,7 +515,7 @@ def test_pair_inspector_returns_none_for_a_pair_absent_from_the_snapshot():
         compose_gs_explanation(
             gs_id=GS,
             snapshot=snap,
-            active_pairs=frozenset(),
+            links_in_kernel={},
             actuation_state_by_gs={},
             focal_pair=tuple(sorted((GS, "sat-absent"))),
         )
@@ -472,7 +540,7 @@ def test_envelope_binding_endpoint_targets_the_satellite_terminal():
         ]
     )
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
     )
     env = facts.envelope
     assert env.binding_endpoint == "satellite"
@@ -498,7 +566,7 @@ def test_satellite_field_of_regard_margin_uses_satellite_off_nadir_angle():
     )
 
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
     )
 
     row = _gate(facts, "field_of_regard")
@@ -532,7 +600,7 @@ def test_closest_rejected_ranks_by_funnel_depth_not_raw_elevation():
         ]
     )
     facts = compose_gs_explanation(
-        gs_id=GS, snapshot=snap, active_pairs=frozenset(), actuation_state_by_gs={}
+        gs_id=GS, snapshot=snap, links_in_kernel={}, actuation_state_by_gs={}
     )
     assert facts is not None
     assert facts.pair == (GS, "sat-lo")
@@ -559,7 +627,7 @@ def test_a_tracking_rejection_shows_the_limit_of_the_end_that_exceeded_it():
         facts = compose_gs_explanation(
             gs_id=GS,
             snapshot=_snapshot([decision]),
-            active_pairs=frozenset(),
+            links_in_kernel={},
             actuation_state_by_gs={},
         )
         assert facts is not None

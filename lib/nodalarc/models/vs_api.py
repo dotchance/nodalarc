@@ -27,6 +27,7 @@ from nodalarc.models.events import (
     TimeRegime,
 )
 from nodalarc.models.link_events import LinkEndLoss
+from nodalarc.models.link_interfaces import LinkEnd
 from nodalarc.models.link_rules import TopologyMode
 from nodalarc.models.link_state import SchedulingState
 from nodalarc.models.resolved_session import NodeKind, NodeRole
@@ -170,7 +171,12 @@ class ContactLoss(BaseModel):
 
 
 class LinkState(BaseModel):
-    """State of a single link between two nodes."""
+    """State of a single link between two nodes.
+
+    A listed link is one OME schedules. It connects its two nodes only while both its ends are up
+    (``end_a``, ``end_b``): the link can still be on its way into the kernel, a router can have its
+    interface shut, and on a long link the far end's signal can still be on its way.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -201,6 +207,8 @@ class LinkState(BaseModel):
     traffic_load_pct: float | None  # None = no probe data (distinct from 0)
     interface_a: str = ""
     interface_b: str = ""
+    end_a: LinkEnd = LinkEnd()
+    end_b: LinkEnd = LinkEnd()
     link_rule_id: str | None = None
     topology_mode: TopologyMode | None = None
     endpoint_segments: tuple[str, str] | None = None
@@ -501,13 +509,6 @@ class StateSnapshot(BaseModel):
     session_id: str
     nodes: list[NodeState]
     links: list[LinkState]
-    # Scheduler-verified kernel-actual pairs (ordered [a, b]) recovered from the retained
-    # ActualLinkSnapshot — the kernel-PROVEN link set, distinct from `links` (OME's
-    # admin/carrier model). The globe renders a proven link as a solid beam and an
-    # OME-desired-but-not-proven link dimmed, so a beam never reads connected while the
-    # decision card says in_flight/faulted. Empty until the first ActualLinkSnapshot lands
-    # (honest: nothing proven), never a masked connected.
-    kernel_actual_pairs: list[tuple[str, str]] = Field(default_factory=list)
     # Directions of long-delay links still delivering after their contact ended.
     draining_directions: list[DrainingDirection] = Field(default_factory=list)
     # The most recent ended contacts that reported losses, newest last.

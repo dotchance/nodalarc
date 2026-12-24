@@ -50,7 +50,6 @@ function snapshot(): StateSnapshot {
       node("ground-gs-denver", "ground", ["earth", "ground"]),
     ],
     links: [],
-    kernel_actual_pairs: [],
     draining_directions: [],
     contact_losses: [],
     traced_paths: [],

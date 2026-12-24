@@ -844,7 +844,8 @@ def _build_snapshot(*, ops_after: int = 0) -> StateSnapshot | None:
             return None
         sim_time = datetime.fromisoformat(ctx.sim_time)
         now = datetime.now(UTC)
-        links = list(ctx.links.values())
+        in_kernel = ctx.links_in_kernel()
+        links = [ctx.with_ends(link, in_kernel) for link in ctx.links.values()]
 
         _isl_counts: dict[str, int] = {}
         _gnd_counts: dict[str, int] = {}
@@ -887,7 +888,6 @@ def _build_snapshot(*, ops_after: int = 0) -> StateSnapshot | None:
             session_id=ctx.session_id,
             nodes=nodes,
             links=links,
-            kernel_actual_pairs=sorted(ctx.actual_kernel_pairs()),
             draining_directions=ctx.draining_directions(),
             contact_losses=list(ctx.contact_losses),
             traced_paths=_traced,
@@ -2712,7 +2712,7 @@ def get_decision_explanation(query: Annotated[DecisionExplanationQuery, Query()]
     ctx = _require_active_context()
     with ctx.state_lock:
         snapshot = ctx.latest_ground_link_decision_snapshot
-        active_pairs = ctx.actual_kernel_pairs()
+        links_in_kernel = ctx.links_in_kernel()
         pending_by_pair = ctx.pending_actuation(datetime.now(UTC))
         expected_latency_ms = ctx.actuation_expected_latency_ms
         fault_after_ms = ctx.actuation_fault_after_ms
@@ -2732,7 +2732,7 @@ def get_decision_explanation(query: Annotated[DecisionExplanationQuery, Query()]
     facts = compose_gs_explanation(
         gs_id=gs,
         snapshot=snapshot,
-        active_pairs=active_pairs,
+        links_in_kernel=links_in_kernel,
         actuation_state_by_gs=actuation_by_gs,
         pending_by_pair=pending_by_pair,
         expected_latency_ms=expected_latency_ms,

@@ -442,8 +442,7 @@ export function Labels({
   selectedNodeIdRef.current = selectedNodeId;
 
   // The label divs this component owns, keyed by node_id. Mutated in useFrame as nodes appear
-  // / disappear, so read nodes through a ref to keep the useFrame closure stable (mirrors
-  // Links.tsx kernelActualRef). One map per node type — they fade independently.
+  // / disappear, so read nodes through a ref to keep the useFrame closure stable. One map per node type — they fade independently.
   const satLabels = useRef(new Map<string, HTMLDivElement>());
   const gsLabels = useRef(new Map<string, HTMLDivElement>());
   const bodyChips = useRef(new Map<string, HTMLDivElement>());

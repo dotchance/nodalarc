@@ -22,6 +22,8 @@ function link(a: string, b: string): LinkState {
     traffic_load_pct: null,
     interface_a: "",
     interface_b: "",
+    end_a: { interface_on: true, has_carrier: true },
+    end_b: { interface_on: true, has_carrier: true },
   } as LinkState;
 }
 
@@ -59,6 +61,19 @@ describe("groundStationFamily (default-state snapshot approximation)", () => {
     expect(groundStationFamily("gs-1", [link("sat-2", "gs-1")], []).family).toBe("connected");
   });
 
+
+  it("says why when the station's only scheduled link does not connect", () => {
+    const shut = {
+      ...link("gs-1", "sat-1"),
+      interface_a: "term0",
+      end_a: { interface_on: false, has_carrier: true },
+      end_b: { interface_on: true, has_carrier: false },
+    };
+    const r = groundStationFamily("gs-1", [shut], []);
+    expect(r).toEqual({ family: "expected_no_link", reason: "gs-1 has term0 shut." });
+    // A second link that connects is enough.
+    expect(groundStationFamily("gs-1", [shut, link("gs-1", "sat-2")], []).family).toBe("connected");
+  });
 
   it("is expected_no_link when there is no link and no notice — never eligible_unselected from the snapshot", () => {
     const r = groundStationFamily("gs-1", [link("sat-1", "sat-2")], []);

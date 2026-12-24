@@ -77,6 +77,29 @@ def _commanded(pairs) -> list:
     ]
 
 
+def _public_link(node_a: str, node_b: str, *, interface_a: str, interface_b: str):
+    from nodalarc.models.vs_api import LinkState
+
+    return LinkState(
+        node_a=node_a,
+        node_b=node_b,
+        state="active",
+        link_type="ground",
+        link_reason="",
+        latency_a_to_b_ms=2.0,
+        latency_b_to_a_ms=2.0,
+        transmit_mbps_a=100.0,
+        receive_mbps_a=100.0,
+        transmit_mbps_b=100.0,
+        receive_mbps_b=100.0,
+        range_km=600.0,
+        range_sim_time=datetime(2026, 1, 1, tzinfo=UTC),
+        traffic_load_pct=None,
+        interface_a=interface_a,
+        interface_b=interface_b,
+    )
+
+
 def _ops_event_dict(code: str) -> dict:
     """An ops event as a service publishes it."""
     return {
@@ -2237,11 +2260,11 @@ class TestKernelActualRecovery:
             pairs=[("gs-den", "sat-03")],
             emitted_at=self._EMITTED_AT,
         )
-        assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-03")})
+        assert set(ctx.links_in_kernel()) == {("gs-den", "sat-03")}
 
     def test_pairs_canonically_ordered_to_match_composer(self):
-        # The composer checks _ordered_pair(focal.pair) in active_pairs; the recovered
-        # set must be ordered the same way regardless of wire order.
+        # The composer looks _ordered_pair(focal.pair) up in links_in_kernel; the recovered
+        # links must be ordered the same way regardless of wire order.
         ctx = SessionContext.__new__(SessionContext)
         ctx._init_state_only()
         self._deliver(
@@ -2250,7 +2273,73 @@ class TestKernelActualRecovery:
             pairs=[("sat-03", "gs-den")],
             emitted_at=self._EMITTED_AT,
         )
-        assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-03")})
+        assert set(ctx.links_in_kernel()) == {("gs-den", "sat-03")}
+
+    def test_each_end_of_a_link_is_its_routers_interface_and_its_own_carrier(self):
+        """The satellite's router shut gnd0, so the station lost carrier. The Scheduler lists the
+        link satellite first, OME's row names the station first: every fact stays with its node."""
+        import asyncio
+
+        from nodalarc.models.link_interfaces import (
+            LinkEnd,
+            LinkInterfaceState,
+            NodeLinkInterfaces,
+        )
+        from nodalarc.models.scheduler_ops import ActualLinkSnapshot, CommandedLink
+
+        ctx = SessionContext.__new__(SessionContext)
+        ctx._init_state_only()
+        record = _Message()
+        record.data = (
+            ActualLinkSnapshot(
+                session_id="run",
+                wiring_generation="gen-1",
+                scheduler_instance_id="sched-1",
+                writer_epoch=1,
+                hostname="host",
+                active_links=[
+                    CommandedLink(
+                        pair=["sat-03", "gs-den"],
+                        interfaces=["gnd0", "term0"],
+                        netem_ms=[2.0, 2.0],
+                        carrier=[True, False],
+                    )
+                ],
+                wired_sandboxes={},
+                emitted_at=self._EMITTED_AT,
+            )
+            .model_dump_json()
+            .encode()
+        )
+        asyncio.run(ctx._on_actual_links(record))
+        for node_id, interface, on in (("sat-03", "gnd0", False), ("gs-den", "term0", True)):
+            state = _Message()
+            state.data = (
+                NodeLinkInterfaces(
+                    session_id="run",
+                    wiring_generation="gen-1",
+                    node_id=node_id,
+                    hostname="host",
+                    interfaces={interface: LinkInterfaceState(admin_up=on, since=self._EMITTED_AT)},
+                )
+                .model_dump_json()
+                .encode()
+            )
+            asyncio.run(ctx._on_link_interfaces(state))
+
+        station = LinkEnd(interface_on=True, has_carrier=False)
+        satellite = LinkEnd(interface_on=False, has_carrier=True)
+        assert ctx.links_in_kernel() == {("gs-den", "sat-03"): (station, satellite)}
+
+        def shown(interface_b: str):
+            link = _public_link("gs-den", "sat-03", interface_a="term0", interface_b=interface_b)
+            ended = ctx.with_ends(link, ctx.links_in_kernel())
+            return ended.end_a, ended.end_b
+
+        assert shown("gnd0") == (station, satellite)
+        # OME has moved the link to another terminal of the satellite. The kernel still has the
+        # old one, so nothing is claimed of the new one, and the station is not up on it either.
+        assert shown("gnd1") == (LinkEnd(interface_on=True), LinkEnd())
 
     def test_restart_supersedes_dead_predecessor_same_generation(self):
         # A restart yields a new instance_id with the SAME wiring generation and a higher
@@ -2274,7 +2363,7 @@ class TestKernelActualRecovery:
                     writer_epoch=epoch,
                 )
             assert "sched-old" not in ctx.actual_links_by_instance, order
-            assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-09")}), order
+            assert set(ctx.links_in_kernel()) == {("gs-den", "sat-09")}, order
 
     def test_a_session_wired_again_shows_no_link_of_its_replaced_wiring(self):
         """A new wiring generation took every link of the old one out of the kernel. The replaced
@@ -2296,7 +2385,7 @@ class TestKernelActualRecovery:
                     generation=generation,
                     writer_epoch=epoch,
                 )
-            assert ctx.actual_kernel_pairs() == frozenset({("gs-den", "sat-09")}), order
+            assert set(ctx.links_in_kernel()) == {("gs-den", "sat-09")}, order
 
     def _ctx_with_snapshot_and_clean_roster(self):
 
@@ -2340,7 +2429,7 @@ class TestKernelActualRecovery:
         import vs_api.main as m
 
         ctx = self._ctx_with_snapshot_and_clean_roster()
-        assert ctx.actual_kernel_pairs() == frozenset()
+        assert ctx.links_in_kernel() == {}
         monkeypatch.setattr(m, "_active_context", ctx)
 
         r = TestClient(m.app).get("/api/v1/decision-explanation", params={"gs": "gs-den"})
@@ -2355,8 +2444,12 @@ class TestKernelActualRecovery:
         # Same snapshot and clean roster as above; the ONLY change is recovering the
         # kernel-actual set containing the pair. The verdict flips to connected, proving
         # the endpoint's kernel_up is driven by recovered _actual_links — a revert to
-        # ctx.links (empty here) would leave this diverged and fail the test.
+        # ctx.links (empty here) would leave this diverged and fail the test. Until the two
+        # routers' interfaces are reported, a link in the kernel is not called connected.
+        import asyncio
+
         import vs_api.main as m
+        from nodalarc.models.link_interfaces import LinkInterfaceState, NodeLinkInterfaces
 
         ctx = self._ctx_with_snapshot_and_clean_roster()
         self._deliver(
@@ -2367,7 +2460,27 @@ class TestKernelActualRecovery:
         )
         monkeypatch.setattr(m, "_active_context", ctx)
 
-        r = TestClient(m.app).get("/api/v1/decision-explanation", params={"gs": "gs-den"})
+        client = TestClient(m.app)
+        before = client.get("/api/v1/decision-explanation", params={"gs": "gs-den"}).json()
+        assert before["binding_reason_code"] == "interface_not_reported"
+
+        for node_id, interface in (("gs-den", "term0"), ("sat-a", "gnd0")):
+            state = _Message()
+            state.data = (
+                NodeLinkInterfaces(
+                    session_id="run",
+                    wiring_generation="gen-1",
+                    node_id=node_id,
+                    hostname="host",
+                    interfaces={
+                        interface: LinkInterfaceState(admin_up=True, since=self._EMITTED_AT)
+                    },
+                )
+                .model_dump_json()
+                .encode()
+            )
+            asyncio.run(ctx._on_link_interfaces(state))
+        r = client.get("/api/v1/decision-explanation", params={"gs": "gs-den"})
         assert r.status_code == 200
         body = r.json()
         assert body["pair"] == ["gs-den", "sat-a"]
@@ -2416,7 +2529,7 @@ class TestKernelActualRecovery:
             emitted = since + timedelta(milliseconds=1000)  # 1000 ms pending at emit
             ctx.actual_links_by_instance["sched-1"] = {
                 "generation": "gen-1",
-                "pairs": frozenset(),
+                "ends": {},
                 "pending": {pair: since},
                 "emitted_at": emitted,
                 "received_at": received,
@@ -3474,7 +3587,7 @@ class TestLongDelayContacts:
         assert (direction.receiver_node_id, direction.receiver_interface) == ("mars-relay", "isl0")
         assert direction.last_arrival_at == mars_last
         # A draining contact carries no new traffic: it is not kernel-actual.
-        assert ctx.actual_kernel_pairs() == frozenset()
+        assert ctx.links_in_kernel() == {}
 
     def test_a_contact_that_ended_with_losses_is_listed_with_each_ends_cause(self):
         import asyncio

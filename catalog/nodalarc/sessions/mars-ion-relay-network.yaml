@@ -79,16 +79,6 @@ link_rules:
       - role: crosslink
       - medium: rf
       - mount: relay_x
-addressing:
-  loopbacks:
-  - id: node_loopbacks
-    applies_to:
-      any:
-      - segment: mars_relays
-      - segment: mars_bases
-    ipv4_pool: 10.255.0.0/16
-    prefix_length: 32
-    allocation: by_node_order
 routing:
   domains:
   - id: mars_domain

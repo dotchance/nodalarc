@@ -43,6 +43,7 @@ import type {
   BuilderVisualObjectControlEdit,
   BuilderVisualObjectEditResult,
   BuilderVisualRoutingBoundariesWidget,
+  BuilderVisualBoundaryAnnouncement,
   BuilderVisualRoutingBoundary,
   BuilderVisualRoutingDomain,
   BuilderVisualRoutingDomainWidget,
@@ -342,30 +343,41 @@ function BoundaryEditor({
   });
   const domainOptions = routingDomains.map((domain) => ({ value: domain.id, label: domain.id }));
   const overRuleId = boundary.over_rule_id || null;
-  // The card value's default for an omitted export_node_loopbacks is true.
-  const exportLoopbacks = boundary.export_node_loopbacks !== false;
   return (
     <div className="builder-inspector-stack" data-testid="builder-boundary-editor">
       <SelectField
         stack
-        label="over link rule — fixed links only (access rules schedule)"
+        label="where the domains meet"
         ariaLabel="Boundary link rule"
-        value={overRuleId}
-        onChange={(over_rule_id) => onUpdate({ over_rule_id })}
-        options={withNamedValue(ruleOptions, overRuleId)}
+        value={boundary.over_rule_id ?? ""}
+        onChange={(over_rule_id) =>
+          onUpdate({
+            over_rule_id,
+            // A link rule and the way to cross it are stated together.
+            adapter: over_rule_id === "" ? null : (boundary.adapter ?? "static_ip"),
+          })
+        }
+        options={[
+          { value: "", label: "at every router in both domains" },
+          ...withNamedValue(ruleOptions, overRuleId).map((option) => ({
+            ...option,
+            label: `over ${option.label}`,
+          })),
+        ]}
       />
-      <SelectField
-        label="adapter"
-        ariaLabel="Boundary adapter"
-        value={boundary.adapter ?? null}
-        onChange={(value) => onUpdate({ adapter: value as RoutingBoundaryAdapter })}
-        options={authoring.boundary_adapters.map((choice) => ({
-          value: choice.id,
-          label:
-            choice.label + (choice.runtime_supported ? "" : " — runtime-gated"),
-          title: choice.support_note ?? undefined,
-        }))}
-      />
+      {overRuleId !== null && (
+        <SelectField
+          label="adapter"
+          ariaLabel="Boundary adapter"
+          value={boundary.adapter ?? null}
+          onChange={(value) => onUpdate({ adapter: value as RoutingBoundaryAdapter })}
+          options={authoring.boundary_adapters.map((choice) => ({
+            value: choice.id,
+            label: choice.label + (choice.runtime_supported ? "" : " — runtime-gated"),
+            title: choice.support_note ?? undefined,
+          }))}
+        />
+      )}
       {(["from_domain_id", "to_domain_id"] as const).map((side) => {
         const named = boundary[side] || null;
         return (
@@ -379,15 +391,26 @@ function BoundaryEditor({
           />
         );
       })}
-      <CheckboxField
-        label="export loopbacks"
-        checked={exportLoopbacks}
-        onChange={(export_node_loopbacks) => onUpdate({ export_node_loopbacks })}
-      />
-      <div className="builder-site-derived">
-        exchanges each domain's originated prefixes both ways, installed via
-        the peer's loopback
-      </div>
+      {(
+        [
+          ["from_announces", boundary.from_domain_id, "From domain announces"],
+          ["to_announces", boundary.to_domain_id, "To domain announces"],
+        ] as const
+      ).map(([side, domainId, ariaLabel]) => (
+        <SelectField
+          key={side}
+          label={`${domainId || "—"} announces`}
+          ariaLabel={ariaLabel}
+          value={boundary[side] ?? "block"}
+          onChange={(value) =>
+            onUpdate({ [side]: value as BuilderVisualBoundaryAnnouncement })
+          }
+          options={[
+            { value: "block", label: "its address block, as one route" },
+            { value: "default", label: "a default route" },
+          ]}
+        />
+      ))}
     </div>
   );
 }
@@ -497,7 +520,7 @@ function BoundaryItems({
           <EditorCard
             key={index}
             title={`Boundary ${index + 1}`}
-            summary={overRuleId === null ? undefined : `over ${overRuleId}`}
+            summary={overRuleId === null ? "at routers in both domains" : `over ${overRuleId}`}
             open
           >
             {card !== null ? (

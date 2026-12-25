@@ -43,3 +43,15 @@ interface {{ segment.name }}
 {% endfor %}
 exit
 {% endfor %}
+
+{# What the router may bring into each routing instance from outside it. The
+   instances below name these filters, so the filters come first. #}
+{% for filter in route_filters %}
+{% set word = "ip" if filter.family == "ipv4" else "ipv6" %}
+{% for prefix in filter.prefixes %}
+{{ word }} prefix-list {{ filter.name }} permit {{ prefix }}
+{% endfor %}
+route-map {{ filter.name }} permit 10
+ match {{ word }} address prefix-list {{ filter.name }}
+exit
+{% endfor %}

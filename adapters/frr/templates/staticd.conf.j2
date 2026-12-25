@@ -22,10 +22,11 @@ ipv6 route {{ link.peer_loopback_ipv6 }}/128 {{ link.name }}
 {% endif %}
 {% endfor %}
 
-{# Routing-boundary exports (adapter: static_ip): materialized intent from
-   routing.boundaries[].export; next hop recurses over the peer-loopback
-   route above. #}
-{% for route in boundary_static_routes %}
+{# What the router holds for the session's routing boundaries: a route toward
+   a boundary peer by the peer's loopback, which the route above reaches; a
+   default through an address of another domain's block, which holds only while
+   the block does; and a discard for a block the router announces. #}
+{% for route in held_routes %}
 {% if route.family == "ipv6" %}
 ipv6 route {{ route.prefix }} {{ route.via }}
 {% else %}

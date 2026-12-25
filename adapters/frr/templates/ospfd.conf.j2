@@ -8,9 +8,9 @@
    to it, each in its resolved area. #}
 {% for domain in domains if domain.protocol == "ospf" %}
 router ospf
-{% if "ipv4" in domain.redistribute_static %}
- redistribute static
-{% endif %}
+{% for route in domain.redistribute if route.family == "ipv4" %}
+ redistribute {{ route.protocol }} route-map {{ route.filter }}
+{% endfor %}
  ospf router-id {{ ipv4_loopback }}
 {# Traffic engineering and segment routing both flood opaque LSAs, which
    ospfd originates only with the opaque capability enabled. #}
@@ -29,6 +29,8 @@ router ospf
  timers throttle spf {{ domain.ospf_spf_delay }} {{ domain.ospf_spf_initial_hold }} {{ domain.ospf_spf_max_hold }}
 {% if "ipv4" in default_route_families %}
  default-information originate always metric {{ domain.default_route_metric }}
+{% elif "ipv4" in domain.passed_default_families %}
+ default-information originate metric {{ domain.default_route_metric }}
 {% endif %}
 exit
 

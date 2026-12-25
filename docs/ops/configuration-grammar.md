@@ -1903,9 +1903,10 @@ free addresses. An omitted or null `allocation` is interpreted as
 
 No catalog object authors addresses. Ethernet segment subnets (site segments
 and node-carried buses alike), member addresses on those segments, and
-loopbacks are resolver-allocated, deterministically. A router without an
-explicit IPv4 loopback assignment receives a deterministic resolver-owned
-IPv4 loopback. An IPv6 loopback exists only where an assignment with an
+loopbacks are resolver-allocated, deterministically. Each body has one address
+block per family, and everything on the body or in orbit around it takes its
+addresses from that block. A router without an explicit IPv4 loopback
+assignment receives an IPv4 loopback from its body's block. An IPv6 loopback exists only where an assignment with an
 `ipv6_pool` selects the node. Across the fully resolved session, a loopback
 host address belongs to exactly one node per address family; duplicate
 allocated `lo0` addresses are invalid.
@@ -2062,38 +2063,34 @@ RoutingDomain = MappingBegin,
                 [ "timers", ( RoutingTimers | Null ) ],
                 MappingEnd ;
 
-(* Announces the networks another domain's routers announce themselves. *)
+(* Announces a domain's addresses as one route. *)
 AggregateOf = MappingBegin,
-              (* Only `originated` exists: the networks that routers of the `from` domain originate.
-                 *)
+              (* Only `originated` exists: the address block that the routers of the `from` domain
+                 take their addresses from. *)
               "aggregate_of", "originated",
               MappingEnd ;
 
 IpNetworkSequence = SequenceBegin, { IpNetwork }, SequenceEnd ;
 
-(* Networks of one domain that another one gets routes to. *)
+(* What one routing domain announces to another. *)
 ExportRule = MappingBegin,
              (* Domain whose networks are announced. *)
              "from", Identifier,
              (* Domain that gets the routes. *)
              "to", Identifier,
-             (* Networks to announce: a list you write, or those the domain originates. *)
+             (* What to announce: the domain's address block, or networks you write. `0.0.0.0/0` is
+                a default route. *)
              "prefixes", ( IpNetworkSequence | AggregateOf ),
-             (* Set it to true to announce the loopback address of every router in the `from` domain
-                as well. *)
-             [ "export_node_loopbacks", ( Boolean | Null ) ],
-             (* Next hop or interface of the routes. `peer_loopback`, also used without this field,
-                is the loopback of the router at the other end of the link. *)
-             [ "install_via", ( "peer_loopback" | NonEmptyToken | Null ) ],
              MappingEnd ;
 
-(* Joins two routing domains across one link rule. *)
+(* Lets two routing domains reach each other. *)
 RoutingBoundary = MappingBegin,
-                  (* Link rule whose links join the two domains. *)
-                  "over", Identifier,
-                  (* `static_ip` joins them with static routes. `bgp` and `dtn_bundle` are not
-                     supported yet. *)
-                  "adapter", ( "static_ip" | "bgp" | "dtn_bundle" ),
+                  (* Link rule whose links join the two domains. Without it, they meet at every
+                     router that belongs to both. *)
+                  [ "over", ( Identifier | Null ) ],
+                  (* How routes cross the links of `over`: `static_ip` uses static routes. `bgp` and
+                     `dtn_bundle` are not supported yet. State it together with `over`. *)
+                  [ "adapter", ( "static_ip" | "bgp" | "dtn_bundle" | Null ) ],
                   (* What each domain announces to the other. *)
                   "export", SequenceBegin, ExportRule, { ExportRule }, SequenceEnd,
                   MappingEnd ;
@@ -2102,7 +2099,7 @@ RoutingBoundary = MappingBegin,
 Routing = MappingBegin,
           (* Routing domains of the session. *)
           "domains", SequenceBegin, RoutingDomain, { RoutingDomain }, SequenceEnd,
-          (* Where two domains meet. *)
+          (* Which domains reach each other, and how. *)
           [ "boundaries", ( RoutingBoundarySequence | Null ) ],
           MappingEnd ;
 
@@ -2122,23 +2119,35 @@ field is valid only for `isis` and `ospf`.
 Instance ids (the `id` of each `routing.domains` entry) are unique. When
 `routing` is present, every node running a routing workload participates in
 an instance, and every instance has at least one participant; "Workload
-profile assignment" defines participation and routers. A boundary names an
-existing enabled non-access link rule and exports between two different,
-existing instances on opposite sides of that rule. The nodes of each endpoint
-of the rule all participate in the same one of the two instances. An enabled
-non-access rule that can join two routers sharing no instance requires a
-boundary.
+profile assignment" defines participation and routers. An enabled non-access
+rule that can join two routers sharing no instance requires a boundary.
 
-An export's literal prefix sequence supplies the declared set by address
-family. `aggregate_of: originated` instead derives the `from` instance's
-authored originated prefixes. `export_node_loopbacks: true` adds every routed
-node loopback in that instance. An omitted or null `install_via` is `peer_loopback`;
-the receiving boundary node uses the opposite endpoint's loopback for each
-available address family. A literal prefix family without that peer loopback is
-an error; an aggregate simply has no installable route in that family. A
-non-`peer_loopback` token is passed as the explicit next-hop or interface
-value. Materialization omits a route to the receiving node's own loopback and
-the peer-loopback seed route.
+A boundary's exports join exactly two different, existing instances. `over`
+and `adapter` are both present or both absent.
+
+- With `over`, the boundary names an existing enabled non-access link rule. The
+  nodes of each endpoint of the rule all participate in the same one of the two
+  instances, opposite to the other endpoint's.
+- Without `over`, the two instances meet at every router that participates in
+  both. There is at least one such router, each instance has a router outside
+  the other, and both run IS-IS or OSPF.
+
+`aggregate_of: originated` is the `from` instance's address block: the fewest
+prefixes that hold every address of that instance and none of another. An
+instance alone on its body is announced as the body's whole block. A literal
+prefix sequence is announced as written. `0.0.0.0/0` and `::/0` are default
+routes.
+
+A block is announced by the routers of the `from` instance that are on the
+ground, or by all of its routers outside the other instance when none is on the
+ground. A router in both instances passes a block or a literal prefix on while
+its routing table holds it from the `from` instance, and passes a default on
+while it holds the `from` instance's block. Over a link, the receiving router
+holds each exported prefix toward the opposite endpoint's loopback.
+
+A block has no route in an address family that a receiving router does not
+carry, or in which the opposite endpoint has no loopback. A literal prefix of
+such a family is an error.
 
 When `routing` is omitted and at least one node runs a routing workload, the
 resolver creates `default_domain`, running IS-IS over every such node. A

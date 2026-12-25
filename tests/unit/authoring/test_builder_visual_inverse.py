@@ -140,7 +140,8 @@ def test_the_listing_names_every_rule_domain_and_boundary_of_every_shipped_sessi
         (domain["id"], domain["protocol"]) for domain in routing.get("domains", [])
     ]
     assert [(entry.index, entry.over_rule_id) for entry in listing.boundaries] == [
-        (index, boundary["over"]) for index, boundary in enumerate(routing.get("boundaries", []))
+        (index, boundary.get("over"))
+        for index, boundary in enumerate(routing.get("boundaries", []))
     ]
 
 
@@ -176,15 +177,17 @@ def test_the_listing_states_the_segments_and_domains_each_object_names(
         "leo_b_ground",
         "heo_ground",
         "geo_ground",
+        "luna_relay",
     )
     assert domains["earth_domain"].widget is None
     assert domains["luna_domain"].segment_ids == ("luna_relay", "luna_ground")
     assert domains["luna_domain"].widget is not None
-    # `install_via` is a field no boundary card writes.
+    # The domains meet at the Moon relays, which are in both, so the boundary names no rule.
     [boundary] = listing.boundaries
-    assert boundary.over_rule_id == "geo_to_luna"
-    assert boundary.domain_ids == ("earth_domain", "luna_domain")
-    assert boundary.widget is None
+    assert boundary.over_rule_id is None
+    assert boundary.domain_ids == ("luna_domain", "earth_domain")
+    assert boundary.widget is not None
+    assert (boundary.widget.from_announces, boundary.widget.to_announces) == ("block", "default")
 
 
 def test_a_segment_named_inside_a_not_is_not_listed(
@@ -289,7 +292,7 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
             "geo_to_luna",
         ),
         ("luna_domain",),
-        (),
+        (0,),
     ),
     "earth-leo-polar-seam-tracking": (("leo_access",), (), ()),
     "earth-leo-polar-seam": (("leo_access",), (), ()),
@@ -309,7 +312,7 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
             "dtn_luna_access",
         ),
         (),
-        (),
+        (0,),
     ),
     "earth-luna-dtn": (
         (
@@ -324,7 +327,7 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
             "dtn_luna_access",
         ),
         (),
-        (),
+        (0,),
     ),
     "earth-luna-quic": (
         (
@@ -337,7 +340,7 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
             "luna_access",
         ),
         (),
-        (),
+        (0,),
     ),
     "earth-luna-mars-dtn": (
         (
@@ -352,9 +355,9 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
             "dtn_luna_access",
         ),
         ("mars_domain", "deep_space_domain"),
-        (),
+        (0, 1),
     ),
-    "earth-mars-hdtn-relay": ((), ("mars_domain", "earth_domain"), ()),
+    "earth-mars-hdtn-relay": ((), ("mars_domain", "earth_domain"), (0,)),
     "mars-ion-relay-network": ((), ("mars_domain",), ()),
     "earth-meo-gps": (("meo_access", "meo_isl"), (), ()),
 }
@@ -465,9 +468,9 @@ _PROJECTIONS: dict[str, Callable[[dict[str, Any]], BaseModel | None]] = {
         ),
         pytest.param(
             "boundary",
-            _boundary(export_node_loopbacks=True),
             _boundary(),
-            id="boundary_export_without_export_node_loopbacks",
+            _boundary(prefixes=["10.9.0.0/16"]),
+            id="boundary_export_that_writes_out_a_network",
         ),
     ],
 )

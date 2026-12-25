@@ -64,6 +64,8 @@ from tests.unit.authoring.test_builder_visual_draft import (
 BOUNDARY_OVERLAY = "boundary-overlay"
 SOURCES = (*(path.stem for path in SHIPPED_SESSIONS), BOUNDARY_OVERLAY)
 REACHABILITY = "earth-leo-heo-geo-luna-reachability"
+# The network the field editor writes where a boundary states one.
+OTHER_NETWORK = "10.10.0.0/16"
 RANGE = {"max_range_km": 12345.0}
 TIMERS = {"hello_interval_s": 2, "hold_interval_s": 7}
 
@@ -223,12 +225,11 @@ def _boundaries_edit(
     service: BuilderVisualDraftService,
     draft: BuilderVisualDraftEnvelope,
     listed: tuple[BuilderVisualRoutingBoundaryListing, ...],
-    *,
-    export_node_loopbacks: bool,
 ) -> dict[str, Any]:
-    """A pending edit of the boundary list that sets ``export_node_loopbacks`` on every export.
+    """A pending edit of the boundary list that changes what every boundary announces.
 
-    A boundary with a card is edited on its card, and every other one in the field editor.
+    A boundary with a card is edited on its card, to a default both ways. One without is one
+    that writes a network out, and the field editor changes that network.
     """
     assert draft.applied_session is not None and draft.applied_revision is not None
     applied_revision = draft.applied_revision
@@ -253,18 +254,15 @@ def _boundaries_edit(
         cards = described.widget.model_dump(mode="json")
         for card in cards["boundaries"]:
             if card is not None:
-                card["export_node_loopbacks"] = export_node_loopbacks
+                card["from_announces"] = card["to_announces"] = "default"
         edited = edit(edited.working, cards)
         assert edited.issues == ()
     commands = [
-        _set_scalar(
-            edited,
-            f"/boundaries/{index}/export/{export}/export_node_loopbacks",
-            export_node_loopbacks,
-        )
+        _set_scalar(edited, f"/boundaries/{index}/export/{export}/prefixes/0", OTHER_NETWORK)
         for index, card in enumerate(described.widget.boundaries)
         if card is None
-        for export in range(len(base[index]["export"]))
+        for export, item in enumerate(base[index]["export"])
+        if isinstance(item["prefixes"], list)
     ]
     if commands:
         edited = edit(edited.working, {"kind": "controls", "commands": commands})
@@ -281,8 +279,13 @@ def _with_the_same_edits(stored: dict[str, Any]) -> dict[str, Any]:
     for domain in routing.get("domains", ()):
         domain["timers"] = {**domain.get("timers", {}), **TIMERS}
     for boundary in routing.get("boundaries", ()):
-        for export in boundary["export"]:
-            export["export_node_loopbacks"] = False
+        written = [
+            export
+            for export in boundary["export"]
+            if isinstance(export["prefixes"], list) and export["prefixes"] != ["0.0.0.0/0"]
+        ]
+        for export in written or boundary["export"]:
+            export["prefixes"] = [OTHER_NETWORK if written else "0.0.0.0/0"]
     return edited
 
 
@@ -347,9 +350,7 @@ def test_pending_edits_to_every_rule_domain_and_boundary_save_as_the_edited_sess
         ),
     ]
     if listing.boundaries:
-        edits.append(
-            _boundaries_edit(service, draft, listing.boundaries, export_node_loopbacks=False)
-        )
+        edits.append(_boundaries_edit(service, draft, listing.boundaries))
     # A stored value equal to the edit's would hide that edit from the comparison below.
     assert all(edit["working"] != edit["base"] for edit in edits)
 
@@ -466,7 +467,7 @@ def test_an_edit_begun_before_an_undo_that_changed_its_object_is_stale(
         [
             _member_edit(service, opened, rules["leo_a_access"], field="constraints", values=RANGE),
             _member_edit(service, opened, luna, field="timers", values=TIMERS),
-            _boundaries_edit(service, opened, listing.boundaries, export_node_loopbacks=False),
+            _boundaries_edit(service, opened, listing.boundaries),
         ],
     )
     assert changed.applied is True
@@ -498,7 +499,7 @@ def test_an_edit_begun_before_an_undo_that_changed_its_object_is_stale(
         ),
         # This edit asks for the value the undo restores. Its base is the changed
         # list, which the undo replaced, so it is stale all the same.
-        _boundaries_edit(service, revised, revised_listing.boundaries, export_node_loopbacks=True),
+        _boundaries_edit(service, revised, revised_listing.boundaries),
         _member_edit(
             service, revised, revised_rules["heo_access"], field="constraints", values=further_range
         ),

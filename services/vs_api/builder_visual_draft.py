@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import yaml
+from nodalarc.address_blocks import DEFAULT_ROUTE
 from nodalarc.catalog_closure import (
     CatalogReadError,
     CatalogReadView,
@@ -57,6 +58,7 @@ from nodalarc.models.builder_visual_api import (
     BuilderVisualAddGeneratedSpaceCommand,
     BuilderVisualAddGroundSiteReferenceCommand,
     BuilderVisualAddRoutingDomainCommand,
+    BuilderVisualBoundaryAnnouncement,
     BuilderVisualConnectSegmentsCommand,
     BuilderVisualControlMutationRequest,
     BuilderVisualCustomizeChainEntry,
@@ -125,6 +127,7 @@ from nodalarc.models.segment_session import (
     AggregateOf,
     AreaAssignment,
     Dispatch,
+    ExportRule,
     RoutingBoundary,
     RoutingDomain,
     RoutingTimers,
@@ -450,7 +453,7 @@ def _routing_domain_authoring_ids(domain: JsonValue) -> Iterator[str]:
 
 
 def _routing_boundary_authoring_ids(boundary: JsonValue) -> Iterator[str]:
-    """The link rule a routing boundary runs over and the domains its exports join."""
+    """The link rule a routing boundary runs over, if any, and the domains its exports join."""
     if not isinstance(boundary, dict):
         return
     over = boundary.get("over")
@@ -786,19 +789,24 @@ def _routing_domain_document(
 
 
 def _boundary_exchange(
-    source: str,
-    target: str,
-    *,
-    export_node_loopbacks: bool,
+    source: str, target: str, announces: BuilderVisualBoundaryAnnouncement
 ) -> JsonDocument:
     exchange: JsonDocument = {}
     if source:
         exchange["from"] = source
     if target:
         exchange["to"] = target
-    exchange["prefixes"] = {"aggregate_of": "originated"}
-    exchange["export_node_loopbacks"] = export_node_loopbacks
+    exchange["prefixes"] = (
+        {"aggregate_of": "originated"} if announces == "block" else [DEFAULT_ROUTE["ipv4"]]
+    )
     return exchange
+
+
+def _boundary_announcement(export: ExportRule) -> BuilderVisualBoundaryAnnouncement | None:
+    """What a boundary card says an export announces; None when no card says it."""
+    if isinstance(export.prefixes, AggregateOf):
+        return "block"
+    return "default" if export.prefixes == (DEFAULT_ROUTE["ipv4"],) else None
 
 
 def _routing_boundary_document(
@@ -811,7 +819,7 @@ def _routing_boundary_document(
     document: JsonDocument = {}
     if boundary.over_rule_id:
         document["over"] = boundary.over_rule_id
-    else:
+    elif boundary.adapter is not None:
         issues.append(
             _object_issue(
                 "builder.draft.boundary_over_required",
@@ -820,7 +828,7 @@ def _routing_boundary_document(
                 "over",
             )
         )
-    if boundary.adapter is None:
+    if boundary.adapter is None and boundary.over_rule_id:
         issues.append(
             _object_issue(
                 "builder.draft.routing_adapter_required",
@@ -829,7 +837,7 @@ def _routing_boundary_document(
                 "adapter",
             )
         )
-    else:
+    elif boundary.adapter is not None:
         document["adapter"] = boundary.adapter
     # A boundary domain is the source of one export and the target of the other.
     # A missing domain therefore leaves one field absent in each export.
@@ -851,16 +859,8 @@ def _routing_boundary_document(
                 )
             )
     document["export"] = [
-        _boundary_exchange(
-            boundary.from_domain_id,
-            boundary.to_domain_id,
-            export_node_loopbacks=boundary.export_node_loopbacks,
-        ),
-        _boundary_exchange(
-            boundary.to_domain_id,
-            boundary.from_domain_id,
-            export_node_loopbacks=boundary.export_node_loopbacks,
-        ),
+        _boundary_exchange(boundary.from_domain_id, boundary.to_domain_id, boundary.from_announces),
+        _boundary_exchange(boundary.to_domain_id, boundary.from_domain_id, boundary.to_announces),
     ]
     return document
 
@@ -1104,24 +1104,17 @@ def _routing_boundary_projection(
     first, second = boundary.export
     if first.from_ != second.to or first.to != second.from_:
         return None
-    first_loopbacks = first.export_node_loopbacks
-    second_loopbacks = second.export_node_loopbacks
-    if first_loopbacks != second_loopbacks:
-        return None
-    if any(
-        not isinstance(export.prefixes, AggregateOf)
-        or export.prefixes.aggregate_of != "originated"
-        or export.install_via is not None
-        for export in boundary.export
-    ):
+    from_announces, to_announces = map(_boundary_announcement, boundary.export)
+    if from_announces is None or to_announces is None:
         return None
     projected = BuilderVisualRoutingBoundary(
         boundary_id=f"boundary-{index + 1}",
-        over_rule_id=boundary.over,
+        over_rule_id=boundary.over or "",
         adapter=boundary.adapter,
         from_domain_id=first.from_,
         to_domain_id=first.to,
-        export_node_loopbacks=first_loopbacks is not False,
+        from_announces=from_announces,
+        to_announces=to_announces,
     )
     documents, issues = _routing_boundary_documents((projected,))
     if not _saves_unchanged(boundary, documents[0], issues):
@@ -2483,22 +2476,11 @@ class BuilderVisualDraftService:
             domains: tuple[RoutingDomain, ...] = (
                 session.routing.domains if session.routing is not None else ()
             )
-            if over is None or len(domains) < 2:
-                conditions = (
-                    (
-                        over is None,
-                        "A routing boundary needs an enabled link rule that is not an "
-                        "access rule. The session has none.",
-                    ),
-                    (
-                        len(domains) < 2,
-                        "A routing boundary needs two routing domains. "
-                        f"The session declares {len(domains)}.",
-                    ),
-                )
+            if len(domains) < 2:
                 raise self._command_error(
                     draft,
-                    " ".join(message for absent, message in conditions if absent),
+                    "A routing boundary needs two routing domains. "
+                    f"The session declares {len(domains)}.",
                     code="catalog_authoring.invalid_graph",
                 )
             # The whole boundary list is the edited object. Its base is absent when
@@ -2549,11 +2531,10 @@ class BuilderVisualDraftService:
             listed.append(
                 _routing_boundary_document(
                     BuilderVisualRoutingBoundary(
-                        over_rule_id=over,
-                        adapter="static_ip",
+                        over_rule_id=over or "",
+                        adapter="static_ip" if over is not None else None,
                         from_domain_id=domains[0].id,
                         to_domain_id=domains[1].id,
-                        export_node_loopbacks=True,
                     ),
                     boundary_issues,
                     at=(len(listed),),

@@ -32,8 +32,8 @@ router isis {{ domain.domain_id }}
  segment-routing global-block {{ srgb_start }} {{ srgb_end }} local-block {{ srlb_start }} {{ srlb_end }}
  segment-routing prefix {{ ipv4_loopback }}/32 index {{ domain.node_sid_index }}
 {% endif %}
-{% for family in domain.redistribute_static %}
- redistribute {{ family }} static level-2
+{% for route in domain.redistribute %}
+ redistribute {{ route.family }} {{ route.protocol }} level-2 route-map {{ route.filter }}
 {% endfor %}
  lsp-gen-interval 1
  spf-delay-ietf init-delay {{ domain.spf_init_delay }} short-delay {{ domain.spf_short_delay }} long-delay {{ domain.spf_long_delay }} holddown {{ domain.spf_holddown }} time-to-learn {{ domain.spf_time_to_learn }}
@@ -41,6 +41,9 @@ router isis {{ domain.domain_id }}
  lsp-refresh-interval 150
 {% for family in default_route_families %}
  default-information originate {{ family }} level-2 always metric {{ domain.default_route_metric }}
+{% endfor %}
+{% for family in domain.passed_default_families if family not in default_route_families %}
+ default-information originate {{ family }} level-2 metric {{ domain.default_route_metric }}
 {% endfor %}
 exit
 

@@ -182,7 +182,11 @@ export function LinkAndRoutingOutline({
           <OutlineRow
             key={index}
             icon="columns-2"
-            name={boundary.overRuleId === null ? "boundary" : `over ${boundary.overRuleId}`}
+            name={
+              boundary.overRuleId === null
+                ? "at routers in both domains"
+                : `over ${boundary.overRuleId}`
+            }
             detail={details(
               boundary.card?.adapter,
               boundaries.pending === null ? null : "pending edit",

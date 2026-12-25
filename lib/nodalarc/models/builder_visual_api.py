@@ -53,6 +53,9 @@ type BuilderVisualSchedulingPreset = Literal["leo-fast-handover", "geo-longest-p
 type BuilderVisualPhasingMode = PhasingMode
 type BuilderVisualOrbitPropagator = Literal["two_body", "j2_mean_elements"]
 type BuilderVisualTopologyMode = Literal["visible_candidates", "nearest_start"]
+# What a domain announces to the other in a boundary card: its address block as one route, or a
+# default route.
+type BuilderVisualBoundaryAnnouncement = Literal["block", "default"]
 type BuilderVisualDraftCommandOperation = Literal[
     "place_space_reference",
     "place_ground_reference",
@@ -136,14 +139,19 @@ class BuilderVisualRoutingDomain(_BuilderVisualModel):
 
 
 class BuilderVisualRoutingBoundary(_BuilderVisualModel):
-    """Editable routing boundary assembled without omission."""
+    """Editable routing boundary assembled without omission.
+
+    Without a link rule and an adapter the two domains meet at every router
+    that belongs to both.
+    """
 
     boundary_id: str = ""
     over_rule_id: str = ""
     adapter: RoutingBoundaryAdapter | None = None
     from_domain_id: str = ""
     to_domain_id: str = ""
-    export_node_loopbacks: bool = True
+    from_announces: BuilderVisualBoundaryAnnouncement = "block"
+    to_announces: BuilderVisualBoundaryAnnouncement = "block"
 
 
 class BuilderVisualDraftEnvelope(_BuilderVisualModel):
@@ -594,7 +602,7 @@ class BuilderVisualRoutingBoundaryListing(_BuilderVisualModel):
     """One routing boundary of the accepted session, addressed by its position."""
 
     index: int = Field(ge=0)
-    over_rule_id: Identifier
+    over_rule_id: Identifier | None
     domain_ids: tuple[Identifier, ...]
     widget: BuilderVisualRoutingBoundary | None
 

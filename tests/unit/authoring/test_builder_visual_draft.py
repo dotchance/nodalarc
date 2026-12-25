@@ -127,31 +127,19 @@ def _boundary_overlay_session() -> dict[str, Any]:
             ],
         }
 
-    def exchange(source: str, target: str, install_via: str | None = None) -> dict[str, Any]:
-        export: dict[str, Any] = {
-            "from": source,
-            "to": target,
-            "prefixes": {"aggregate_of": "originated"},
-            "export_node_loopbacks": True,
-        }
-        if install_via is not None:
-            export["install_via"] = install_via
-        return export
-
     def boundary(
-        over: str,
-        source: str,
-        target: str,
-        install_via: str | None = None,
+        over: str, source: str, target: str, prefixes: dict[str, str] | list[str]
     ) -> dict[str, Any]:
         return {
             "over": over,
             "adapter": "static_ip",
             "export": [
-                exchange(source, target, install_via),
-                exchange(target, source, install_via),
+                {"from": source, "to": target, "prefixes": prefixes},
+                {"from": target, "to": source, "prefixes": {"aggregate_of": "originated"}},
             ],
         }
+
+    block = {"aggregate_of": "originated"}
 
     return {
         "session": {"name": "boundary-overlay"},
@@ -186,14 +174,10 @@ def _boundary_overlay_session() -> dict[str, Any]:
                 for segment_id in segment_sources
             ],
             "boundaries": [
-                boundary(
-                    "polar_to_meo",
-                    "polar_domain",
-                    "meo_domain",
-                    "peer_loopback",
-                ),
-                boundary("meo_to_heo", "meo_domain", "heo_domain"),
-                boundary("heo_to_geo", "heo_domain", "geo_domain"),
+                # No card writes out a network.
+                boundary("polar_to_meo", "polar_domain", "meo_domain", ["10.9.0.0/16"]),
+                boundary("meo_to_heo", "meo_domain", "heo_domain", block),
+                boundary("heo_to_geo", "heo_domain", "geo_domain", block),
             ],
         },
         "simulation": {"candidate_limits": {"max_pairs_per_rule": 100, "max_pairs_per_tick": 300}},
@@ -651,7 +635,6 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
             "from": source,
             "to": target,
             "prefixes": {"aggregate_of": "originated"},
-            "export_node_loopbacks": True,
         }
 
     boundary = {
@@ -709,13 +692,11 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
     assert "link_rules" not in draft.applied_session
     assert draft.applied_session["routing"]["boundaries"] == [boundary]
 
-    with pytest.raises(BuilderVisualDraftCommandError) as no_rule_or_domain:
+    with pytest.raises(BuilderVisualDraftCommandError) as one_domain:
         _command(service, draft, {"operation": "add_boundary"})
-    assert no_rule_or_domain.value.code == "catalog_authoring.invalid_graph"
-    assert str(no_rule_or_domain.value) == (
-        "A routing boundary needs an enabled link rule that is not an access rule. "
-        "The session has none. A routing boundary needs two routing domains. "
-        "The session declares 1."
+    assert one_domain.value.code == "catalog_authoring.invalid_graph"
+    assert str(one_domain.value) == (
+        "A routing boundary needs two routing domains. The session declares 1."
     )
 
     domain_result = _command(service, draft, {"operation": "add_routing_domain"})
@@ -735,9 +716,13 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
             draft,
             {"operation": "connect_segments", "from_segment_id": "polar", "to_segment_id": "meo"},
         )
-    with pytest.raises(BuilderVisualDraftCommandError, match="needs an enabled link rule"):
-        _command(service, draft, {"operation": "add_boundary"})
-    assert draft.applied_session["routing"]["boundaries"] == [boundary]
+    # With no link rule to run over, a new boundary joins the domains at their shared routers.
+    added = _command(service, draft, {"operation": "add_boundary"}).draft
+    assert added.applied_session is not None
+    assert added.applied_session["routing"]["boundaries"] == [
+        boundary,
+        {"export": [exchange("domain-1", "domain-3"), exchange("domain-3", "domain-1")]},
+    ]
 
     compiled = service.compile(
         BuilderVisualDraftCompileRequest(draft=draft),
@@ -796,7 +781,7 @@ def test_a_new_boundary_joins_the_list_as_its_pending_edit_holds_it(
     declared = draft.applied_session["routing"]["boundaries"]
     working = deepcopy(declared)
     for export in working[1]["export"]:
-        export["export_node_loopbacks"] = False
+        export["prefixes"] = ["0.0.0.0/0"]
     pending = {
         "kind": "content",
         "address": _BOUNDARIES_ADDRESS,
@@ -1024,9 +1009,7 @@ def test_backend_visual_commands_own_seeds_and_advance_one_fenced_revision(
         ]
     }
     assert refused({"operation": "add_boundary"}) == (
-        "A routing boundary needs an enabled link rule that is not an access rule. "
-        "The session has none. A routing boundary needs two routing domains. "
-        "The session declares 1."
+        "A routing boundary needs two routing domains. The session declares 1."
     )
     assert (
         refused(
@@ -1131,11 +1114,15 @@ def test_backend_visual_commands_own_seeds_and_advance_one_fenced_revision(
     assert split.applied is True and split.assembly is not None
     draft = split.assembly.visual_draft
     assert draft.applied_session is not None
-    # An access rule cannot carry a boundary.
-    assert refused({"operation": "add_boundary"}) == (
-        "A routing boundary needs an enabled link rule that is not an access rule. "
-        "The session has none."
-    )
+    # An access rule cannot carry a boundary, so the seed joins the two domains at the routers in
+    # both. There is none yet: the list is held as a pending edit, and the accepted session stays
+    # one that can be saved.
+    at_shared_routers = _command(service, draft, {"operation": "add_boundary"})
+    assert at_shared_routers.draft == draft
+    [held] = at_shared_routers.created_edits
+    assert [sorted(boundary) for boundary in held.model_dump(mode="json")["working"]] == [
+        ["export"]
+    ]
 
     scheduling_result = apply(
         {
@@ -1178,7 +1165,7 @@ def test_backend_visual_commands_own_seeds_and_advance_one_fenced_revision(
         "/routing/boundaries",
     )
     assert boundary_result.draft == draft
-    exchange = {"prefixes": {"aggregate_of": "originated"}, "export_node_loopbacks": True}
+    exchange = {"prefixes": {"aggregate_of": "originated"}}
     assert [edit.model_dump(mode="json") for edit in boundary_result.created_edits] == [
         _content_edit(
             _BOUNDARIES_ADDRESS,
@@ -1459,7 +1446,7 @@ def test_connect_command_uses_backend_resolved_terminal_facts(
 def test_connect_refuses_a_draft_that_does_not_resolve(
     service: BuilderVisualDraftService,
 ) -> None:
-    exchange = {"prefixes": {"aggregate_of": "originated"}, "export_node_loopbacks": True}
+    exchange = {"prefixes": {"aggregate_of": "originated"}}
     # The boundary names no declared link rule, so the draft does not resolve.
     draft = _applied_yaml(
         service,
@@ -2422,7 +2409,12 @@ def test_complete_card_values_build_objects_that_validate_on_their_own() -> None
                 adapter="static_ip",
                 from_domain_id="leo_domain",
                 to_domain_id="meo_domain",
-                export_node_loopbacks=False,
+            ),
+            BuilderVisualRoutingBoundary(
+                boundary_id="boundary-2",
+                from_domain_id="leo_domain",
+                to_domain_id="moon_domain",
+                from_announces="default",
             ),
         )
     )
@@ -2436,16 +2428,24 @@ def test_complete_card_values_build_objects_that_validate_on_their_own() -> None
                     "from": "leo_domain",
                     "to": "meo_domain",
                     "prefixes": {"aggregate_of": "originated"},
-                    "export_node_loopbacks": False,
                 },
                 {
                     "from": "meo_domain",
                     "to": "leo_domain",
                     "prefixes": {"aggregate_of": "originated"},
-                    "export_node_loopbacks": False,
                 },
             ],
-        }
+        },
+        {
+            "export": [
+                {"from": "leo_domain", "to": "moon_domain", "prefixes": ["0.0.0.0/0"]},
+                {
+                    "from": "moon_domain",
+                    "to": "leo_domain",
+                    "prefixes": {"aggregate_of": "originated"},
+                },
+            ],
+        },
     ]
     TypeAdapter(tuple[RoutingBoundary, ...]).validate_python(boundaries)
 
@@ -2527,30 +2527,23 @@ def test_missing_card_values_stay_absent_and_each_is_named_in_an_issue() -> None
         (
             BuilderVisualRoutingBoundary(
                 over_rule_id="leo_meo",
-                adapter="static_ip",
                 from_domain_id="leo_domain",
                 to_domain_id="meo_domain",
             ),
-            BuilderVisualRoutingBoundary(to_domain_id="meo_domain"),
+            BuilderVisualRoutingBoundary(adapter="static_ip", to_domain_id="meo_domain"),
         )
     )
     assert boundaries[1] == {
+        "adapter": "static_ip",
         "export": [
-            {
-                "to": "meo_domain",
-                "prefixes": {"aggregate_of": "originated"},
-                "export_node_loopbacks": True,
-            },
-            {
-                "from": "meo_domain",
-                "prefixes": {"aggregate_of": "originated"},
-                "export_node_loopbacks": True,
-            },
-        ]
+            {"to": "meo_domain", "prefixes": {"aggregate_of": "originated"}},
+            {"from": "meo_domain", "prefixes": {"aggregate_of": "originated"}},
+        ],
     }
+    # A link rule and the way to cross it are stated together.
     assert _issue_pointers(boundary_issues) == {
+        "/0/adapter",
         "/1/over",
-        "/1/adapter",
         "/1/export/0/from",
         "/1/export/1/to",
     }
@@ -2778,8 +2771,8 @@ def test_object_edit_field_controls_edit_objects_no_card_writes_back(
     assert ranged.widget is None
     assert ranged.working == {**rule, "constraints": {"max_range_km": 12345.0}}
 
-    domain = _member(session, "/routing/domains", "earth_luna_domain")
-    domain_address = {**_DOMAIN_ADDRESS, "id": "earth_luna_domain"}
+    domain = _member(session, "/routing/domains", "earth_domain")
+    domain_address = {**_DOMAIN_ADDRESS, "id": "earth_domain"}
     described = _object_edit(
         service,
         target_ref=target_ref,
@@ -2820,7 +2813,9 @@ def test_object_edit_field_controls_edit_objects_no_card_writes_back(
     assert timed.widget is None
     assert timed.working == {**domain, "timers": {"hello_interval_s": 2, "hold_interval_s": 7}}
 
-    boundaries = session["routing"]["boundaries"]
+    # No card writes out a network.
+    boundaries = deepcopy(session["routing"]["boundaries"])
+    boundaries[0]["export"][1]["prefixes"] = ["10.0.0.0/12"]
     described = _object_edit(
         service,
         target_ref=target_ref,
@@ -2828,11 +2823,9 @@ def test_object_edit_field_controls_edit_objects_no_card_writes_back(
         address=_BOUNDARIES_ADDRESS,
         working=boundaries,
     )
-    # The boundary installs routes through the peer loopback, which no card states.
-    assert described.widget == BuilderVisualRoutingBoundariesWidget(
-        kind="routing_boundaries", boundaries=(None,)
-    )
-    unexported = _object_edit(
+    assert isinstance(described.widget, BuilderVisualRoutingBoundariesWidget)
+    assert described.widget.boundaries[0] is None
+    narrowed = _object_edit(
         service,
         target_ref=target_ref,
         applied_revision=revision,
@@ -2844,19 +2837,17 @@ def test_object_edit_field_controls_edit_objects_no_card_writes_back(
                 {
                     "operation": "set_scalar",
                     "control_id": _edited_control(
-                        described, f"/boundaries/0/export/{export}/export_node_loopbacks", "scalar"
+                        described, "/boundaries/0/export/1/prefixes/0", "scalar"
                     )["control_id"],
-                    "value": False,
+                    "value": "10.1.0.0/16",
                 }
-                for export in (0, 1)
             ],
         },
     )
-    assert unexported.issues == ()
+    assert narrowed.issues == ()
     expected = json.loads(json.dumps(boundaries))
-    for export in expected[0]["export"]:
-        export["export_node_loopbacks"] = False
-    assert unexported.working == expected
+    expected[0]["export"][1]["prefixes"] = ["10.1.0.0/16"]
+    assert narrowed.working == expected
 
 
 def test_object_edit_writes_only_the_boundaries_that_have_a_card(
@@ -2877,7 +2868,7 @@ def test_object_edit_writes_only_the_boundaries_that_have_a_card(
     assert second is not None and third is not None
 
     cards = described.widget.model_dump(mode="json")
-    cards["boundaries"][1]["export_node_loopbacks"] = False
+    cards["boundaries"][1]["from_announces"] = "default"
     edited = _object_edit(
         service,
         target_ref=target_ref,
@@ -2890,8 +2881,7 @@ def test_object_edit_writes_only_the_boundaries_that_have_a_card(
     # A boundary with no card stays as the working list holds it.
     assert edited.working[0] == boundaries[0]
     changed = json.loads(json.dumps(boundaries[1]))
-    for export in changed["export"]:
-        export["export_node_loopbacks"] = False
+    changed["export"][0]["prefixes"] = ["0.0.0.0/0"]
     assert edited.working[1] == changed
     assert edited.working[2] == boundaries[2]
 
@@ -3123,7 +3113,7 @@ def test_apply_edits_accepts_a_batch_as_the_next_revision_and_saves_it(
     boundaries = session["routing"]["boundaries"]
     unexported = json.loads(json.dumps(boundaries))
     for export in unexported[0]["export"]:
-        export["export_node_loopbacks"] = False
+        export["prefixes"] = ["0.0.0.0/0"]
     timers = {"hello_interval_s": 2, "hold_interval_s": 7}
 
     result = _apply_edits(
@@ -3146,7 +3136,7 @@ def test_apply_edits_accepts_a_batch_as_the_next_revision_and_saves_it(
     )
     edited_domain["timers"] = timers
     for export in edited["routing"]["boundaries"][0]["export"]:
-        export["export_node_loopbacks"] = False
+        export["prefixes"] = ["0.0.0.0/0"]
     expected = canonicalize_persisted_configuration(opened.target_ref, edited)
 
     assert result.applied is True
@@ -3245,7 +3235,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
     )
     assert opened.applied_session is not None
     domain_ids = [domain["id"] for domain in opened.applied_session["routing"]["domains"]]
-    assert domain_ids == ["earth_luna_domain", "mars_domain", "deep_space_domain"]
+    assert domain_ids == ["earth_domain", "luna_domain", "mars_domain", "deep_space_domain"]
 
     # Each edit and the session they make are structurally valid, so the batch is accepted.
     result = _apply_edits(
@@ -3256,7 +3246,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
                 "kind": "list",
                 "list_pointer": "/routing/domains",
                 "ids_before": domain_ids,
-                "ids_wanted": ["earth_luna_domain", "deep_space_domain"],
+                "ids_wanted": ["earth_domain", "luna_domain", "deep_space_domain"],
             }
         ],
     )
@@ -3264,7 +3254,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
     assert result.assembly is not None
     accepted = result.assembly.visual_draft
     assert accepted.applied_session is not None
-    assert accepted.applied_session["routing"]["boundaries"][0]["export"][0]["from"] == (
+    assert accepted.applied_session["routing"]["boundaries"][1]["export"][0]["from"] == (
         "mars_domain"
     )
 
@@ -3279,7 +3269,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
         (
             "builder.semantic.session_resolution",
             "semantic",
-            "routing boundary 0 over 'earth_mars_trunk' export 0 'from' names undeclared "
+            "routing boundary 1 over 'earth_mars_trunk' export 0 'from' names undeclared "
             "routing domain 'mars_domain'",
         )
     ]

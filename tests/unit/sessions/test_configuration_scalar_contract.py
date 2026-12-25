@@ -34,8 +34,8 @@ from nodalarc.models.segment_session import (
     BfdConfig,
     CandidateLimits,
     Dispatch,
-    ExportRule,
     RoutingTimers,
+    Simulation,
     SpfThrottle,
 )
 from nodalarc.models.segments import GroundScheduling
@@ -227,10 +227,9 @@ def test_canonical_integer_and_number_fields_reject_wrong_yaml_scalar_kinds(
         ),
         (BfdConfig, "enabled: true\n", ("enabled",)),
         (
-            ExportRule,
-            "from: core\nto: edge\nprefixes: {aggregate_of: originated}\n"
-            "export_node_loopbacks: true\n",
-            ("export_node_loopbacks",),
+            Simulation,
+            "ground_link_model: geometry_only\nacknowledge_geometry_only: true\n",
+            ("acknowledge_geometry_only",),
         ),
     ),
 )

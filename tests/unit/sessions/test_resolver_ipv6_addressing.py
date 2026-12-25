@@ -138,7 +138,7 @@ def test_an_ipv6_only_loopback_assignment_keeps_the_resolver_ipv4_loopback() -> 
         assert satellite.interfaces is not None
         lo0 = satellite.interfaces.lo0
         assert ipaddress.ip_interface(lo0.ipv6).ip in ipaddress.ip_network("fd00::/64")
-        assert ipaddress.ip_interface(lo0.ipv4).ip in ipaddress.ip_network("100.64.0.0/10")
+        assert ipaddress.ip_interface(lo0.ipv4).ip in ipaddress.ip_network("10.0.0.0/16")
     loopbacks = [node.interfaces.lo0.ipv4 for node in resolved.nodes if node.interfaces]
     assert len(set(loopbacks)) == len(loopbacks)
 

@@ -647,7 +647,7 @@ def test_pending_edits_land_in_the_same_place_whatever_the_batch_order() -> None
     kept = [rule_id for rule_id in reversed(rule_ids) if rule_id != "luna_access"]
     boundaries = deepcopy(session["routing"]["boundaries"])
     for export in boundaries[0]["export"]:
-        export["export_node_loopbacks"] = False
+        export["prefixes"] = ["0.0.0.0/0"]
     edits = (
         _removal(session, "/link_rules", kept),
         _edited(session, "/link_rules", "leo_isl", constraints={"max_range_km": 12345.0}),
@@ -700,17 +700,17 @@ def test_a_stale_base_leaves_its_edit_out_and_names_it() -> None:
         {
             "kind": "list",
             "list_pointer": "/routing/domains",
-            "ids_before": ["mars_domain", "earth_luna_domain"],
+            "ids_before": ["mars_domain", "earth_domain"],
             "ids_wanted": ["mars_domain"],
         },
         _boundaries([], []),
-        _edited(session, "/routing/domains", "earth_luna_domain", timers=timers),
+        _edited(session, "/routing/domains", "earth_domain", timers=timers),
     )
 
     candidate, outcomes = _apply(session, *edits)
 
     expected = deepcopy(session)
-    _member(expected, "/routing/domains", "earth_luna_domain")["timers"] = timers
+    _member(expected, "/routing/domains", "earth_domain")["timers"] = timers
     assert candidate == expected
     assert [outcome.status for outcome in outcomes] == ["stale"] * 5 + ["applied"]
     messages = [outcome.issues[0].message for outcome in outcomes[:5]]
@@ -796,7 +796,7 @@ def test_removing_the_last_domain_drops_routing_only_once_no_boundary_remains() 
 
     # A domain created in the same batch keeps the section and its boundaries.
     candidate, outcomes = _apply(
-        session, no_domains, _created(session, "/routing/domains", "earth_luna_domain", "solo")
+        session, no_domains, _created(session, "/routing/domains", "earth_domain", "solo")
     )
     assert _ids(candidate, "/routing/domains") == ["solo"]
     assert candidate["routing"]["boundaries"] == session["routing"]["boundaries"]
@@ -868,7 +868,7 @@ def test_compile_applies_pending_edits_and_echoes_the_draft_it_was_sent(
     timers = {"hello_interval_s": 2, "hold_interval_s": 7}
     boundaries = deepcopy(session["routing"]["boundaries"])
     for export in boundaries[0]["export"]:
-        export["export_node_loopbacks"] = False
+        export["prefixes"] = ["0.0.0.0/0"]
     topology = {"mode": "nearest_start", "n": 3}
     request = _edits_request(
         session,

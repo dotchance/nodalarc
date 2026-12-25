@@ -145,18 +145,6 @@ link_rules:
       - role: access
       - medium: optical
       - mount: access_optical
-addressing:
-  loopbacks:
-  - id: node_loopbacks
-    applies_to:
-      any:
-      - segment: mars_relays
-      - segment: earth_relay
-      - segment: mars_bases
-      - segment: earth_ogs
-    ipv4_pool: 10.255.0.0/16
-    prefix_length: 32
-    allocation: by_node_order
 routing:
   domains:
   - id: mars_domain
@@ -183,14 +171,10 @@ routing:
       to: earth_domain
       prefixes:
         aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
     - from: earth_domain
       to: mars_domain
       prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
+      - 0.0.0.0/0
 simulation:
   candidate_limits:
     max_pairs_per_rule: 2000

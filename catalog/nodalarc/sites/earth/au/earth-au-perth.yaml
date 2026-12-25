@@ -37,7 +37,6 @@ site:
     originated_prefixes:
       ipv4:
       - lan0
-      - default
       ipv6:
       - lan0
     tags:
@@ -74,7 +73,6 @@ site:
     originated_prefixes:
       ipv4:
       - lan0
-      - default
       ipv6:
       - lan0
   frame:

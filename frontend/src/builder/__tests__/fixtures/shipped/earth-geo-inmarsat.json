@@ -239,7 +239,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "100.64.0.5/32",
+              "ipv4": "10.0.0.5/32",
               "ipv6": null
             }
           },
@@ -360,7 +360,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "100.64.0.6/32",
+              "ipv4": "10.0.0.6/32",
               "ipv6": null
             }
           },
@@ -481,7 +481,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "100.64.0.7/32",
+              "ipv4": "10.0.0.7/32",
               "ipv6": null
             }
           },
@@ -602,7 +602,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "100.64.0.8/32",
+              "ipv4": "10.0.0.8/32",
               "ipv6": null
             }
           },
@@ -716,12 +716,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.0.1/24",
+                "ipv4": "10.1.0.1/24",
                 "ipv6": "fd00:da7a::1/64"
               }
             },
             "lo0": {
-              "ipv4": "100.64.0.1/32",
+              "ipv4": "10.0.0.1/32",
               "ipv6": null
             }
           },
@@ -731,7 +731,7 @@
           "node_id": "earth-it-fucino-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.0.0/24"
+              "10.1.0.0/24"
             ],
             "ipv6": [
               "fd00:da7a::/64"
@@ -842,12 +842,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.2.1/24",
+                "ipv4": "10.1.2.1/24",
                 "ipv6": "fd00:da7a:0:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "100.64.0.4/32",
+              "ipv4": "10.0.0.4/32",
               "ipv6": null
             }
           },
@@ -857,7 +857,7 @@
           "node_id": "earth-us-ca-goldstone-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.2.0/24"
+              "10.1.2.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:2::/64"
@@ -968,12 +968,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.1/24",
+                "ipv4": "10.1.1.1/24",
                 "ipv6": "fd00:da7a:0:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "100.64.0.2/32",
+              "ipv4": "10.0.0.2/32",
               "ipv6": null
             }
           },
@@ -983,7 +983,7 @@
           "node_id": "earth-jp-yamaguchi-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.1.0/24"
+              "10.1.1.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:1::/64"
@@ -1094,12 +1094,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.2/24",
+                "ipv4": "10.1.1.2/24",
                 "ipv6": "fd00:da7a:0:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "100.64.0.3/32",
+              "ipv4": "10.0.0.3/32",
               "ipv6": null
             }
           },
@@ -1109,7 +1109,7 @@
           "node_id": "earth-jp-yamaguchi-gw2",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.1.0/24"
+              "10.1.1.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:1::/64"

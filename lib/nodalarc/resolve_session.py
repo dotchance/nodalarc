@@ -12,7 +12,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -21,6 +21,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from nodalarc.address_blocks import (
+    DEFAULT_ROUTE,
+    SEGMENT_PREFIX,
+    address_blocks_by_body,
+    loopback_range,
+    segment_subnets,
+)
 from nodalarc.catalog_closure import CatalogReadDocument, CatalogReadView, load_catalog_object
 from nodalarc.catalog_refs import CatalogRef
 from nodalarc.configuration_yaml import load_configuration_yaml
@@ -57,9 +64,12 @@ from nodalarc.models.resolved_session import (
     router_node_ids,
 )
 from nodalarc.models.segment_session import (
+    LINK_STATE_PROTOCOLS,
     OSPF_BACKBONE_AREA,
     ROUTING_CAPABILITIES,
+    AggregateOf,
     Dispatch,
+    RoutingBoundary,
     RoutingDomain,
     RoutingTimers,
     SegmentSessionConfig,
@@ -89,10 +99,6 @@ from nodalarc.runtime_support import (
 from nodalarc.tle import tle_mean_elements
 
 _NORMALIZE_RE = re.compile(r"[^a-z0-9-]+")
-# The resolver-owned IPv4 loopback pool for routers without an explicit
-# IPv4 loopback assignment. There is no IPv6 counterpart: an IPv6 loopback
-# exists only where the session declares one.
-_DEFAULT_LOOPBACK_IPV4_POOL = ipaddress.ip_network("100.64.0.0/10")
 
 
 class SessionResolutionError(ValueError):
@@ -289,6 +295,7 @@ def resolve_session_with_assets(
     _refuse_caps_beyond_terminals(resolved)
     _refuse_divergent_bfd_on_shared_interfaces(resolved)
     _refuse_ospf_instances_without_a_contiguous_backbone(resolved)
+    _refuse_written_networks_nobody_can_hold(resolved)
     workload_profiles = {
         reference: Profile.model_validate(_load_expected(reference, resolution_catalog, "profile"))
         for reference in sorted({node.profile for node in resolved_nodes})
@@ -424,7 +431,9 @@ def _check_runtime_support(
     for boundary in (
         cfg.routing.boundaries if cfg.routing is not None and cfg.routing.boundaries else ()
     ):
-        if feature := support.check_protocol_adapter(boundary.adapter):
+        if boundary.adapter is not None and (
+            feature := support.check_protocol_adapter(boundary.adapter)
+        ):
             unsupported.append(feature)
     if unsupported:
         raise UnsupportedFeatureError(unsupported)
@@ -1995,13 +2004,6 @@ def _wan_interfaces_for_site_node(
     return interfaces
 
 
-_SEGMENT_SUBNET_POOL: dict[AddressFamily, ipaddress.IPv4Network | ipaddress.IPv6Network] = {
-    "ipv4": ipaddress.ip_network("172.16.0.0/12"),
-    "ipv6": ipaddress.ip_network("fd00:da7a::/32"),
-}
-_SEGMENT_PREFIX: dict[AddressFamily, int] = {"ipv4": 24, "ipv6": 64}
-_DEFAULT_ROUTE: dict[AddressFamily, str] = {"ipv4": "0.0.0.0/0", "ipv6": "::/0"}
-
 # A segment's allocation key: (site id or carrier runtime id, segment id).
 _SegmentKey = tuple[str, str]
 
@@ -2038,17 +2040,24 @@ def _allocate_segment_addressing(
 ) -> tuple[list[_RuntimeNode], tuple[ResolvedEthernetSegment, ...]]:
     """Allocate every Ethernet segment subnet and member address.
 
-    Deterministic by stable ids: segments order by (site, segment id) and
-    receive consecutive subnets from the resolver-owned pools; within a
-    segment, routed environments order before hosts, each class sorted by
-    node id, and receive consecutive host addresses. Every segment is
-    IPv4. A segment is IPv6 exactly when a member originates it into IPv6:
-    only then does it receive an IPv6 subnet and each member an IPv6
-    address. Ground-placed environments receive an IPv4 loopback from the
-    resolver-owned loopback pool; an IPv6 loopback exists only where an
-    addressing assignment declares one. Symbolic origination resolves
-    against the allocated subnets for every node that declares it.
+    Everything comes from the block of the body the node is on or orbits
+    (``nodalarc.address_blocks``). Deterministic by stable ids: a body's
+    segments order by (site, segment id) and receive consecutive subnets;
+    within a segment, routed environments order before hosts, each class
+    sorted by node id, and receive consecutive host addresses. Every segment
+    is IPv4. A segment is IPv6 exactly when a member originates it into
+    IPv6: only then does it receive an IPv6 subnet and each member an IPv6
+    address. Ground-placed environments receive an IPv4 loopback; an IPv6
+    loopback exists only where an addressing assignment declares one.
+    Symbolic origination resolves against the allocated subnets for every
+    node that declares it.
     """
+    blocks = address_blocks_by_body(item.node.body for item in nodes)
+    body_of_segment = {
+        (site_id, segment): item.node.body
+        for item in nodes
+        for _, site_id, segment in item.ethernet_bindings
+    }
     segment_keys = sorted(
         {(site_id, segment) for item in nodes for _, site_id, segment in item.ethernet_bindings}
     )
@@ -2057,15 +2066,19 @@ def _allocate_segment_addressing(
     }
     subnet_by_key: dict[_SegmentKey, dict[AddressFamily, Any]] = {key: {} for key in segment_keys}
     for family in ADDRESS_FAMILIES:
-        subnets = _SEGMENT_SUBNET_POOL[family].subnets(new_prefix=_SEGMENT_PREFIX[family])
+        subnets = {
+            body: segment_subnets(by_family[family], family) for body, by_family in blocks.items()
+        }
         for key in segment_keys:
             if family == "ipv6" and key not in ipv6_keys:
                 continue
+            body = body_of_segment[key]
             try:
-                subnet_by_key[key][family] = next(subnets)
-            except StopIteration:  # pragma: no cover - 4096 /24s deep
+                subnet_by_key[key][family] = next(subnets[body])
+            except StopIteration:
                 raise SessionResolutionError(
-                    f"segment {family} subnet pool exhausted allocating {key[0]}/{key[1]}"
+                    f"the {family} address block of {body}, {blocks[body][family]}, has no "
+                    f"network left for segment {key[0]}/{key[1]}"
                 ) from None
 
     def _segment_order(item: _RuntimeNode) -> tuple[int, str]:
@@ -2082,7 +2095,7 @@ def _allocate_segment_addressing(
         for item in sorted(members, key=_segment_order):
             try:
                 allocated = {
-                    family: f"{next(family_hosts)}/{_SEGMENT_PREFIX[family]}"
+                    family: f"{next(family_hosts)}/{SEGMENT_PREFIX[family]}"
                     for family, family_hosts in hosts.items()
                 }
             except StopIteration:
@@ -2093,15 +2106,14 @@ def _allocate_segment_addressing(
                 **allocated
             )
 
-    existing_ipv4, _ = _existing_loopback_addresses(nodes)
-    lo_ipv4 = _available_host_addresses(_DEFAULT_LOOPBACK_IPV4_POOL, existing_ipv4)
+    lo_ipv4 = _free_loopbacks(nodes)
 
     next_nodes: list[_RuntimeNode] = []
     for item in sorted(nodes, key=lambda entry: entry.node.node_id):
         update: dict[str, Any] = {}
         if item.ethernet_bindings:
             update["interfaces"] = ResolvedNodeInterfaces(
-                lo0=ResolvedInterfaceAddress(ipv4=f"{next(lo_ipv4)}/32"),
+                lo0=ResolvedInterfaceAddress(ipv4=f"{next(lo_ipv4[item.node.body])}/32"),
                 ethernet={
                     interface: address_by_node_segment[(item.node.node_id, (site_id, segment))]
                     for interface, site_id, segment in item.ethernet_bindings
@@ -2143,7 +2155,7 @@ def _resolve_origination(
     for family in ADDRESS_FAMILIES:
         prefixes: list[str] = []
         for key in _origination_entries(item, family):
-            prefix = _DEFAULT_ROUTE[family] if key is None else str(subnet_by_key[key][family])
+            prefix = DEFAULT_ROUTE[family] if key is None else str(subnet_by_key[key][family])
             if prefix not in prefixes:
                 prefixes.append(prefix)
         if prefixes:
@@ -2279,8 +2291,7 @@ def _apply_default_generated_space_loopbacks(nodes: list[_RuntimeNode]) -> list[
     nodes is not masked.
     """
 
-    existing_ipv4, _ = _existing_loopback_addresses(nodes)
-    ipv4_iter = _available_host_addresses(_DEFAULT_LOOPBACK_IPV4_POOL, existing_ipv4)
+    lo_ipv4 = _free_loopbacks(nodes)
 
     next_nodes: list[_RuntimeNode] = []
     for item in nodes:
@@ -2293,7 +2304,7 @@ def _apply_default_generated_space_loopbacks(nodes: list[_RuntimeNode]) -> list[
         ):
             next_nodes.append(item)
             continue
-        ipv4 = f"{next(ipv4_iter)}/32"
+        ipv4 = f"{next(lo_ipv4[node.body])}/32"
         if interfaces is None:
             interfaces = ResolvedNodeInterfaces(lo0=ResolvedInterfaceAddress(ipv4=ipv4))
         else:
@@ -2320,14 +2331,18 @@ def _existing_loopback_addresses(
     return ipv4, ipv6
 
 
-def _available_host_addresses(
-    network: ipaddress.IPv4Network | ipaddress.IPv6Network,
-    reserved: set[ipaddress.IPv4Address] | set[ipaddress.IPv6Address],
-):
-    for address in network.hosts():
-        if address not in reserved:
-            yield address
-    raise SessionResolutionError(f"resolver loopback pool {network} is exhausted")
+def _free_loopbacks(nodes: list[_RuntimeNode]) -> dict[str, Iterator[ipaddress.IPv4Address]]:
+    """The IPv4 loopbacks each body's block still has, given what the nodes already hold."""
+    held, _ = _existing_loopback_addresses(nodes)
+
+    def free(body: str, addresses: ipaddress.IPv4Network) -> Iterator[ipaddress.IPv4Address]:
+        for address in addresses.hosts():
+            if address not in held:
+                yield address
+        raise SessionResolutionError(f"the loopbacks of {body}, {addresses}, are all taken")
+
+    blocks = address_blocks_by_body(item.node.body for item in nodes)
+    return {body: free(body, loopback_range(block["ipv4"])) for body, block in blocks.items()}
 
 
 def _merge_loopback_assignment(
@@ -3986,6 +4001,12 @@ def _enforce_link_rule_constraints(resolved: ResolvedSession, candidates: tuple[
                 )
 
 
+def _boundary_name(index: int, boundary: RoutingBoundary) -> str:
+    """How an error names a boundary, which has no id of its own."""
+    where = f"over {boundary.over!r}" if boundary.over is not None else "at shared routers"
+    return f"routing boundary {index} {where}"
+
+
 def _check_boundary_references(cfg: SegmentSessionConfig) -> None:
     """Every name a routing boundary holds is declared by the session.
 
@@ -4000,17 +4021,15 @@ def _check_boundary_references(cfg: SegmentSessionConfig) -> None:
     rule_ids = {rule.id for rule in cfg.link_rules or ()}
     domain_ids = {domain.id for domain in cfg.routing.domains}
     for boundary_index, boundary in enumerate(cfg.routing.boundaries or ()):
-        if boundary.over not in rule_ids:
-            raise SessionResolutionError(
-                f"routing boundary over {boundary.over!r} names no declared link rule"
-            )
+        name = _boundary_name(boundary_index, boundary)
+        if boundary.over is not None and boundary.over not in rule_ids:
+            raise SessionResolutionError(f"{name} names no declared link rule")
         for export_index, export in enumerate(boundary.export):
             for field_name, domain_id in (("from", export.from_), ("to", export.to)):
                 if domain_id not in domain_ids:
                     raise SessionResolutionError(
-                        f"routing boundary {boundary_index} over {boundary.over!r} export "
-                        f"{export_index} {field_name!r} names undeclared routing domain "
-                        f"{domain_id!r}"
+                        f"{name} export {export_index} {field_name!r} names undeclared routing "
+                        f"domain {domain_id!r}"
                     )
 
 
@@ -4023,10 +4042,11 @@ def _validate_routing_boundaries(
     must be real. ``_check_boundary_references`` has already found every
     rule and domain a boundary names.
 
-    1. Every boundary's ``over`` names an enabled, non-access rule; its
-       exports join exactly two domains, and each endpoint's nodes all
+    1. The exports of a boundary join exactly two domains. A boundary over a
+       link names an enabled, non-access rule, and each endpoint's nodes all
        participate in the same one of the two, opposite to the other
-       endpoint's. Endpoint nodes may also participate in other domains.
+       endpoint's. Endpoint nodes may also participate in other domains. A
+       boundary without a link needs a router in both domains.
     2. A non-access rule that can connect two routers sharing no routing
        domain must be covered by a boundary. A link between such routers
        belongs to no domain, so without a boundary the session declares no
@@ -4042,27 +4062,29 @@ def _validate_routing_boundaries(
             }
     boundary_rule_ids: set[str] = set()
 
-    for boundary in cfg.routing.boundaries or () if cfg.routing is not None else ():
-        rule = rules_by_id[boundary.over]
-        if not rule.enabled:
-            raise SessionResolutionError(
-                f"routing boundary over {boundary.over!r} names a disabled link rule"
-            )
-        if rule.kind == "access":
-            raise SessionResolutionError(
-                f"routing boundary over {boundary.over!r} names an access rule; "
-                "boundaries run over fixed inter-domain links"
-            )
+    declared = cfg.routing.boundaries or () if cfg.routing is not None else ()
+    for index, boundary in enumerate(declared):
+        name = _boundary_name(index, boundary)
         for export in boundary.export:
             if export.from_ == export.to:
                 raise SessionResolutionError(
-                    f"routing boundary export from/to must differ; got {export.from_!r}"
+                    f"{name} export from/to must differ; got {export.from_!r}"
                 )
         pair = {domain_id for export in boundary.export for domain_id in (export.from_, export.to)}
         if len(pair) != 2:
             raise SessionResolutionError(
-                f"routing boundary over {boundary.over!r} exports between domains "
-                f"{sorted(pair)}; a boundary joins exactly two domains"
+                f"{name} exports between domains {sorted(pair)}; a boundary joins exactly two "
+                "domains"
+            )
+        if boundary.over is None:
+            _check_shared_routers(name, [item for item in domains if item.domain_id in pair])
+            continue
+        rule = rules_by_id[boundary.over]
+        if not rule.enabled:
+            raise SessionResolutionError(f"{name} names a disabled link rule")
+        if rule.kind == "access":
+            raise SessionResolutionError(
+                f"{name} names an access rule; boundaries run over fixed inter-domain links"
             )
         sides: list[str] = []
         for endpoint_index, endpoint in enumerate(rule.endpoints):
@@ -4077,15 +4099,15 @@ def _validate_routing_boundaries(
             )
             if len(reached) != 1 or not wholly:
                 raise SessionResolutionError(
-                    f"routing boundary over {boundary.over!r} endpoint {endpoint_index} "
-                    f"spans routing domains {sorted(reached)}; each boundary endpoint must "
-                    f"resolve wholly to one of the boundary's domains {sorted(pair)}"
+                    f"{name} endpoint {endpoint_index} spans routing domains {sorted(reached)}; "
+                    "each boundary endpoint must resolve wholly to one of the boundary's domains "
+                    f"{sorted(pair)}"
                 )
             sides.append(next(iter(reached)))
         if sides[0] == sides[1]:
             raise SessionResolutionError(
-                f"routing boundary over {boundary.over!r} has both endpoints in routing "
-                f"domain {sides[0]!r}; boundary endpoints must be in opposite domains"
+                f"{name} has both endpoints in routing domain {sides[0]!r}; boundary endpoints "
+                "must be in opposite domains"
             )
         boundary_rule_ids.add(rule.rule_id)
 
@@ -4110,6 +4132,48 @@ def _validate_routing_boundaries(
                         f"{sorted(left_domains | right_domains)} without a routing boundary; "
                         "declare a boundary over it or keep the rule inside shared domains"
                     )
+
+
+def _refuse_written_networks_nobody_can_hold(resolved: ResolvedSession) -> None:
+    """A network an export writes out is of a family its router can carry. A domain's block has
+    no route in a family the router does not carry; a written network there is an error."""
+    declared = resolved.routing.boundaries or () if resolved.routing is not None else ()
+    for item in resolved.boundary_imports():
+        if isinstance(item.export.prefixes, AggregateOf):
+            continue
+        for family in ADDRESS_FAMILIES:
+            written = [p for p in item.export.prefixes if (":" in p) == (family == "ipv6")]
+            if written and not resolved.carries_boundary(item, family):
+                toward = f" toward {item.peer_id!r}" if item.peer_id is not None else ""
+                raise SessionResolutionError(
+                    f"{_boundary_name(declared.index(item.boundary), item.boundary)} exports "
+                    f"{', '.join(written)} to {item.node_id!r}{toward}, which carries no {family}"
+                )
+
+
+def _check_shared_routers(name: str, pair: list[ResolvedRoutingDomain]) -> None:
+    """Two domains can meet at their shared routers: there is one, each domain has a router
+    outside the other, and each runs a protocol that carries the routes further."""
+    first, second = pair
+    shared = set(first.node_ids) & set(second.node_ids)
+    if not shared:
+        raise SessionResolutionError(
+            f"{name}: no router belongs to both {first.domain_id!r} and {second.domain_id!r}; "
+            "select one into both domains, or name the link rule that joins them with `over` and "
+            "`adapter`"
+        )
+    for domain in pair:
+        if domain.protocol not in LINK_STATE_PROTOCOLS:
+            raise SessionResolutionError(
+                f"{name}: domain {domain.domain_id!r} runs {domain.protocol}, which carries no "
+                "routes from one router to the next; its two domains run IS-IS or OSPF"
+            )
+        if set(domain.node_ids) <= shared:
+            other = second if domain is first else first
+            raise SessionResolutionError(
+                f"{name}: every router of {domain.domain_id!r} also belongs to "
+                f"{other.domain_id!r}, so there is nothing of its own to announce"
+            )
 
 
 def _allocate_sid_blocks(domains: tuple[ResolvedRoutingDomain, ...]) -> list[SidBlock]:

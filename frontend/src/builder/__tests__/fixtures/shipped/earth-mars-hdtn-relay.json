@@ -1,32 +1,6 @@
 {
   "compile": {
     "canonical_session_json": {
-      "addressing": {
-        "loopbacks": [
-          {
-            "allocation": "by_node_order",
-            "applies_to": {
-              "any": [
-                {
-                  "segment": "mars_relays"
-                },
-                {
-                  "segment": "earth_relay"
-                },
-                {
-                  "segment": "mars_bases"
-                },
-                {
-                  "segment": "earth_ogs"
-                }
-              ]
-            },
-            "id": "node_loopbacks",
-            "ipv4_pool": "10.255.0.0/16",
-            "prefix_length": 32
-          }
-        ]
-      },
       "dispatch": {
         "latency_authority": "ome",
         "max_latency_age_ticks": 10
@@ -243,21 +217,17 @@
             "adapter": "static_ip",
             "export": [
               {
-                "export_node_loopbacks": true,
                 "from": "mars_domain",
-                "install_via": "peer_loopback",
                 "prefixes": {
                   "aggregate_of": "originated"
                 },
                 "to": "earth_domain"
               },
               {
-                "export_node_loopbacks": true,
                 "from": "earth_domain",
-                "install_via": "peer_loopback",
-                "prefixes": {
-                  "aggregate_of": "originated"
-                },
+                "prefixes": [
+                  "0.0.0.0/0"
+                ],
                 "to": "mars_domain"
               }
             ],
@@ -536,12 +506,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.7.1/24",
-                "ipv6": "fd00:da7a:0:7::1/64"
+                "ipv4": "10.17.4.1/24",
+                "ipv6": "fd00:da7a:100:4::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.1/32",
+              "ipv4": "10.16.0.9/32",
               "ipv6": null
             }
           },
@@ -551,10 +521,10 @@
           "node_id": "mars-relays-mto",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.7.0/24"
+              "10.17.4.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:7::/64"
+              "fd00:da7a:100:4::/64"
             ]
           },
           "plane": null,
@@ -683,12 +653,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.7.2/24",
-                "ipv6": "fd00:da7a:0:7::2/64"
+                "ipv4": "10.17.4.2/24",
+                "ipv6": "fd00:da7a:100:4::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.2/32",
+              "ipv4": "10.16.0.10/32",
               "ipv6": null
             }
           },
@@ -724,12 +694,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.6.1/24",
-                "ipv6": "fd00:da7a:0:6::1/64"
+                "ipv4": "10.17.3.1/24",
+                "ipv6": "fd00:da7a:100:3::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.3/32",
+              "ipv4": "10.16.0.7/32",
               "ipv6": null
             }
           },
@@ -739,10 +709,10 @@
           "node_id": "mars-relays-mro",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.6.0/24"
+              "10.17.3.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:6::/64"
+              "fd00:da7a:100:3::/64"
             ]
           },
           "plane": null,
@@ -839,12 +809,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.6.2/24",
-                "ipv6": "fd00:da7a:0:6::2/64"
+                "ipv4": "10.17.3.2/24",
+                "ipv6": "fd00:da7a:100:3::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.4/32",
+              "ipv4": "10.16.0.8/32",
               "ipv6": null
             }
           },
@@ -880,12 +850,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.8.1/24",
-                "ipv6": "fd00:da7a:0:8::1/64"
+                "ipv4": "10.17.5.1/24",
+                "ipv6": "fd00:da7a:100:5::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.5/32",
+              "ipv4": "10.16.0.11/32",
               "ipv6": null
             }
           },
@@ -895,10 +865,10 @@
           "node_id": "mars-relays-tgo",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.8.0/24"
+              "10.17.5.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:8::/64"
+              "fd00:da7a:100:5::/64"
             ]
           },
           "plane": null,
@@ -995,12 +965,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.8.2/24",
-                "ipv6": "fd00:da7a:0:8::2/64"
+                "ipv4": "10.17.5.2/24",
+                "ipv6": "fd00:da7a:100:5::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.6/32",
+              "ipv4": "10.16.0.12/32",
               "ipv6": null
             }
           },
@@ -1036,12 +1006,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.0.1/24",
+                "ipv4": "10.1.0.1/24",
                 "ipv6": "fd00:da7a::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.7/32",
+              "ipv4": "10.0.0.1/32",
               "ipv6": null
             }
           },
@@ -1051,7 +1021,7 @@
           "node_id": "earth-relay-geo",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.0.0/24"
+              "10.1.0.0/24"
             ],
             "ipv6": [
               "fd00:da7a::/64"
@@ -1149,12 +1119,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.0.2/24",
+                "ipv4": "10.1.0.2/24",
                 "ipv6": "fd00:da7a::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.8/32",
+              "ipv4": "10.0.0.2/32",
               "ipv6": null
             }
           },
@@ -1182,12 +1152,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.5.1/24",
-                "ipv6": "fd00:da7a:0:5::1/64"
+                "ipv4": "10.17.2.1/24",
+                "ipv6": "fd00:da7a:100:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.9/32",
+              "ipv4": "10.16.0.5/32",
               "ipv6": null
             }
           },
@@ -1197,10 +1167,10 @@
           "node_id": "mars-jezero-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.5.0/24"
+              "10.17.2.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:5::/64"
+              "fd00:da7a:100:2::/64"
             ]
           },
           "plane": null,
@@ -1280,12 +1250,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.5.2/24",
-                "ipv6": "fd00:da7a:0:5::2/64"
+                "ipv4": "10.17.2.2/24",
+                "ipv6": "fd00:da7a:100:2::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.10/32",
+              "ipv4": "10.16.0.6/32",
               "ipv6": null
             }
           },
@@ -1319,12 +1289,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.4.1/24",
-                "ipv6": "fd00:da7a:0:4::1/64"
+                "ipv4": "10.17.1.1/24",
+                "ipv6": "fd00:da7a:100:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.11/32",
+              "ipv4": "10.16.0.3/32",
               "ipv6": null
             }
           },
@@ -1334,10 +1304,10 @@
           "node_id": "mars-gale-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.4.0/24"
+              "10.17.1.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:4::/64"
+              "fd00:da7a:100:1::/64"
             ]
           },
           "plane": null,
@@ -1417,12 +1387,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.4.2/24",
-                "ipv6": "fd00:da7a:0:4::2/64"
+                "ipv4": "10.17.1.2/24",
+                "ipv6": "fd00:da7a:100:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.12/32",
+              "ipv4": "10.16.0.4/32",
               "ipv6": null
             }
           },
@@ -1456,12 +1426,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.3.1/24",
-                "ipv6": "fd00:da7a:0:3::1/64"
+                "ipv4": "10.17.0.1/24",
+                "ipv6": "fd00:da7a:100::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.13/32",
+              "ipv4": "10.16.0.1/32",
               "ipv6": null
             }
           },
@@ -1471,10 +1441,10 @@
           "node_id": "mars-arcadia-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.3.0/24"
+              "10.17.0.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:3::/64"
+              "fd00:da7a:100::/64"
             ]
           },
           "plane": null,
@@ -1554,12 +1524,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.3.2/24",
-                "ipv6": "fd00:da7a:0:3::2/64"
+                "ipv4": "10.17.0.2/24",
+                "ipv6": "fd00:da7a:100::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.14/32",
+              "ipv4": "10.16.0.2/32",
               "ipv6": null
             }
           },
@@ -1593,12 +1563,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.1/24",
+                "ipv4": "10.1.1.1/24",
                 "ipv6": "fd00:da7a:0:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.15/32",
+              "ipv4": "10.0.0.3/32",
               "ipv6": null
             }
           },
@@ -1608,7 +1578,7 @@
           "node_id": "earth-us-ca-table-mountain-dtn-ogs-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.1.0/24"
+              "10.1.1.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:1::/64"
@@ -1687,12 +1657,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.2/24",
+                "ipv4": "10.1.1.2/24",
                 "ipv6": "fd00:da7a:0:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.16/32",
+              "ipv4": "10.0.0.4/32",
               "ipv6": null
             }
           },
@@ -1726,12 +1696,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.2.1/24",
+                "ipv4": "10.1.2.1/24",
                 "ipv6": "fd00:da7a:0:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.17/32",
+              "ipv4": "10.0.0.5/32",
               "ipv6": null
             }
           },
@@ -1741,7 +1711,7 @@
           "node_id": "earth-us-hi-haleakala-dtn-ogs-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.2.0/24"
+              "10.1.2.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:2::/64"
@@ -1820,12 +1790,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.2.2/24",
+                "ipv4": "10.1.2.2/24",
                 "ipv6": "fd00:da7a:0:2::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.18/32",
+              "ipv4": "10.0.0.6/32",
               "ipv6": null
             }
           },

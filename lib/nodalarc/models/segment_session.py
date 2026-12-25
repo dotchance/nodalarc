@@ -16,7 +16,6 @@ from nodalarc.model_validation import (
     Identifier,
     Ipv4Network,
     Ipv6Network,
-    NonEmptyReference,
     NonNegativeInteger,
     PositiveFiniteFloat,
     PositiveInteger,
@@ -431,17 +430,20 @@ def _validate_protocol_area_id(protocol: str, area_id: str) -> None:
 
 
 class AggregateOf(BaseModel):
-    """Announces the networks another domain's routers announce themselves."""
+    """Announces a domain's addresses as one route."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     aggregate_of: Literal["originated"] = Field(
-        description="Only `originated` exists: the networks that routers of the `from` domain originate.",
+        description=(
+            "Only `originated` exists: the address block that the routers of the `from` domain "
+            "take their addresses from."
+        ),
     )
 
 
 class ExportRule(BaseModel):
-    """Networks of one domain that another one gets routes to."""
+    """What one routing domain announces to another."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -453,42 +455,42 @@ class ExportRule(BaseModel):
         description="Domain that gets the routes.",
     )
     prefixes: tuple[Ipv4Network | Ipv6Network, ...] | AggregateOf = Field(
-        description="Networks to announce: a list you write, or those the domain originates.",
-    )
-    export_node_loopbacks: StrictBoolean | None = Field(
-        default=None,
         description=(
-            "Set it to true to announce the loopback address of every router in the `from` domain "
-            "as well."
-        ),
-    )
-    install_via: Literal["peer_loopback"] | NonEmptyReference | None = Field(
-        default=None,
-        description=(
-            "Next hop or interface of the routes. `peer_loopback`, also used without this field, is "
-            "the loopback of the router at the other end of the link."
+            "What to announce: the domain's address block, or networks you write. `0.0.0.0/0` is "
+            "a default route."
         ),
     )
 
 
 class RoutingBoundary(BaseModel):
-    """Joins two routing domains across one link rule."""
+    """Lets two routing domains reach each other."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    over: Identifier = Field(
-        description="Link rule whose links join the two domains.",
-    )
-    adapter: RoutingBoundaryAdapter = Field(
+    over: Identifier | None = Field(
+        default=None,
         description=(
-            "`static_ip` joins them with static routes. `bgp` and `dtn_bundle` are not supported "
-            "yet."
+            "Link rule whose links join the two domains. Without it, they meet at every router "
+            "that belongs to both."
+        ),
+    )
+    adapter: RoutingBoundaryAdapter | None = Field(
+        default=None,
+        description=(
+            "How routes cross the links of `over`: `static_ip` uses static routes. `bgp` and "
+            "`dtn_bundle` are not supported yet. State it together with `over`."
         ),
     )
     export: tuple[ExportRule, ...] = Field(
         min_length=1,
         description="What each domain announces to the other.",
     )
+
+    @model_validator(mode="after")
+    def _a_link_and_how_to_cross_it(self) -> RoutingBoundary:
+        if (self.over is None) != (self.adapter is None):
+            raise ValueError("a routing boundary states both `over` and `adapter`, or neither")
+        return self
 
 
 class Routing(BaseModel):
@@ -502,7 +504,7 @@ class Routing(BaseModel):
     )
     boundaries: tuple[RoutingBoundary, ...] | None = Field(
         default=None,
-        description="Where two domains meet.",
+        description="Which domains reach each other, and how.",
     )
 
     @model_validator(mode="after")

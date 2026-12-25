@@ -198,11 +198,6 @@ def test_choice_options_read_as_grammar_terms(tmp_path: Path) -> None:
         "List of IPv4 networks or IPv6 networks",
         "Aggregate of",
     ]
-    assert _option_labels(boundaries, "/boundaries/0/export/0/install_via") == [
-        "Peer loopback",
-        "Text",
-        "Not set",
-    ]
 
     drafts = BuilderCatalogDraftService(_context(tmp_path))
     terminal = drafts.new(CatalogDraftNewRequest(family="terminals", object_id="labels"))

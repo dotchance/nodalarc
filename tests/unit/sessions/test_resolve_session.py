@@ -534,7 +534,7 @@ def test_a_link_runs_each_domain_its_two_routers_share() -> None:
 
 @pytest.mark.parametrize(
     ("removed_domain", "field_name"),
-    [("earth_domain", "from"), ("luna_domain", "to")],
+    [("luna_domain", "from"), ("earth_domain", "to")],
 )
 def test_a_boundary_naming_an_undeclared_domain_is_refused_as_that_boundary(
     removed_domain: str,
@@ -555,7 +555,7 @@ def test_a_boundary_naming_an_undeclared_domain_is_refused_as_that_boundary(
         resolver_module.resolve_session(session, catalog=shipped_read_view())
 
     assert str(refused.value) == (
-        f"routing boundary 0 over 'geo_to_luna' export 0 '{field_name}' names undeclared "
+        f"routing boundary 0 at shared routers export 0 '{field_name}' names undeclared "
         f"routing domain '{removed_domain}'"
     )
 

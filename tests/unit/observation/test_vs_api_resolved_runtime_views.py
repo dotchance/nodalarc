@@ -160,7 +160,7 @@ def test_a_router_in_two_instances_reports_each_instance_with_its_own_areas():
     assert not (isis.area_border or ospf.area_border or isis.as_boundary or ospf.as_boundary)
 
 
-def test_the_luna_boundary_relays_are_reported_as_as_boundary_routers():
+def test_the_moon_relays_are_reported_in_both_domains_and_as_as_boundary_routers():
     path = Path("catalog/nodalarc/sessions/earth-leo-heo-geo-luna-reachability.yaml")
     resolution = resolve_session_with_assets(
         yaml.safe_load(path.read_text(encoding="utf-8")),
@@ -172,14 +172,19 @@ def test_the_luna_boundary_relays_are_reported_as_as_boundary_routers():
         for node_id, items in routing_instances_by_node_id(resolution.resolved).items()
     }
 
-    assert instances["luna-relay-sat-p00s00"]["luna_domain"].as_boundary
-    assert instances["geo-relay-sat-p00s00"]["earth_domain"].as_boundary
+    relay = instances["luna-relay-sat-p00s00"]
+    assert {name: item.protocol for name, item in relay.items()} == {
+        "earth_domain": "isis",
+        "luna_domain": "ospf",
+    }
+    assert all(item.as_boundary for item in relay.values())
+    assert not instances["geo-relay-sat-p00s00"]["earth_domain"].as_boundary
     # One flat area per instance: no area border routers.
     assert not any(
         instance.area_border for items in instances.values() for instance in items.values()
     )
-    assert instances["luna-relay-sat-p00s00"]["luna_domain"].areas == ("49.0001",)
-    assert instances["geo-relay-sat-p00s00"]["earth_domain"].areas == ("49.0001",)
+    assert relay["earth_domain"].areas == ("49.0001",)
+    assert relay["luna_domain"].areas == ("0.0.0.0",)
 
 
 def test_session_context_refuses_data_that_differs_from_the_recorded_files():

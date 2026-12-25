@@ -1,56 +1,6 @@
 {
   "compile": {
     "canonical_session_json": {
-      "addressing": {
-        "loopbacks": [
-          {
-            "allocation": "by_node_order",
-            "applies_to": {
-              "any": [
-                {
-                  "segment": "leo"
-                },
-                {
-                  "segment": "geo_relay"
-                },
-                {
-                  "segment": "luna_relay"
-                },
-                {
-                  "segment": "client_ground"
-                },
-                {
-                  "segment": "relay_ground"
-                },
-                {
-                  "segment": "luna_ground"
-                },
-                {
-                  "segment": "dtn_earth_ground"
-                },
-                {
-                  "segment": "dtn_luna_ground"
-                },
-                {
-                  "segment": "mars_relays"
-                },
-                {
-                  "segment": "deep_space_relay"
-                },
-                {
-                  "segment": "mars_bases"
-                },
-                {
-                  "segment": "deep_space_ogs"
-                }
-              ]
-            },
-            "id": "node_loopbacks",
-            "ipv4_pool": "10.255.0.0/16",
-            "prefix_length": 32
-          }
-        ]
-      },
       "dispatch": {
         "latency_authority": "ome",
         "max_latency_age_ticks": 10
@@ -712,24 +662,38 @@
       "routing": {
         "boundaries": [
           {
+            "export": [
+              {
+                "from": "luna_domain",
+                "prefixes": {
+                  "aggregate_of": "originated"
+                },
+                "to": "earth_domain"
+              },
+              {
+                "from": "earth_domain",
+                "prefixes": [
+                  "0.0.0.0/0"
+                ],
+                "to": "luna_domain"
+              }
+            ]
+          },
+          {
             "adapter": "static_ip",
             "export": [
               {
-                "export_node_loopbacks": true,
                 "from": "mars_domain",
-                "install_via": "peer_loopback",
                 "prefixes": {
                   "aggregate_of": "originated"
                 },
                 "to": "deep_space_domain"
               },
               {
-                "export_node_loopbacks": true,
                 "from": "deep_space_domain",
-                "install_via": "peer_loopback",
-                "prefixes": {
-                  "aggregate_of": "originated"
-                },
+                "prefixes": [
+                  "0.0.0.0/0"
+                ],
                 "to": "mars_domain"
               }
             ],
@@ -741,7 +705,7 @@
             "area_assignment": {
               "strategy": "flat"
             },
-            "id": "earth_luna_domain",
+            "id": "earth_domain",
             "protocol": "isis",
             "selectors": [
               {
@@ -775,6 +739,22 @@
                       }
                     ]
                   },
+                  {
+                    "segment": "luna_relay"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "area_assignment": {
+              "strategy": "flat"
+            },
+            "id": "luna_domain",
+            "protocol": "ospf",
+            "selectors": [
+              {
+                "any": [
                   {
                     "segment": "luna_relay"
                   },
@@ -857,11 +837,6 @@
         },
         {
           "apply": {
-            "originated_prefixes": {
-              "ipv4": [
-                "default"
-              ]
-            },
             "scheduling": {
               "bbm_acquire_timeout_ticks": 1,
               "cross_tenant_displacement": "off",
@@ -961,11 +936,6 @@
         },
         {
           "apply": {
-            "originated_prefixes": {
-              "ipv4": [
-                "default"
-              ]
-            },
             "scheduling": {
               "bbm_acquire_timeout_ticks": 1,
               "cross_tenant_displacement": "off",
@@ -1975,7 +1945,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.1/32",
+              "ipv4": "10.0.0.13/32",
               "ipv6": null
             }
           },
@@ -1994,7 +1964,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2110,7 +2080,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.2/32",
+              "ipv4": "10.0.0.14/32",
               "ipv6": null
             }
           },
@@ -2129,7 +2099,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2245,7 +2215,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.3/32",
+              "ipv4": "10.0.0.15/32",
               "ipv6": null
             }
           },
@@ -2264,7 +2234,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2380,7 +2350,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.4/32",
+              "ipv4": "10.0.0.16/32",
               "ipv6": null
             }
           },
@@ -2399,7 +2369,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2515,7 +2485,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.5/32",
+              "ipv4": "10.0.0.17/32",
               "ipv6": null
             }
           },
@@ -2534,7 +2504,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2650,7 +2620,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.6/32",
+              "ipv4": "10.0.0.18/32",
               "ipv6": null
             }
           },
@@ -2669,7 +2639,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2785,7 +2755,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.7/32",
+              "ipv4": "10.0.0.19/32",
               "ipv6": null
             }
           },
@@ -2804,7 +2774,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -2920,7 +2890,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.8/32",
+              "ipv4": "10.0.0.20/32",
               "ipv6": null
             }
           },
@@ -2939,7 +2909,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3055,7 +3025,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.9/32",
+              "ipv4": "10.0.0.21/32",
               "ipv6": null
             }
           },
@@ -3074,7 +3044,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3190,7 +3160,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.10/32",
+              "ipv4": "10.0.0.22/32",
               "ipv6": null
             }
           },
@@ -3209,7 +3179,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3325,7 +3295,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.11/32",
+              "ipv4": "10.0.0.23/32",
               "ipv6": null
             }
           },
@@ -3344,7 +3314,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3460,7 +3430,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.12/32",
+              "ipv4": "10.0.0.24/32",
               "ipv6": null
             }
           },
@@ -3479,7 +3449,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3595,7 +3565,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.13/32",
+              "ipv4": "10.0.0.25/32",
               "ipv6": null
             }
           },
@@ -3614,7 +3584,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3730,7 +3700,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.14/32",
+              "ipv4": "10.0.0.26/32",
               "ipv6": null
             }
           },
@@ -3749,7 +3719,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -3865,7 +3835,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.15/32",
+              "ipv4": "10.0.0.27/32",
               "ipv6": null
             }
           },
@@ -3884,7 +3854,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4000,7 +3970,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.16/32",
+              "ipv4": "10.0.0.28/32",
               "ipv6": null
             }
           },
@@ -4019,7 +3989,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4135,7 +4105,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.17/32",
+              "ipv4": "10.0.0.29/32",
               "ipv6": null
             }
           },
@@ -4154,7 +4124,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4270,7 +4240,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.18/32",
+              "ipv4": "10.0.0.30/32",
               "ipv6": null
             }
           },
@@ -4289,7 +4259,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4405,7 +4375,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.19/32",
+              "ipv4": "10.0.0.31/32",
               "ipv6": null
             }
           },
@@ -4424,7 +4394,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4540,7 +4510,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.20/32",
+              "ipv4": "10.0.0.32/32",
               "ipv6": null
             }
           },
@@ -4559,7 +4529,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4675,7 +4645,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.21/32",
+              "ipv4": "10.0.0.33/32",
               "ipv6": null
             }
           },
@@ -4694,7 +4664,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4810,7 +4780,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.22/32",
+              "ipv4": "10.0.0.34/32",
               "ipv6": null
             }
           },
@@ -4829,7 +4799,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -4945,7 +4915,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.23/32",
+              "ipv4": "10.0.0.35/32",
               "ipv6": null
             }
           },
@@ -4964,7 +4934,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5080,7 +5050,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.24/32",
+              "ipv4": "10.0.0.36/32",
               "ipv6": null
             }
           },
@@ -5099,7 +5069,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5215,7 +5185,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.25/32",
+              "ipv4": "10.0.0.37/32",
               "ipv6": null
             }
           },
@@ -5234,7 +5204,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5350,7 +5320,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.26/32",
+              "ipv4": "10.0.0.38/32",
               "ipv6": null
             }
           },
@@ -5369,7 +5339,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5485,7 +5455,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.27/32",
+              "ipv4": "10.0.0.39/32",
               "ipv6": null
             }
           },
@@ -5504,7 +5474,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5620,7 +5590,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.28/32",
+              "ipv4": "10.0.0.40/32",
               "ipv6": null
             }
           },
@@ -5639,7 +5609,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5755,7 +5725,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.29/32",
+              "ipv4": "10.0.0.41/32",
               "ipv6": null
             }
           },
@@ -5774,7 +5744,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -5890,7 +5860,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.30/32",
+              "ipv4": "10.0.0.42/32",
               "ipv6": null
             }
           },
@@ -5909,7 +5879,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6025,7 +5995,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.31/32",
+              "ipv4": "10.0.0.43/32",
               "ipv6": null
             }
           },
@@ -6044,7 +6014,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6160,7 +6130,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.32/32",
+              "ipv4": "10.0.0.44/32",
               "ipv6": null
             }
           },
@@ -6179,7 +6149,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6295,7 +6265,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.33/32",
+              "ipv4": "10.0.0.45/32",
               "ipv6": null
             }
           },
@@ -6314,7 +6284,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6430,7 +6400,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.34/32",
+              "ipv4": "10.0.0.46/32",
               "ipv6": null
             }
           },
@@ -6449,7 +6419,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6565,7 +6535,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.35/32",
+              "ipv4": "10.0.0.47/32",
               "ipv6": null
             }
           },
@@ -6584,7 +6554,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6700,7 +6670,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.36/32",
+              "ipv4": "10.0.0.48/32",
               "ipv6": null
             }
           },
@@ -6719,7 +6689,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6835,7 +6805,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.37/32",
+              "ipv4": "10.0.0.49/32",
               "ipv6": null
             }
           },
@@ -6854,7 +6824,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -6970,7 +6940,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.38/32",
+              "ipv4": "10.0.0.50/32",
               "ipv6": null
             }
           },
@@ -6989,7 +6959,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7105,7 +7075,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.39/32",
+              "ipv4": "10.0.0.51/32",
               "ipv6": null
             }
           },
@@ -7124,7 +7094,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7240,7 +7210,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.40/32",
+              "ipv4": "10.0.0.52/32",
               "ipv6": null
             }
           },
@@ -7259,7 +7229,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7375,7 +7345,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.41/32",
+              "ipv4": "10.0.0.53/32",
               "ipv6": null
             }
           },
@@ -7394,7 +7364,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7510,7 +7480,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.42/32",
+              "ipv4": "10.0.0.54/32",
               "ipv6": null
             }
           },
@@ -7529,7 +7499,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7645,7 +7615,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.43/32",
+              "ipv4": "10.0.0.55/32",
               "ipv6": null
             }
           },
@@ -7664,7 +7634,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7780,7 +7750,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.44/32",
+              "ipv4": "10.0.0.56/32",
               "ipv6": null
             }
           },
@@ -7799,7 +7769,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -7915,7 +7885,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.45/32",
+              "ipv4": "10.0.0.57/32",
               "ipv6": null
             }
           },
@@ -7934,7 +7904,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8050,7 +8020,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.46/32",
+              "ipv4": "10.0.0.58/32",
               "ipv6": null
             }
           },
@@ -8069,7 +8039,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8185,7 +8155,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.47/32",
+              "ipv4": "10.0.0.59/32",
               "ipv6": null
             }
           },
@@ -8204,7 +8174,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8320,7 +8290,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.48/32",
+              "ipv4": "10.0.0.60/32",
               "ipv6": null
             }
           },
@@ -8339,7 +8309,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8455,7 +8425,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.49/32",
+              "ipv4": "10.0.0.61/32",
               "ipv6": null
             }
           },
@@ -8474,7 +8444,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8590,7 +8560,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.50/32",
+              "ipv4": "10.0.0.62/32",
               "ipv6": null
             }
           },
@@ -8609,7 +8579,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8725,7 +8695,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.51/32",
+              "ipv4": "10.0.0.63/32",
               "ipv6": null
             }
           },
@@ -8744,7 +8714,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8860,7 +8830,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.52/32",
+              "ipv4": "10.0.0.64/32",
               "ipv6": null
             }
           },
@@ -8879,7 +8849,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -8995,7 +8965,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.53/32",
+              "ipv4": "10.0.0.65/32",
               "ipv6": null
             }
           },
@@ -9014,7 +8984,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9130,7 +9100,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.54/32",
+              "ipv4": "10.0.0.66/32",
               "ipv6": null
             }
           },
@@ -9149,7 +9119,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9265,7 +9235,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.55/32",
+              "ipv4": "10.0.0.67/32",
               "ipv6": null
             }
           },
@@ -9284,7 +9254,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9400,7 +9370,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.56/32",
+              "ipv4": "10.0.0.68/32",
               "ipv6": null
             }
           },
@@ -9419,7 +9389,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9535,7 +9505,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.57/32",
+              "ipv4": "10.0.0.69/32",
               "ipv6": null
             }
           },
@@ -9554,7 +9524,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9670,7 +9640,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.58/32",
+              "ipv4": "10.0.0.70/32",
               "ipv6": null
             }
           },
@@ -9689,7 +9659,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9805,7 +9775,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.59/32",
+              "ipv4": "10.0.0.71/32",
               "ipv6": null
             }
           },
@@ -9824,7 +9794,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -9940,7 +9910,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.60/32",
+              "ipv4": "10.0.0.72/32",
               "ipv6": null
             }
           },
@@ -9959,7 +9929,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10075,7 +10045,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.61/32",
+              "ipv4": "10.0.0.73/32",
               "ipv6": null
             }
           },
@@ -10094,7 +10064,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10210,7 +10180,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.62/32",
+              "ipv4": "10.0.0.74/32",
               "ipv6": null
             }
           },
@@ -10229,7 +10199,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10345,7 +10315,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.63/32",
+              "ipv4": "10.0.0.75/32",
               "ipv6": null
             }
           },
@@ -10364,7 +10334,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10480,7 +10450,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.64/32",
+              "ipv4": "10.0.0.76/32",
               "ipv6": null
             }
           },
@@ -10499,7 +10469,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10615,7 +10585,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.65/32",
+              "ipv4": "10.0.0.77/32",
               "ipv6": null
             }
           },
@@ -10634,7 +10604,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10750,7 +10720,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.66/32",
+              "ipv4": "10.0.0.78/32",
               "ipv6": null
             }
           },
@@ -10769,7 +10739,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -10885,7 +10855,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.67/32",
+              "ipv4": "10.0.0.79/32",
               "ipv6": null
             }
           },
@@ -10904,7 +10874,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11024,7 +10994,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.68/32",
+              "ipv4": "10.0.0.80/32",
               "ipv6": null
             }
           },
@@ -11043,7 +11013,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11163,7 +11133,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.69/32",
+              "ipv4": "10.0.0.81/32",
               "ipv6": null
             }
           },
@@ -11182,7 +11152,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11302,7 +11272,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.70/32",
+              "ipv4": "10.0.0.82/32",
               "ipv6": null
             }
           },
@@ -11321,7 +11291,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11441,7 +11411,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.71/32",
+              "ipv4": "10.0.0.83/32",
               "ipv6": null
             }
           },
@@ -11460,7 +11430,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11580,7 +11550,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.72/32",
+              "ipv4": "10.0.0.84/32",
               "ipv6": null
             }
           },
@@ -11599,7 +11569,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11719,7 +11689,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.73/32",
+              "ipv4": "10.0.0.85/32",
               "ipv6": null
             }
           },
@@ -11738,7 +11708,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11858,7 +11828,7 @@
           "interfaces": {
             "ethernet": {},
             "lo0": {
-              "ipv4": "10.255.0.74/32",
+              "ipv4": "10.0.0.86/32",
               "ipv6": null
             }
           },
@@ -11877,7 +11847,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -11997,16 +11967,16 @@
           "interfaces": {
             "ethernet": {
               "bus0": {
-                "ipv4": "172.16.8.1/24",
+                "ipv4": "10.17.2.1/24",
                 "ipv6": null
               },
               "bus1": {
-                "ipv4": "172.16.9.1/24",
-                "ipv6": "fd00:da7a:0:8::1/64"
+                "ipv4": "10.17.3.1/24",
+                "ipv6": "fd00:da7a:100:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.75/32",
+              "ipv4": "10.16.0.5/32",
               "ipv6": null
             }
           },
@@ -12016,10 +11986,10 @@
           "node_id": "luna-relay-sat-p00s00",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.9.0/24"
+              "10.17.3.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:8::/64"
+              "fd00:da7a:100:2::/64"
             ]
           },
           "plane": null,
@@ -12031,8 +12001,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -12044,14 +12014,6 @@
                 },
                 {
                   "area_id": null,
-                  "name": "gnd0"
-                },
-                {
-                  "area_id": null,
-                  "name": "gnd1"
-                },
-                {
-                  "area_id": null,
                   "name": "isl2"
                 },
                 {
@@ -12060,6 +12022,33 @@
                 }
               ],
               "protocol": "isis"
+            },
+            {
+              "area_border": false,
+              "areas": [
+                "0.0.0.0"
+              ],
+              "as_boundary": true,
+              "domain_id": "luna_domain",
+              "interfaces": [
+                {
+                  "area_id": "0.0.0.0",
+                  "name": "bus0"
+                },
+                {
+                  "area_id": "0.0.0.0",
+                  "name": "bus1"
+                },
+                {
+                  "area_id": "0.0.0.0",
+                  "name": "gnd0"
+                },
+                {
+                  "area_id": "0.0.0.0",
+                  "name": "gnd1"
+                }
+              ],
+              "protocol": "ospf"
             }
           ],
           "segment_id": "luna_relay",
@@ -12146,12 +12135,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.9.2/24",
-                "ipv6": "fd00:da7a:0:8::2/64"
+                "ipv4": "10.17.3.2/24",
+                "ipv6": "fd00:da7a:100:2::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.76/32",
+              "ipv4": "10.16.0.6/32",
               "ipv6": null
             }
           },
@@ -12179,12 +12168,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.3.1/24",
+                "ipv4": "10.1.3.1/24",
                 "ipv6": "fd00:da7a:0:3::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.77/32",
+              "ipv4": "10.0.0.7/32",
               "ipv6": null
             }
           },
@@ -12194,8 +12183,7 @@
           "node_id": "earth-es-madrid-quic-lab-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "0.0.0.0/0",
-              "172.16.3.0/24"
+              "10.1.3.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:3::/64"
@@ -12210,8 +12198,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -12286,12 +12274,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.3.2/24",
+                "ipv4": "10.1.3.2/24",
                 "ipv6": "fd00:da7a:0:3::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.78/32",
+              "ipv4": "10.0.0.8/32",
               "ipv6": null
             }
           },
@@ -12325,12 +12313,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.2.1/24",
+                "ipv4": "10.1.2.1/24",
                 "ipv6": "fd00:da7a:0:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.79/32",
+              "ipv4": "10.0.0.5/32",
               "ipv6": null
             }
           },
@@ -12340,8 +12328,7 @@
           "node_id": "earth-cl-santiago-quic-relay-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.2.0/24",
-              "0.0.0.0/0"
+              "10.1.2.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:2::/64"
@@ -12356,8 +12343,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -12428,12 +12415,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.2.2/24",
+                "ipv4": "10.1.2.2/24",
                 "ipv6": "fd00:da7a:0:2::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.80/32",
+              "ipv4": "10.0.0.6/32",
               "ipv6": null
             }
           },
@@ -12443,7 +12430,7 @@
           "node_id": "earth-cl-santiago-quic-relay-gw2",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.2.0/24"
+              "10.1.2.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:2::/64"
@@ -12458,8 +12445,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -12526,12 +12513,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.7.1/24",
-                "ipv6": "fd00:da7a:0:7::1/64"
+                "ipv4": "10.17.1.1/24",
+                "ipv6": "fd00:da7a:100:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.81/32",
+              "ipv4": "10.16.0.3/32",
               "ipv6": null
             }
           },
@@ -12541,10 +12528,10 @@
           "node_id": "luna-artemis-quic-lab-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.7.0/24"
+              "10.17.1.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:7::/64"
+              "fd00:da7a:100:1::/64"
             ]
           },
           "plane": null,
@@ -12554,25 +12541,25 @@
             {
               "area_border": false,
               "areas": [
-                "49.0001"
+                "0.0.0.0"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "luna_domain",
               "interfaces": [
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "term0"
                 },
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "term1"
                 },
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "terr0"
                 }
               ],
-              "protocol": "isis"
+              "protocol": "ospf"
             }
           ],
           "segment_id": "luna_ground",
@@ -12624,12 +12611,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.7.2/24",
-                "ipv6": "fd00:da7a:0:7::2/64"
+                "ipv4": "10.17.1.2/24",
+                "ipv6": "fd00:da7a:100:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.82/32",
+              "ipv4": "10.16.0.4/32",
               "ipv6": null
             }
           },
@@ -12663,12 +12650,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.1/24",
+                "ipv4": "10.1.1.1/24",
                 "ipv6": "fd00:da7a:0:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.83/32",
+              "ipv4": "10.0.0.3/32",
               "ipv6": null
             }
           },
@@ -12678,8 +12665,7 @@
           "node_id": "earth-au-tidbinbilla-dtn-lab-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "0.0.0.0/0",
-              "172.16.1.0/24"
+              "10.1.1.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:1::/64"
@@ -12694,8 +12680,8 @@
               "areas": [
                 "49.0001"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "earth_domain",
               "interfaces": [
                 {
                   "area_id": null,
@@ -12770,12 +12756,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.1.2/24",
+                "ipv4": "10.1.1.2/24",
                 "ipv6": "fd00:da7a:0:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.84/32",
+              "ipv4": "10.0.0.4/32",
               "ipv6": null
             }
           },
@@ -12809,12 +12795,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.6.1/24",
-                "ipv6": "fd00:da7a:0:6::1/64"
+                "ipv4": "10.17.0.1/24",
+                "ipv6": "fd00:da7a:100::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.85/32",
+              "ipv4": "10.16.0.1/32",
               "ipv6": null
             }
           },
@@ -12824,10 +12810,10 @@
           "node_id": "luna-artemis-dtn-lab-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.6.0/24"
+              "10.17.0.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:6::/64"
+              "fd00:da7a:100::/64"
             ]
           },
           "plane": null,
@@ -12837,25 +12823,25 @@
             {
               "area_border": false,
               "areas": [
-                "49.0001"
+                "0.0.0.0"
               ],
-              "as_boundary": false,
-              "domain_id": "earth_luna_domain",
+              "as_boundary": true,
+              "domain_id": "luna_domain",
               "interfaces": [
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "term0"
                 },
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "term1"
                 },
                 {
-                  "area_id": null,
+                  "area_id": "0.0.0.0",
                   "name": "terr0"
                 }
               ],
-              "protocol": "isis"
+              "protocol": "ospf"
             }
           ],
           "segment_id": "dtn_luna_ground",
@@ -12907,12 +12893,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.6.2/24",
-                "ipv6": "fd00:da7a:0:6::2/64"
+                "ipv4": "10.17.0.2/24",
+                "ipv6": "fd00:da7a:100::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.86/32",
+              "ipv4": "10.16.0.2/32",
               "ipv6": null
             }
           },
@@ -12953,12 +12939,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.14.1/24",
-                "ipv6": "fd00:da7a:0:d::1/64"
+                "ipv4": "10.33.4.1/24",
+                "ipv6": "fd00:da7a:200:4::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.87/32",
+              "ipv4": "10.32.0.9/32",
               "ipv6": null
             }
           },
@@ -12968,10 +12954,10 @@
           "node_id": "mars-relays-mto",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.14.0/24"
+              "10.33.4.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:d::/64"
+              "fd00:da7a:200:4::/64"
             ]
           },
           "plane": null,
@@ -13100,12 +13086,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.14.2/24",
-                "ipv6": "fd00:da7a:0:d::2/64"
+                "ipv4": "10.33.4.2/24",
+                "ipv6": "fd00:da7a:200:4::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.88/32",
+              "ipv4": "10.32.0.10/32",
               "ipv6": null
             }
           },
@@ -13141,12 +13127,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.13.1/24",
-                "ipv6": "fd00:da7a:0:c::1/64"
+                "ipv4": "10.33.3.1/24",
+                "ipv6": "fd00:da7a:200:3::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.89/32",
+              "ipv4": "10.32.0.7/32",
               "ipv6": null
             }
           },
@@ -13156,10 +13142,10 @@
           "node_id": "mars-relays-mro",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.13.0/24"
+              "10.33.3.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:c::/64"
+              "fd00:da7a:200:3::/64"
             ]
           },
           "plane": null,
@@ -13256,12 +13242,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.13.2/24",
-                "ipv6": "fd00:da7a:0:c::2/64"
+                "ipv4": "10.33.3.2/24",
+                "ipv6": "fd00:da7a:200:3::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.90/32",
+              "ipv4": "10.32.0.8/32",
               "ipv6": null
             }
           },
@@ -13297,12 +13283,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.15.1/24",
-                "ipv6": "fd00:da7a:0:e::1/64"
+                "ipv4": "10.33.5.1/24",
+                "ipv6": "fd00:da7a:200:5::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.91/32",
+              "ipv4": "10.32.0.11/32",
               "ipv6": null
             }
           },
@@ -13312,10 +13298,10 @@
           "node_id": "mars-relays-tgo",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.15.0/24"
+              "10.33.5.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:e::/64"
+              "fd00:da7a:200:5::/64"
             ]
           },
           "plane": null,
@@ -13412,12 +13398,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.15.2/24",
-                "ipv6": "fd00:da7a:0:e::2/64"
+                "ipv4": "10.33.5.2/24",
+                "ipv6": "fd00:da7a:200:5::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.92/32",
+              "ipv4": "10.32.0.12/32",
               "ipv6": null
             }
           },
@@ -13453,12 +13439,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.0.1/24",
+                "ipv4": "10.1.0.1/24",
                 "ipv6": "fd00:da7a::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.93/32",
+              "ipv4": "10.0.0.1/32",
               "ipv6": null
             }
           },
@@ -13468,7 +13454,7 @@
           "node_id": "deep-space-relay-geo",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.0.0/24"
+              "10.1.0.0/24"
             ],
             "ipv6": [
               "fd00:da7a::/64"
@@ -13566,12 +13552,12 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "172.16.0.2/24",
+                "ipv4": "10.1.0.2/24",
                 "ipv6": "fd00:da7a::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.94/32",
+              "ipv4": "10.0.0.2/32",
               "ipv6": null
             }
           },
@@ -13599,12 +13585,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.12.1/24",
-                "ipv6": "fd00:da7a:0:b::1/64"
+                "ipv4": "10.33.2.1/24",
+                "ipv6": "fd00:da7a:200:2::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.95/32",
+              "ipv4": "10.32.0.5/32",
               "ipv6": null
             }
           },
@@ -13614,10 +13600,10 @@
           "node_id": "mars-jezero-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.12.0/24"
+              "10.33.2.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:b::/64"
+              "fd00:da7a:200:2::/64"
             ]
           },
           "plane": null,
@@ -13697,12 +13683,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.12.2/24",
-                "ipv6": "fd00:da7a:0:b::2/64"
+                "ipv4": "10.33.2.2/24",
+                "ipv6": "fd00:da7a:200:2::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.96/32",
+              "ipv4": "10.32.0.6/32",
               "ipv6": null
             }
           },
@@ -13736,12 +13722,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.11.1/24",
-                "ipv6": "fd00:da7a:0:a::1/64"
+                "ipv4": "10.33.1.1/24",
+                "ipv6": "fd00:da7a:200:1::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.97/32",
+              "ipv4": "10.32.0.3/32",
               "ipv6": null
             }
           },
@@ -13751,10 +13737,10 @@
           "node_id": "mars-gale-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.11.0/24"
+              "10.33.1.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:a::/64"
+              "fd00:da7a:200:1::/64"
             ]
           },
           "plane": null,
@@ -13834,12 +13820,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.11.2/24",
-                "ipv6": "fd00:da7a:0:a::2/64"
+                "ipv4": "10.33.1.2/24",
+                "ipv6": "fd00:da7a:200:1::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.98/32",
+              "ipv4": "10.32.0.4/32",
               "ipv6": null
             }
           },
@@ -13873,12 +13859,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.10.1/24",
-                "ipv6": "fd00:da7a:0:9::1/64"
+                "ipv4": "10.33.0.1/24",
+                "ipv6": "fd00:da7a:200::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.99/32",
+              "ipv4": "10.32.0.1/32",
               "ipv6": null
             }
           },
@@ -13888,10 +13874,10 @@
           "node_id": "mars-arcadia-dtn-base-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.10.0/24"
+              "10.33.0.0/24"
             ],
             "ipv6": [
-              "fd00:da7a:0:9::/64"
+              "fd00:da7a:200::/64"
             ]
           },
           "plane": null,
@@ -13971,12 +13957,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.10.2/24",
-                "ipv6": "fd00:da7a:0:9::2/64"
+                "ipv4": "10.33.0.2/24",
+                "ipv6": "fd00:da7a:200::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.100/32",
+              "ipv4": "10.32.0.2/32",
               "ipv6": null
             }
           },
@@ -14010,12 +13996,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.4.1/24",
+                "ipv4": "10.1.4.1/24",
                 "ipv6": "fd00:da7a:0:4::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.101/32",
+              "ipv4": "10.0.0.9/32",
               "ipv6": null
             }
           },
@@ -14025,7 +14011,7 @@
           "node_id": "earth-us-ca-table-mountain-dtn-ogs-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.4.0/24"
+              "10.1.4.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:4::/64"
@@ -14104,12 +14090,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.4.2/24",
+                "ipv4": "10.1.4.2/24",
                 "ipv6": "fd00:da7a:0:4::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.102/32",
+              "ipv4": "10.0.0.10/32",
               "ipv6": null
             }
           },
@@ -14143,12 +14129,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.5.1/24",
+                "ipv4": "10.1.5.1/24",
                 "ipv6": "fd00:da7a:0:5::1/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.103/32",
+              "ipv4": "10.0.0.11/32",
               "ipv6": null
             }
           },
@@ -14158,7 +14144,7 @@
           "node_id": "earth-us-hi-haleakala-dtn-ogs-gw1",
           "originated_prefixes": {
             "ipv4": [
-              "172.16.5.0/24"
+              "10.1.5.0/24"
             ],
             "ipv6": [
               "fd00:da7a:0:5::/64"
@@ -14237,12 +14223,12 @@
           "interfaces": {
             "ethernet": {
               "terr0": {
-                "ipv4": "172.16.5.2/24",
+                "ipv4": "10.1.5.2/24",
                 "ipv6": "fd00:da7a:0:5::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.255.0.104/32",
+              "ipv4": "10.0.0.12/32",
               "ipv6": null
             }
           },

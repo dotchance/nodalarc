@@ -17,7 +17,11 @@ import ipaddress
 from typing import TYPE_CHECKING, Any
 
 from nodalarc.model_validation import ADDRESS_FAMILIES
-from nodalarc.models.resolved_session import IsisInstanceAreas, OspfInstanceAreas
+from nodalarc.models.resolved_session import (
+    IsisInstanceAreas,
+    OspfInstanceAreas,
+    RouterExchange,
+)
 from nodalarc.workloads.adapter import AdapterRenderRefusal
 
 from adapters.frr.stack import LOG_FILE, SRLB
@@ -26,6 +30,7 @@ from adapters.frr.support import FRR_MAXIMUM_IGP_METRIC, FRR_REFERENCE_BANDWIDTH
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from nodalarc.model_validation import AddressFamily
     from nodalarc.models.resolved_session import (
         InstanceAreas,
         ResolvedNode,
@@ -39,6 +44,9 @@ _MINIMUM_IGP_METRIC = 1
 _ACCESS_LINK_METRIC = 10
 # IGP metric of an Ethernet segment interface.
 _SEGMENT_METRIC = 10
+# FRR's name for the routes of a protocol where it differs from the domain's: OSPFv3 carries an
+# OSPF domain's IPv6 routes.
+_REDISTRIBUTED_AS = {("ospf", "ipv6"): "ospf6"}
 # Metric of an originated default route.
 _DEFAULT_ROUTE_METRIC = 100
 # Share of a terminal's transmit rate advertised as reservable, and as
@@ -73,14 +81,8 @@ def build_template_vars_from_resolved(
         if "traffic_engineering" in domain.capabilities
         for name in interfaces_by_domain[domain.domain_id]
     }
-    routes_by_domain = {
-        domain.domain_id: _boundary_static_routes(resolved, node, domain) for domain in domains
-    }
-    all_routes: list[dict[str, str]] = []
-    for routes in routes_by_domain.values():
-        for route in routes:
-            if route not in all_routes:
-                all_routes.append(route)
+    exchange = context.router_exchanges.get(node.node_id, RouterExchange())
+    protocol_of = {domain.domain_id: domain.protocol for domain in domains}
     carries_ipv6 = "ipv6" in node.address_families
     result: dict[str, Any] = {
         "hostname": node.node_id,
@@ -127,7 +129,12 @@ def build_template_vars_from_resolved(
         "segment_interfaces": [
             {"name": name, "addresses": segment["addresses"]} for name, segment in segments.items()
         ],
-        "boundary_static_routes": all_routes,
+        "held_routes": _held_routes(context, node, exchange),
+        "route_filters": [
+            {"name": _filter_name(into, family), "family": family, "prefixes": prefixes}
+            for (into, family), prefixes in exchange.announces.items()
+            if protocol_of[into] in FRR_MAXIMUM_IGP_METRIC
+        ],
         "default_route_families": _default_route_families(node),
         "bfd_profiles": [
             {
@@ -157,7 +164,7 @@ def build_template_vars_from_resolved(
                 interfaces=interfaces_by_domain[domain.domain_id],
                 links=links,
                 segments=segments,
-                routes=routes_by_domain[domain.domain_id],
+                exchange=exchange,
                 sid_by_domain=sid_by_domain,
             )
             for domain in domains
@@ -175,7 +182,7 @@ def _domain_facts(
     interfaces: tuple[str, ...],
     links: dict[str, dict[str, Any]],
     segments: dict[str, dict[str, Any]],
-    routes: list[dict[str, str]],
+    exchange: RouterExchange,
     sid_by_domain: Mapping[str, Mapping[str, int]],
 ) -> dict[str, Any]:
     """One instance's part of the router: its instance and its interfaces.
@@ -187,8 +194,9 @@ def _domain_facts(
     the IGP in each family whose prefix the router originates, actively
     where another participant of the instance shares the segment and
     passively otherwise. The router originates its prefixes and default
-    routes into every instance it participates in, and redistributes into
-    an instance the boundary routes exported to it.
+    routes into every instance it participates in. For the session's routing
+    boundaries it redistributes into an instance exactly the prefixes it
+    announces there, and a default route while it holds one.
     """
     is_igp = domain.protocol in FRR_MAXIMUM_IGP_METRIC
     isis_areas = areas if isinstance(areas, IsisInstanceAreas) else None
@@ -219,14 +227,18 @@ def _domain_facts(
         "te_enabled": "traffic_engineering" in domain.capabilities,
         "node_sid_index": node_sid_index,
         "default_route_metric": _DEFAULT_ROUTE_METRIC,
-        "redistribute_static": (
-            tuple(
-                family
-                for family in ADDRESS_FAMILIES
-                if any(route["family"] == family for route in routes)
-            )
-            if is_igp
-            else ()
+        "redistribute": [
+            {
+                "family": family,
+                "protocol": _REDISTRIBUTED_AS.get((source, family), source),
+                "filter": _filter_name(into, family),
+            }
+            for (into, family), sources in exchange.sources.items()
+            if into == domain.domain_id
+            for source in sources
+        ],
+        "passed_default_families": tuple(
+            family for into, family in exchange.defaults if into == domain.domain_id
         ),
         **_timer_template_facts(domain),
     }
@@ -423,105 +435,35 @@ def _lo0_address(node: ResolvedNode, family: str) -> str | None:
     return value.split("/")[0] if value is not None else None
 
 
-def _boundary_export_prefixes(
-    export: Any, from_domain: ResolvedRoutingDomain, resolved: ResolvedSession
-) -> dict[str, list[str]]:
-    """The concrete per-family prefix set one export rule declares.
-
-    ``aggregate_of: originated`` derives the from-domain's originated
-    prefixes. Literal prefix lists pass through split by family.
-    """
-    prefixes: dict[str, list[str]] = {"ipv4": [], "ipv6": []}
-    declared = export.prefixes
-    if isinstance(declared, tuple):
-        for prefix in declared:
-            prefixes["ipv6" if ":" in prefix else "ipv4"].append(prefix)
-    else:  # AggregateOf — validated at resolve
-        seen: set[str] = set()
-        for node_id in from_domain.node_ids:
-            node = resolved.node_by_id(node_id)
-            if node is None or node.originated_prefixes is None:
-                continue
-            for family in ADDRESS_FAMILIES:
-                for prefix in getattr(node.originated_prefixes, family) or ():
-                    if prefix not in seen:
-                        seen.add(prefix)
-                        prefixes[family].append(prefix)
-    if export.export_node_loopbacks:
-        for node_id in from_domain.node_ids:
-            node = resolved.node_by_id(node_id)
-            if node is None:
-                continue
-            for family, host_len in (("ipv4", 32), ("ipv6", 128)):
-                address = _lo0_address(node, family)
-                if address is not None:
-                    prefix = f"{address}/{host_len}"
-                    if prefix not in prefixes[family]:
-                        prefixes[family].append(prefix)
-    return prefixes
-
-
-def _boundary_static_routes(
-    resolved: ResolvedSession, node: ResolvedNode, domain: ResolvedRoutingDomain
+def _held_routes(
+    context: SessionContext, node: ResolvedNode, exchange: RouterExchange
 ) -> list[dict[str, str]]:
-    """Materialized static routes this border node installs for boundary
-    exports it receives.
+    """The routes a router holds for the session's boundaries, as static routes.
 
-    The receiving side of ``from: X, to: Y`` is the Y-domain endpoint of the
-    boundary rule's candidates. Next hop is the boundary peer's loopback
-    (install_via: peer_loopback, the default) — recursive over the existing
-    peer-loopback interface route — or the named interface. A family is
-    installable only when this node carries it and, for a peer-loopback
-    next hop, the peer holds a loopback of that family; the aggregate
-    semantics are per installable family. Literal prefixes of a family that
-    is not installable are an authoring error and refuse.
+    A route toward a boundary peer goes by the peer's loopback, which the
+    router reaches over the boundary link's own route. A default goes by an
+    address of the other domain's block, so it holds only while that block is
+    in the routing table. A discard is a route to Null0. The two routers'
+    own loopbacks need no route here.
     """
     routes: list[dict[str, str]] = []
-    emitted: set[tuple[str, str]] = set()
-    domains_by_id = {item.domain_id: item for item in resolved.routing_domains}
-    for item in resolved.boundary_imports():
-        if item.node_id != node.node_id or item.export.to != domain.domain_id:
-            continue
-        boundary, export, peer_id = item.boundary, item.export, item.peer_id
-        from_domain = domains_by_id[export.from_]
-        peer = resolved.node_by_id(peer_id)
-        if peer is None:
-            raise AdapterRenderRefusal(f"boundary candidate references unresolved peer {peer_id!r}")
-        exports = _boundary_export_prefixes(export, from_domain, resolved)
-        for family in ADDRESS_FAMILIES:
-            if family not in node.address_families:
-                if isinstance(export.prefixes, tuple) and exports[family]:
-                    raise AdapterRenderRefusal(
-                        f"boundary over {boundary.over!r} exports {family} prefixes "
-                        f"to {node.node_id!r}, which carries no {family}"
-                    )
+    for route in exchange.held:
+        via = route.through or "Null0"
+        if route.peer_id is not None:
+            via = _lo0_address(context.node(route.peer_id), route.family)
+            network = ipaddress.ip_network(route.prefix)
+            if network.prefixlen == network.max_prefixlen and str(network.network_address) in (
+                via,
+                _lo0_address(node, route.family),
+            ):
                 continue
-            if export.install_via is None or export.install_via == "peer_loopback":
-                via = _lo0_address(peer, family)
-                if via is None:
-                    # Family not installable over this peer; the
-                    # aggregate is defined per installable family.
-                    # Literal prefixes of an uninstallable family are
-                    # an authoring error — fail loud.
-                    if isinstance(export.prefixes, tuple) and exports[family]:
-                        raise AdapterRenderRefusal(
-                            f"boundary over {boundary.over!r} exports {family} "
-                            f"prefixes but peer {peer_id!r} has no {family} "
-                            "loopback for install_via: peer_loopback"
-                        )
-                    continue
-            else:
-                via = export.install_via
-            for prefix in exports[family]:
-                if _lo0_address(node, family) == prefix.split("/")[0]:
-                    continue  # never route our own loopback
-                if via == prefix.split("/")[0]:
-                    continue  # peer's own loopback is the seed route
-                key = (prefix, via)
-                if key not in emitted:
-                    emitted.add(key)
-                    routes.append({"prefix": prefix, "via": via, "family": family})
+        routes.append({"prefix": route.prefix, "via": via, "family": route.family})
     return routes
+
+
+def _filter_name(domain_id: str, family: AddressFamily) -> str:
+    """The prefix list and route map that say what this router brings into an instance."""
+    return f"into-{domain_id}" if family == "ipv4" else f"into-{domain_id}-{family}"
 
 
 def _segment_facts(node: ResolvedNode) -> dict[str, dict[str, Any]]:

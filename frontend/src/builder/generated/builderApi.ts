@@ -607,6 +607,9 @@ export interface BuilderVisualBoundaryAdapterMetadata {
   readonly label: string;
 }
 
+/**  */
+export type BuilderVisualBoundaryAnnouncement = "block" | "default";
+
 /** Create a link rule whose initial physics comes from both endpoints. */
 export interface BuilderVisualConnectSegmentsCommand {
   readonly operation: "connect_segments";
@@ -894,20 +897,21 @@ export interface BuilderVisualRoutingBoundariesWidget {
   readonly boundaries: ReadonlyArray<BuilderVisualRoutingBoundary | null>;
 }
 
-/** Editable routing boundary assembled without omission. */
+/** Editable routing boundary assembled without omission. Without a link rule and an adapter the two domains meet at every router that belongs to both. */
 export interface BuilderVisualRoutingBoundary {
   readonly boundary_id?: string;
   readonly over_rule_id?: string;
   readonly adapter?: RoutingBoundaryAdapter | null;
   readonly from_domain_id?: string;
   readonly to_domain_id?: string;
-  readonly export_node_loopbacks?: boolean;
+  readonly from_announces?: BuilderVisualBoundaryAnnouncement;
+  readonly to_announces?: BuilderVisualBoundaryAnnouncement;
 }
 
 /** One routing boundary of the accepted session, addressed by its position. */
 export interface BuilderVisualRoutingBoundaryListing {
   readonly index: number;
-  readonly over_rule_id: string;
+  readonly over_rule_id: string | null;
   readonly domain_ids: ReadonlyArray<string>;
   readonly widget: BuilderVisualRoutingBoundary | null;
 }

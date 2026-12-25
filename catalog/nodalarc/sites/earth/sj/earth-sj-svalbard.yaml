@@ -41,7 +41,6 @@ site:
     originated_prefixes:
       ipv4:
       - lan0
-      - default
       ipv6:
       - lan0
   - id: gw2
@@ -74,7 +73,6 @@ site:
     originated_prefixes:
       ipv4:
       - lan0
-      - default
       ipv6:
       - lan0
   frame:

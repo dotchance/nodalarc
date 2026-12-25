@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 
 import pytest
@@ -224,7 +225,7 @@ def test_catalog_resolver_materializes_runtime_domains_and_link_candidates() -> 
 
     assert {(domain.domain_id, domain.protocol) for domain in resolved.routing_domains} == {
         ("earth_domain", "isis"),
-        ("luna_domain", "isis"),
+        ("luna_domain", "ospf"),
     }
     assert resolved.link_candidates
     assert all(candidate.node_a != candidate.node_b for candidate in resolved.link_candidates)
@@ -305,13 +306,13 @@ def test_generated_space_nodes_get_deterministic_runtime_loopbacks() -> None:
     satellites = [node for node in resolved.nodes if node.placement_frame == "orbit"]
     assert satellites
     assert all(node.interfaces is not None for node in satellites)
-    # Ground environments allocate from the shared pool first (sorted by
-    # node id in the segment-allocation pass), so the first satellites
-    # follow the fifteen simple-session ground routers.
+    # Ground environments take the first loopbacks of their body's block
+    # (sorted by node id in the segment-allocation pass), so the first
+    # satellites follow the fifteen simple-session ground routers.
     assert [node.interfaces.lo0.ipv4 for node in satellites[:3] if node.interfaces] == [
-        "100.64.0.16/32",
-        "100.64.0.17/32",
-        "100.64.0.18/32",
+        "10.0.0.16/32",
+        "10.0.0.17/32",
+        "10.0.0.18/32",
     ]
     # The session declares no IPv6 loopback, so no node holds one.
     assert all(node.interfaces.lo0.ipv6 is None for node in satellites if node.interfaces)
@@ -503,7 +504,10 @@ def test_terminal_install_count_drives_derived_unnumbered_wan_interfaces() -> No
 
 
 def test_segment_apply_originated_prefixes_merge_with_site_node_intent() -> None:
+    """The sites state their local networks; the segment adds a default route."""
     raw = _load("earth-leo-heo-geo-luna-reachability.yaml")
+    segment = next(item for item in raw["segments"] if item["id"] == "leo_a_ground")
+    segment.setdefault("apply", {})["originated_prefixes"] = {"ipv4": ["default"]}
     resolved = resolve_session(raw, catalog=shipped_read_view())
 
     leo_a_ground = [
@@ -598,38 +602,37 @@ def _interfaces_of_mount(resolved, node_id: str, mount: str) -> set[str]:
 
 
 def test_a_link_a_static_boundary_crosses_gives_no_interface_a_routing_instance() -> None:
-    """The reachability session joins its two IS-IS domains by a static_ip boundary over
-    geo_to_luna.
+    """The Mars session joins its two IS-IS domains by a static_ip boundary over the trunk. The
+    trunk interface at each end carries that link alone, so it runs no instance, and no
+    instance has a link between the two ends."""
+    resolved = resolve_session(_load("earth-mars-hdtn-relay.yaml"), catalog=shipped_read_view())
+    ends = {(item.node_id, item.export.to) for item in resolved.boundary_imports()}
+    assert len(ends) == 2
+    for node_id, domain_id in ends:
+        trunk = _interfaces_of_mount(resolved, node_id, "trunk")
+        assert trunk
+        domains = resolved.domain_interfaces(node_id)
+        assert set(domains) == {domain_id}
+        assert domains[domain_id] and not trunk & set(domains[domain_id])
+    trunk_ends = {node_id for node_id, _domain_id in ends}
+    for links in resolved.instance_links().values():
+        assert not [link for link in links if {link.node_a, link.node_b} == trunk_ends]
 
-    The lunar relay's relay_optical mount is drawn on by that rule alone, so its interfaces
-    can carry only links the boundary crosses, and they run no instance. A GEO relay's
-    relay_optical mount also carries meo_to_geo links inside earth_domain, so its
-    interfaces run earth_domain. No instance has a link between a GEO relay and the lunar
-    relay.
-    """
+
+def test_a_router_in_two_domains_runs_each_toward_the_routers_that_share_it() -> None:
+    """A Moon relay runs Earth's IS-IS toward the GEO relays, the Moon's OSPF toward the ground,
+    and both toward the other Moon relay, which is in both domains as well."""
     resolved = resolve_session(
         _load("earth-leo-heo-geo-luna-reachability.yaml"), catalog=shipped_read_view()
     )
-    relay, geo = "luna-relay-sat-p00s00", "geo-relay-sat-p00s00"
-
-    boundary_only = _interfaces_of_mount(resolved, relay, "relay_optical")
-    assert boundary_only
-    relay_domains = resolved.domain_interfaces(relay)
-    assert set(relay_domains) == {"luna_domain"}
-    assert not boundary_only & set(relay_domains["luna_domain"])
-    assert _interfaces_of_mount(resolved, relay, "access_s") <= set(relay_domains["luna_domain"])
-
-    shared = _interfaces_of_mount(resolved, geo, "relay_optical")
-    assert shared and shared <= set(resolved.domain_interfaces(geo)["earth_domain"])
-
-    lunar_relays = {node.node_id for node in resolved.nodes if node.segment_id == "luna_relay"}
-    geo_relays = {node.node_id for node in resolved.nodes if node.segment_id == "geo_relay"}
-    for links in resolved.instance_links().values():
-        assert not [
-            link
-            for link in links
-            if {link.node_a, link.node_b} & lunar_relays and {link.node_a, link.node_b} & geo_relays
-        ]
+    relay = "luna-relay-sat-p00s00"
+    domains = {name: set(held) for name, held in resolved.domain_interfaces(relay).items()}
+    assert set(domains) == {"earth_domain", "luna_domain"}
+    toward_earth = _interfaces_of_mount(resolved, relay, "relay_optical")
+    toward_ground = _interfaces_of_mount(resolved, relay, "access_s")
+    assert toward_earth and toward_earth <= domains["earth_domain"] - domains["luna_domain"]
+    assert toward_ground and toward_ground <= domains["luna_domain"] - domains["earth_domain"]
+    assert domains["earth_domain"] & domains["luna_domain"]
 
 
 def test_an_assigned_interface_reaches_the_peers_of_the_rules_that_draw_on_its_mount() -> None:
@@ -673,20 +676,94 @@ def test_an_access_interface_no_rule_draws_on_reaches_no_node_and_runs_no_instan
         assert all(name not in names for names in resolved.domain_interfaces(node_id).values())
 
 
-def test_routers_receiving_boundary_exports_are_as_boundary_routers() -> None:
+def test_routers_that_bring_routes_into_an_instance_are_as_boundary_routers() -> None:
+    """The routers on the ground bring their body's block into their own instance, and a Moon
+    relay passes the Moon's block to Earth and a default to the Moon."""
     resolved = resolve_session(
         _load("earth-leo-heo-geo-luna-reachability.yaml"), catalog=shipped_read_view()
     )
-
-    # Each boundary link joins an Earth relay and a Luna relay, and the
-    # exports run both ways. The boundary's rule is visible_candidates: every
-    # GEO relay is a candidate peer of each lunar relay, so every one of them
-    # receives the Luna domain's export.
+    own = {"earth": ("earth_domain",), "luna": ("luna_domain",)}
     assert resolved.as_boundary_instances_by_node() == {
-        **{f"geo-relay-sat-p00s{slot:02d}": ("earth_domain",) for slot in range(8)},
-        "luna-relay-sat-p00s00": ("luna_domain",),
-        "luna-relay-sat-p00s01": ("luna_domain",),
+        node.node_id: own[node.body]
+        if node.placement_frame == "surface"
+        else ("earth_domain", "luna_domain")
+        for node in resolved.nodes
+        if node.placement_frame == "surface" or node.segment_id == "luna_relay"
     }
+
+
+def test_each_body_has_one_address_block_and_everything_on_it_draws_from_that() -> None:
+    """The three-body session: loopbacks, site networks and spacecraft buses alike."""
+    resolved = resolve_session(_load("earth-luna-mars-dtn.yaml"), catalog=shipped_read_view())
+    blocks = {
+        "earth": ipaddress.ip_network("10.0.0.0/12"),
+        "luna": ipaddress.ip_network("10.16.0.0/12"),
+        "mars": ipaddress.ip_network("10.32.0.0/12"),
+    }
+    assert {node.body for node in resolved.nodes} == set(blocks)
+    for node in resolved.nodes:
+        assert node.interfaces is not None
+        for address in (node.interfaces.lo0, *node.interfaces.ethernet.values()):
+            assert ipaddress.ip_interface(address.ipv4).ip in blocks[node.body], node.node_id
+    assert resolved.domain_block("mars_domain", beside="deep_space_domain")["ipv4"] == (
+        "10.32.0.0/12",
+    )
+    # Two domains share Earth, so neither is Earth's whole block, and no address is in both.
+    shared = [
+        resolved.domain_block(name, beside="mars_domain")["ipv4"]
+        for name in ("earth_domain", "deep_space_domain")
+    ]
+    parts = [[ipaddress.ip_network(prefix) for prefix in block] for block in shared]
+    assert all(parts) and not [(a, b) for a in parts[0] for b in parts[1] if a.overlaps(b)]
+
+
+@pytest.mark.parametrize("path", sorted(SESSIONS.glob("*.yaml")), ids=lambda path: path.stem)
+def test_no_router_drops_a_network_that_another_router_is_on(path: Path) -> None:
+    """A router announces its body's block and drops what matches nothing more specific. A block
+    that two domains share is announced in pieces, and a drop route for a piece that is one
+    station's own network would take that station's traffic."""
+    resolved = resolve_session(_load(path.name), catalog=shipped_read_view())
+    real = {segment.ipv4_subnet for segment in resolved.ethernet_segments}
+    real |= {segment.ipv6_subnet for segment in resolved.ethernet_segments}
+    for node in resolved.nodes:
+        assert node.interfaces is not None
+        real |= {node.interfaces.lo0.ipv4, node.interfaces.lo0.ipv6}
+    for node_id, exchange in resolved.router_exchanges().items():
+        dropped = {
+            route.prefix
+            for route in exchange.held
+            if route.peer_id is None and route.through is None
+        }
+        assert not dropped & real, node_id
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda routing: routing["domains"][0]["selectors"][0]["any"].remove(
+                {"segment": "luna_relay"}
+            ),
+            "no router belongs to both 'earth_domain' and 'luna_domain'",
+        ),
+        (
+            lambda routing: routing["domains"][1].update(protocol="static", area_assignment=None),
+            "runs static, which carries no routes",
+        ),
+        (
+            lambda routing: routing["domains"][0]["selectors"][0]["any"].append(
+                {"segment": "luna_ground"}
+            ),
+            "every router of 'luna_domain' also belongs to 'earth_domain'",
+        ),
+    ],
+    ids=["no shared router", "a domain without a protocol", "nothing of its own"],
+)
+def test_domains_that_cannot_meet_at_a_router_are_refused(change, message) -> None:
+    raw = _load("earth-luna-quic.yaml")
+    change(raw["routing"])
+    with pytest.raises(SessionResolutionError, match=message):
+        resolve_session(raw, catalog=shipped_read_view())
 
 
 def test_node_roles_follow_forwarding_and_participation() -> None:

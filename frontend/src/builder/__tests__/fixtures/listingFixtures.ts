@@ -88,7 +88,8 @@ export function boundaryCard(
     adapter: "static_ip",
     from_domain_id: from,
     to_domain_id: to,
-    export_node_loopbacks: true,
+    from_announces: "block",
+    to_announces: "block",
   };
 }
 

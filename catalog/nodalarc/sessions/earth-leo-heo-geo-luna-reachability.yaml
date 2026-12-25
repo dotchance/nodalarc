@@ -42,9 +42,6 @@ segments:
       successor_abort_policy: hard_release
       cross_tenant_displacement: 'off'
       bbm_acquire_timeout_ticks: 1
-    originated_prefixes:
-      ipv4:
-      - default
 - id: leo_b_ground
   placement:
     from_site_set: nodalarc:site-sets/earth/leo/earth-leo-oneweb-gateway-sites.yaml
@@ -69,9 +66,6 @@ segments:
       successor_abort_policy: hard_release
       cross_tenant_displacement: 'off'
       bbm_acquire_timeout_ticks: 1
-    originated_prefixes:
-      ipv4:
-      - default
 - id: heo_ground
   placement:
     from_site_set: nodalarc:site-sets/earth/heo/earth-heo-gateway-sites.yaml
@@ -433,24 +427,6 @@ link_rules:
       all:
       - role: crosslink
       - medium: optical
-addressing:
-  loopbacks:
-  - id: node_loopbacks
-    applies_to:
-      any:
-      - segment: leo_a
-      - segment: leo_b
-      - segment: heo_relay
-      - segment: geo_relay
-      - segment: luna_relay
-      - segment: leo_a_ground
-      - segment: leo_b_ground
-      - segment: heo_ground
-      - segment: geo_ground
-      - segment: luna_ground
-    ipv4_pool: 10.255.0.0/16
-    prefix_length: 32
-    allocation: by_node_order
 routing:
   domains:
   - id: earth_domain
@@ -470,10 +446,11 @@ routing:
       - segment: leo_b_ground
       - segment: heo_ground
       - segment: geo_ground
+      - segment: luna_relay
     area_assignment:
       strategy: flat
   - id: luna_domain
-    protocol: isis
+    protocol: ospf
     selectors:
     - any:
       - segment: luna_relay
@@ -481,21 +458,15 @@ routing:
     area_assignment:
       strategy: flat
   boundaries:
-  - over: geo_to_luna
-    adapter: static_ip
-    export:
-    - from: earth_domain
-      to: luna_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
+  - export:
     - from: luna_domain
       to: earth_domain
       prefixes:
         aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
+    - from: earth_domain
+      to: luna_domain
+      prefixes:
+      - 0.0.0.0/0
 simulation:
   candidate_limits:
     max_pairs_per_rule: 2000

@@ -34,7 +34,12 @@ from nodalarc.models.segment_session import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from nodalarc.models.resolved_session import InstanceAreas, ResolvedNode, ResolvedSession
+    from nodalarc.models.resolved_session import (
+        InstanceAreas,
+        ResolvedNode,
+        ResolvedSession,
+        RouterExchange,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +215,7 @@ class SessionContext:
     domain_interfaces_by_node: Mapping[str, Mapping[str, tuple[str, ...]]] = field(init=False)
     instance_areas_by_node: Mapping[str, tuple[InstanceAreas, ...]] = field(init=False)
     wan_interface_peers: Mapping[tuple[str, str], frozenset[str]] = field(init=False)
+    router_exchanges: Mapping[str, RouterExchange] = field(init=False)
 
     def __post_init__(self) -> None:
         resolved = self.resolved
@@ -218,6 +224,7 @@ class SessionContext:
             "domain_interfaces_by_node": resolved.domain_interfaces_by_node(),
             "instance_areas_by_node": resolved.instance_areas_by_node(),
             "wan_interface_peers": resolved.wan_interface_peers(),
+            "router_exchanges": resolved.router_exchanges(),
         }
         for name, value in derived.items():
             object.__setattr__(self, name, MappingProxyType(value))

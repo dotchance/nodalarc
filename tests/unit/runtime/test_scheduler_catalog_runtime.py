@@ -80,7 +80,7 @@ def test_scheduler_dispatch_timing_and_protocol_label_are_catalog_resolved() -> 
     resolved = _resolved()
 
     assert _dispatch_timing(resolved) == (10.0, 1.0)
-    assert _routing_protocol_label(resolved) == "isis"
+    assert _routing_protocol_label(resolved) == "multi-domain[isis,ospf]"
 
 
 def test_scheduler_dispatch_timing_requires_resolved_time_and_dispatch() -> None:

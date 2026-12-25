@@ -440,10 +440,11 @@ routing:
       - segment: leo_b_ground
       - segment: heo_ground
       - segment: geo_ground
+      - segment: luna_relay
     area_assignment:
       strategy: flat
   - id: luna_domain
-    protocol: isis
+    protocol: ospf
     selectors:
     - any:
       - segment: luna_relay
@@ -451,21 +452,15 @@ routing:
     area_assignment:
       strategy: flat
   boundaries:
-  - over: geo_to_luna
-    adapter: static_ip
-    export:
-    - from: earth_domain
-      to: luna_domain
-      prefixes:
-        aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
+  - export:
     - from: luna_domain
       to: earth_domain
       prefixes:
         aggregate_of: originated
-      export_node_loopbacks: true
-      install_via: peer_loopback
+    - from: earth_domain
+      to: luna_domain
+      prefixes:
+      - 0.0.0.0/0
 ```
 
 When an explicit `routing` block is present, every node running a routing
@@ -611,6 +606,6 @@ make session DEFAULT_SESSION=catalog/nodalarc/sessions/earth-leo-walker.yaml
 
 The shipped sessions are examples assembled from a larger reusable catalog.
 Eight omit explicit routing and therefore use the default IS-IS instance. The
-Earth-Luna reachability session demonstrates two IS-IS instances joined by a
-`static_ip` boundary. A deployed session may legitimately converge slowly or
+Earth-Luna reachability session demonstrates an IS-IS instance and an OSPF
+instance that meet at the lunar relays. A deployed session may legitimately converge slowly or
 remain unreachable; NodalArc does not repair an experimental routing result.

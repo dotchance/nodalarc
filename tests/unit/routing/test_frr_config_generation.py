@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections import Counter
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 
 import pytest
 from nodalarc.models.resolved_session import (
+    ResolvedRoutingDomain,
     ResolvedSession,
     SourceContext,
 )
@@ -163,7 +165,7 @@ def test_isis_ground_renders_numbered_terr0_and_unnumbered_term_interfaces() -> 
     terr0 = [line for header, body in stanzas if header == "interface terr0" for line in body]
     term0 = [line for header, body in stanzas if header == "interface term0" for line in body]
 
-    assert " ip address 172.16.0.1/24" in terr0
+    assert " ip address 10.1.0.1/24" in terr0
     assert " isis passive" in terr0
     assert f" ip address {vars_for_node['ipv4_loopback']}/32" in term0
 
@@ -604,6 +606,10 @@ NET_LINE = re.compile(
 )
 
 
+def _isis_domains(resolved: ResolvedSession) -> list[ResolvedRoutingDomain]:
+    return [domain for domain in resolved.routing_domains if domain.protocol == "isis"]
+
+
 def test_rendered_nets_never_use_the_reserved_all_zero_system_id() -> None:
     """The all-zero system id is reserved in IS-IS: FRR floods an LSP from
     such a router but remote SPF never installs its prefixes, so the node is
@@ -617,7 +623,7 @@ def test_rendered_nets_never_use_the_reserved_all_zero_system_id() -> None:
     index = resolved.node_index_by_node_id()
 
     system_by_node: dict[str, str] = {}
-    for domain in resolved.routing_domains:
+    for domain in _isis_domains(resolved):
         for node_id in domain.node_ids:
             rendered = _frr_conf(resolved, node_id)
             nets = [m for m in map(NET_LINE.match, rendered.splitlines()) if m]
@@ -645,7 +651,7 @@ def test_isis_system_ids_are_globally_unique_across_segments() -> None:
     resolved = resolution.resolved
 
     nets: dict[str, str] = {}
-    for domain in resolved.routing_domains:
+    for domain in _isis_domains(resolved):
         for node_id in domain.node_ids:
             rendered = _frr_conf(resolved, node_id)
             net_lines = [line for line in rendered.splitlines() if NET_LINE.match(line)]
@@ -656,7 +662,7 @@ def test_isis_system_ids_are_globally_unique_across_segments() -> None:
             )
             nets[net] = node_id
     # Every routed node rendered exactly one unique NET.
-    routed = sum(len(domain.node_ids) for domain in resolved.routing_domains)
+    routed = sum(len(domain.node_ids) for domain in _isis_domains(resolved))
     assert len(nets) == routed
 
 
@@ -713,89 +719,110 @@ def test_static_domain_renders_zebra_and_staticd_only() -> None:
     assert f"hostname {sat_id}" in files["frr.conf"]
 
 
-def _reachability_raw(*, fixed_boundary_link: bool) -> dict[str, Any]:
-    """The cislunar session as shipped, or with its rules between orbits on fixed interfaces.
-
-    The shipped boundary runs over a rule that assigns its terminals per pass, so its routers
-    have no interface to write a route to the peer's loopback on. The adapter writes that
-    route for a boundary over a fixed link, and the tests of that rendering state the rule as
-    `nearest_start`. The other rules between orbits draw on the same terminal mounts, and a
-    mount serves fixed rules or assigned rules, so they change with it.
-    """
+def _shipped_raw(name: str) -> dict[str, Any]:
     from nodalarc.configuration_yaml import load_configuration_yaml
 
-    raw = load_configuration_yaml(
-        Path("catalog/nodalarc/sessions/earth-leo-heo-geo-luna-reachability.yaml").read_text(
-            encoding="utf-8"
+    return load_configuration_yaml(
+        Path(f"catalog/nodalarc/sessions/{name}.yaml").read_text(encoding="utf-8")
+    )
+
+
+def _shipped(name: str) -> ResolvedSession:
+    return resolve_session(_shipped_raw(name), source_context=SourceContext(origin="test.frr"))
+
+
+def _block(resolved: ResolvedSession, domain_id: str, beside: str) -> str:
+    """The one IPv4 prefix a domain's addresses come to."""
+    [block] = resolved.domain_block(domain_id, beside=beside)["ipv4"]
+    return block
+
+
+def _static_routes(conf: str) -> list[str]:
+    return [line for line in conf.splitlines() if line.startswith(("ip route", "ipv6 route"))]
+
+
+def test_a_relay_in_two_domains_gives_one_block_up_and_one_default_down() -> None:
+    """The Moon relays run Earth's IS-IS and the Moon's OSPF. Earth learns the Moon as one
+    route and the Moon learns a default, and a relay announces each only while it holds it: the
+    block from OSPF, and the default through an address of Earth's own block."""
+    resolved = _shipped("earth-leo-heo-geo-luna-reachability")
+    moon, earth = (
+        _block(resolved, "luna_domain", "earth_domain"),
+        _block(resolved, "earth_domain", "luna_domain"),
+    )
+    relays = sorted(node.node_id for node in resolved.nodes if node.segment_id == "luna_relay")
+    assert len(relays) == 2
+    for relay in relays:
+        conf = _frr_conf(resolved, relay)
+        assert f"ip prefix-list into-earth_domain permit {moon}" in conf
+        assert [
+            line for line in conf.splitlines() if "prefix-list" in line and "permit" in line
+        ] == [f"ip prefix-list into-earth_domain permit {moon}"]
+        assert " redistribute ipv4 ospf level-2 route-map into-earth_domain" in _router_block(
+            conf, "router isis earth_domain"
         )
-    )
-    if fixed_boundary_link:
-        between_orbits = [
-            rule
-            for rule in raw["link_rules"]
-            if rule["topology"]["mode"] == "visible_candidates" and "n" in rule["topology"]
-        ]
-        assert raw["routing"]["boundaries"][0]["over"] in {rule["id"] for rule in between_orbits}
-        for rule in between_orbits:
-            rule["topology"] = {"mode": "nearest_start", "n": rule["topology"]["n"]}
-    return raw
+        ospf = _router_block(conf, "router ospf")
+        assert " default-information originate metric 100" in ospf
+        assert not [line for line in ospf if "redistribute" in line or "always" in line]
+        [default] = _static_routes(conf)
+        destination, via = default.split()[2:]
+        assert destination == "0.0.0.0/0"
+        assert ipaddress.ip_address(via) in ipaddress.ip_network(earth)
 
 
-def test_boundary_exports_materialize_on_the_border_nodes_of_a_fixed_link() -> None:
-    """The cislunar session's declared purpose is Earth<->Luna reachability:
-    boundary exports must render as installable static routes plus IGP
-    redistribution on the border nodes — declared intent, materialized."""
-    resolved = resolve_session(
-        _reachability_raw(fixed_boundary_link=True),
-        source_context=SourceContext(origin="test.frr.boundary"),
-    )
+def test_a_block_is_announced_from_inside_its_domain_by_the_routers_on_the_ground() -> None:
+    resolved = _shipped("earth-leo-heo-geo-luna-reachability")
+    for domain_id, beside, router in (
+        ("earth_domain", "luna_domain", "router isis earth_domain"),
+        ("luna_domain", "earth_domain", "router ospf"),
+    ):
+        block = _block(resolved, domain_id, beside)
+        announcers = set()
+        for node_id in next(
+            domain for domain in resolved.routing_domains if domain.domain_id == domain_id
+        ).node_ids:
+            conf = _frr_conf(resolved, node_id)
+            if f"ip route {block} Null0" in conf:
+                announcers.add(node_id)
+                static = [line for line in _router_block(conf, router) if "redistribute" in line]
+                assert any("static" in line and f"into-{domain_id}" in line for line in static)
+        ground = {
+            node.node_id
+            for node in resolved.nodes
+            if node.placement_frame == "surface"
+            and domain_id in {d.domain_id for d in resolved.routing_domains_for(node.node_id)}
+        }
+        assert ground and announcers == ground
 
-    boundary = resolved.routing.boundaries[0]
-    luna_domain = next(d for d in resolved.routing_domains if d.domain_id == "luna_domain")
-    earth_domain = next(d for d in resolved.routing_domains if d.domain_id == "earth_domain")
-    border_candidates = [c for c in resolved.link_candidates if c.rule_id == boundary.over]
-    assert border_candidates, "boundary rule resolves zero candidates"
-    luna_border = next(
-        node_id
-        for c in border_candidates
-        for node_id in (c.node_a, c.node_b)
-        if node_id in luna_domain.node_ids
-    )
 
-    vars_for_node = _vars_for(resolved, luna_border)
-    routes = vars_for_node["boundary_static_routes"]
-    assert routes, "luna border node materialized zero boundary routes"
-    route_prefixes = {r["prefix"] for r in routes}
-
-    # Every earth-domain routed loopback is exported (export_node_loopbacks).
-    earth_loopbacks = {
-        f"{node.interfaces.lo0.ipv4.split('/')[0]}/32"
-        for node in resolved.nodes
-        if node.node_id in earth_domain.node_ids
-        and node.forwarding == "routed"
-        and node.interfaces is not None
-        and node.interfaces.lo0.ipv4 is not None
+def test_a_static_link_carries_one_block_one_way_and_a_default_the_other() -> None:
+    """The Mars trunk. Each end routes toward its peer's loopback, and Mars's end drops what
+    nobody on Mars has, so it does not follow the default back to Earth."""
+    resolved = _shipped("earth-mars-hdtn-relay")
+    block = _block(resolved, "mars_domain", "earth_domain")
+    [to_earth, to_mars] = resolved.boundary_imports()
+    earth_end, mars_end = to_earth.node_id, to_mars.node_id
+    assert (earth_end, mars_end) == (to_mars.peer_id, to_earth.peer_id)
+    loopback = {
+        node_id: _vars_for(resolved, node_id)["ipv4_loopback"] for node_id in (earth_end, mars_end)
     }
-    peer_seeds = {f"{entry['peer_loopback_ipv4']}/32" for entry in vars_for_node["static_links"]}
-    assert peer_seeds
-    assert earth_loopbacks - peer_seeds <= route_prefixes
 
-    # Earth-domain originated v4 aggregates are exported too.
-    earth_originated = {
-        prefix
-        for node in resolved.nodes
-        if node.node_id in earth_domain.node_ids and node.originated_prefixes is not None
-        for prefix in node.originated_prefixes.ipv4 or ()
-    }
-    assert earth_originated
-    assert earth_originated <= route_prefixes
-
-    conf = _frr_conf(resolved, luna_border)
-    sample = sorted(route_prefixes)[0]
-    assert f"ip route {sample} " in conf
-    assert "redistribute ipv4 static level-2" in conf
-    for seed in peer_seeds:
-        assert f"ip route {seed} " in conf
+    earth, mars = _frr_conf(resolved, earth_end), _frr_conf(resolved, mars_end)
+    [earth_seed, *earth_routes] = _static_routes(earth)
+    [mars_seed, *mars_routes] = _static_routes(mars)
+    assert earth_seed.startswith(f"ip route {loopback[mars_end]}/32 isl")
+    assert mars_seed.startswith(f"ip route {loopback[earth_end]}/32 isl")
+    assert earth_routes == [f"ip route {block} {loopback[mars_end]}"]
+    assert sorted(mars_routes) == [
+        f"ip route 0.0.0.0/0 {loopback[earth_end]}",
+        f"ip route {block} Null0",
+    ]
+    assert " redistribute ipv4 static level-2 route-map into-earth_domain" in _router_block(
+        earth, "router isis earth_domain"
+    )
+    inside_mars = _router_block(mars, "router isis mars_domain")
+    assert " default-information originate ipv4 level-2 metric 100" in inside_mars
+    assert not [line for line in inside_mars if "redistribute" in line]
 
 
 def test_non_border_nodes_render_no_boundary_routes_or_redistribution() -> None:
@@ -804,8 +831,8 @@ def test_non_border_nodes_render_no_boundary_routes_or_redistribution() -> None:
     ).resolved
     node_id = _first_satellite(resolved)
     vars_for_node = _vars_for(resolved, node_id)
-    assert vars_for_node["boundary_static_routes"] == []
-    assert _domain_vars(resolved, node_id)["redistribute_static"] == ()
+    assert vars_for_node["held_routes"] == []
+    assert _domain_vars(resolved, node_id)["redistribute"] == []
     assert "redistribute" not in _frr_conf(resolved, node_id)
 
 
@@ -1089,16 +1116,10 @@ def test_a_router_on_a_declared_ipv6_lan_routes_ipv6_over_the_lan_only() -> None
 def test_default_origination_renders_per_declared_family() -> None:
     from nodalarc.configuration_yaml import load_configuration_yaml
 
-    # The shipped sites originate an IPv4 default only.
+    # The shipped sites originate their local networks and no default.
     simple = _simple_session()
-    plain = _router_block(
-        _frr_conf(simple, _denver_router(simple)), f"router isis {_DEFAULT_DOMAIN}"
-    )
-    assert " default-information originate ipv4 level-2 always metric 100" in plain
-    assert not [line for line in plain if "originate ipv6" in line]
-    plain_conf = _frr_conf(simple, _denver_router(simple)).splitlines()
-    assert plain_conf.count("ip route 0.0.0.0/0 Null0") == 1
-    assert "ipv6 route ::/0 Null0" not in plain_conf
+    plain = _frr_conf(simple, _denver_router(simple))
+    assert "default-information" not in plain and "Null0" not in plain
 
     raw = load_configuration_yaml(
         Path("catalog/nodalarc/sessions/earth-leo-simple.yaml").read_text(encoding="utf-8")
@@ -1106,7 +1127,7 @@ def test_default_origination_renders_per_declared_family() -> None:
     ground = next(segment for segment in raw["segments"] if segment["id"] == "ground")
     ground["apply"] = {
         **(ground.get("apply") or {}),
-        "originated_prefixes": {"ipv6": ["default"]},
+        "originated_prefixes": {"ipv4": ["default"], "ipv6": ["default"]},
     }
     resolved = resolve_session(raw, source_context=SourceContext(origin="test.frr.ipv6"))
 
@@ -1179,18 +1200,22 @@ def test_ospf_runs_ospfv3_beside_ospfv2_on_ipv6_routers_only() -> None:
     assert f" ip ospf area {area}" in lan
 
 
-def _reachability_with_ipv6_loopbacks(*, fixed_boundary_link: bool = False) -> ResolvedSession:
-    """The cislunar session with an IPv6 loopback declared beside every IPv4 one."""
-    raw = _reachability_raw(fixed_boundary_link=fixed_boundary_link)
-    [ipv4] = raw["addressing"]["loopbacks"]
-    raw["addressing"]["loopbacks"].append(
-        {
-            "id": "node_loopbacks_v6",
-            "applies_to": ipv4["applies_to"],
-            "ipv6_pool": "fd00:6e1::/64",
-            "prefix_length": 128,
-        }
-    )
+def _mars_with_ipv6_loopbacks() -> ResolvedSession:
+    """The Mars session with a range of IPv6 loopbacks for each body."""
+    raw = _shipped_raw("earth-mars-hdtn-relay")
+    raw["addressing"] = {
+        "loopbacks": [
+            {
+                "id": f"{domain['id']}_loopbacks_v6",
+                "applies_to": domain["selectors"][0],
+                "ipv6_pool": pool,
+                "prefix_length": 128,
+            }
+            for domain, pool in zip(
+                raw["routing"]["domains"], ("fd00:6e1:3::/64", "fd00:6e1:1::/64"), strict=True
+            )
+        ]
+    }
     return resolve_session(raw, source_context=SourceContext(origin="test.frr.ipv6"))
 
 
@@ -1199,21 +1224,17 @@ def _reachability_with_ipv6_on_one_leo_a_satellite(*, bfd: bool) -> dict[str, An
     0 only. Its ground stations carry IPv6 from their site LANs, so each leo_a
     ground terminal reaches one satellite that carries IPv6 and others that do
     not."""
-    from nodalarc.configuration_yaml import load_configuration_yaml
-
-    raw = load_configuration_yaml(
-        Path("catalog/nodalarc/sessions/earth-leo-heo-geo-luna-reachability.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    raw["addressing"]["loopbacks"].append(
-        {
-            "id": "leo_a_slot0_loopbacks_v6",
-            "applies_to": {"all": [{"segment": "leo_a"}, {"slot": 0}]},
-            "ipv6_pool": "fd00:6e2::/64",
-            "prefix_length": 128,
-        }
-    )
+    raw = _shipped_raw("earth-leo-heo-geo-luna-reachability")
+    raw["addressing"] = {
+        "loopbacks": [
+            {
+                "id": "leo_a_slot0_loopbacks_v6",
+                "applies_to": {"all": [{"segment": "leo_a"}, {"slot": 0}]},
+                "ipv6_pool": "fd00:6e2::/64",
+                "prefix_length": 128,
+            }
+        ]
+    }
     if bfd:
         earth = next(d for d in raw["routing"]["domains"] if d["id"] == "earth_domain")
         earth["timers"] = {"bfd": {"enabled": True}}
@@ -1252,97 +1273,56 @@ def test_is_is_bfd_is_refused_where_an_interface_reaches_ipv6_and_ipv4_only_peer
     assert "adapter 'frr'" in feature.message
 
 
-def _luna_border(resolved: ResolvedSession) -> str:
-    boundary = resolved.routing.boundaries[0]
-    luna_domain = next(d for d in resolved.routing_domains if d.domain_id == "luna_domain")
-    return next(
-        node_id
-        for candidate in resolved.link_candidates
-        if candidate.rule_id == boundary.over
-        for node_id in (candidate.node_a, candidate.node_b)
-        if node_id in luna_domain.node_ids
+def test_a_block_crosses_a_static_link_in_ipv6_where_both_ends_have_an_ipv6_loopback() -> None:
+    resolved = _mars_with_ipv6_loopbacks()
+    [to_earth, _to_mars] = resolved.boundary_imports()
+    border = to_earth.node_id
+    vars_for_node = _vars_for(resolved, border)
+    [link] = vars_for_node["static_links"]
+    conf = _frr_conf(resolved, border)
+
+    assert f"ipv6 route {link['peer_loopback_ipv6']}/128 {link['name']}" in conf
+    blocks = resolved.domain_block("mars_domain", beside="earth_domain")["ipv6"]
+    assert "fd00:6e1:3::/64" in blocks
+    for block in blocks:
+        assert f"ipv6 route {block} {link['peer_loopback_ipv6']}" in conf
+        assert f"ipv6 prefix-list into-earth_domain-ipv6 permit {block}" in conf
+    assert " redistribute ipv6 static level-2 route-map into-earth_domain-ipv6" in _router_block(
+        conf, "router isis earth_domain"
+    )
+    # The unnumbered boundary link borrows the IPv6 loopback, so the peer's
+    # seed next hop is on-link.
+    assert f" ipv6 address {vars_for_node['ipv6_loopback']}/128" in _stanza_lines(
+        conf, f"interface {link['name']}"
     )
 
 
-def test_ipv6_boundary_exports_install_over_an_ipv6_seed_and_redistribute() -> None:
-    resolved = _reachability_with_ipv6_loopbacks(fixed_boundary_link=True)
-    border = _luna_border(resolved)
-    vars_for_node = _vars_for(resolved, border)
-    seeds = [entry["peer_loopback_ipv6"] for entry in vars_for_node["static_links"]]
-    assert seeds and all(seeds)
-    ipv6_routes = [r for r in vars_for_node["boundary_static_routes"] if r["family"] == "ipv6"]
-    assert ipv6_routes
-    assert {route["via"] for route in ipv6_routes} <= set(seeds)
-    assert _domain_vars(resolved, border)["redistribute_static"] == ("ipv4", "ipv6")
-
-    conf = _frr_conf(resolved, border)
-    for seed in seeds:
-        assert f"ipv6 route {seed}/128 " in conf
-    assert f"ipv6 route {ipv6_routes[0]['prefix']} {ipv6_routes[0]['via']}" in conf
-    router = _router_block(conf, "router isis luna_domain")
-    assert " redistribute ipv4 static level-2" in router
-    assert " redistribute ipv6 static level-2" in router
-    # The unnumbered boundary link borrows the IPv6 loopback, so the peer's
-    # seed next hop is on-link.
-    loopback = vars_for_node["ipv6_loopback"]
-    static_link = vars_for_node["static_links"][0]["name"]
-    assert f" ipv6 address {loopback}/128" in _stanza_lines(conf, f"interface {static_link}")
-
-
-def test_no_ipv6_static_route_renders_where_no_ipv6_loopback_is_declared() -> None:
-    resolved = load_session_resolution_from_file(
-        Path("catalog/nodalarc/sessions/earth-leo-heo-geo-luna-reachability.yaml"),
-        catalog=shipped_read_view(),
-    ).resolved
-
-    for node in resolved.nodes:
-        if node.forwarding != "routed":
-            continue
-        vars_for_node = _vars_for(resolved, node.node_id)
-        assert not [r for r in vars_for_node["boundary_static_routes"] if r["family"] == "ipv6"]
-        for domain_vars in vars_for_node["domains"]:
-            assert "ipv6" not in domain_vars["redistribute_static"]
+def test_no_ipv6_route_goes_to_a_peer_without_an_ipv6_loopback() -> None:
+    """The Mars session's sites carry IPv6 and its routers have no IPv6 loopback."""
+    resolved = _shipped("earth-mars-hdtn-relay")
+    for item in resolved.boundary_imports():
+        vars_for_node = _vars_for(resolved, item.node_id)
         assert all(entry["peer_loopback_ipv6"] is None for entry in vars_for_node["static_links"])
+        assert not [r for r in vars_for_node["held_routes"] if r["family"] == "ipv6"]
 
 
 def test_no_instance_is_configured_on_an_interface_that_carries_only_boundary_links() -> None:
-    """The shipped cislunar session's lunar relays reach the GEO relays over the rule its
-    static_ip boundary crosses, on a mount no other rule draws on. Their routers configure
-    IS-IS on their other interfaces and none on that mount's."""
-    resolved = resolve_session(
-        _reachability_raw(fixed_boundary_link=False),
-        source_context=SourceContext(origin="test.frr.boundary.assigned"),
-    )
-    border = _luna_border(resolved)
-    over = resolved.routing.boundaries[0].over
-    node = resolved.node_by_id(border)
-    assert node is not None
-    mounts = resolved.assigned_rule_mounts()[(over, border)]
-    boundary_only = [wan.name for wan in node.wan_interfaces if wan.terminal_id in mounts]
-    assert boundary_only
-
-    conf = _frr_conf(resolved, border)
-    assert " ip router isis luna_domain" in conf
-    for name in boundary_only:
-        lines = _stanza_lines(conf, f"interface {name}")
-        assert lines, f"{name} has no interface stanza"
+    resolved = _shipped("earth-mars-hdtn-relay")
+    for item in resolved.boundary_imports():
+        [link] = _vars_for(resolved, item.node_id)["static_links"]
+        conf = _frr_conf(resolved, item.node_id)
+        assert f" ip router isis {item.export.to}" in conf
+        lines = _stanza_lines(conf, f"interface {link['name']}")
+        assert lines, f"{link['name']} has no interface stanza"
         assert not [line for line in lines if "router isis" in line or "isis " in line]
 
 
 def test_ldp_never_runs_on_a_static_boundary_link() -> None:
-    raw = _reachability_raw(fixed_boundary_link=True)
+    raw = _shipped_raw("earth-mars-hdtn-relay")
     earth = next(domain for domain in raw["routing"]["domains"] if domain["id"] == "earth_domain")
     earth["capabilities"] = {"mpls": {}}
     resolved = resolve_session(raw, source_context=SourceContext(origin="test.frr.ldp"))
-    boundary = resolved.routing.boundaries[0]
-    earth_domain = next(d for d in resolved.routing_domains if d.domain_id == "earth_domain")
-    border = next(
-        node_id
-        for candidate in resolved.link_candidates
-        if candidate.rule_id == boundary.over
-        for node_id in (candidate.node_a, candidate.node_b)
-        if node_id in earth_domain.node_ids
-    )
+    border = resolved.boundary_imports()[0].node_id
     vars_for_node = _vars_for(resolved, border)
     static_links = {entry["name"] for entry in vars_for_node["static_links"]}
     igp_links = {

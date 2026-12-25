@@ -36,7 +36,7 @@ def test_resolves_first_non_default_originated_ipv4_prefix() -> None:
 
     ip = resolve_dst_ip(node_id, resolved)
 
-    assert ip == "172.16.1.1"
+    assert ip == "10.1.1.1"
 
 
 def test_default_route_originated_prefix_is_not_probe_destination() -> None:
@@ -76,7 +76,7 @@ def test_falls_back_to_resolved_terr0_when_no_originated_prefix_exists() -> None
 
     ip = resolve_dst_ip(node_id, updated)
 
-    assert ip == "172.16.0.1"
+    assert ip == "10.1.0.1"
 
 
 def test_unknown_or_unqualified_destination_raises() -> None:

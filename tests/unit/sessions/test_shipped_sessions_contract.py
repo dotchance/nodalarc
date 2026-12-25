@@ -459,10 +459,18 @@ def test_a_fixed_pair_shares_a_mount_with_a_rule_that_chooses_and_has_its_own_ho
     ] + [
         {
             "id": "lmo_pair",
-            "topology": {"mode": "explicit_pairs", "pairs": [{"a": "mro", "b": "mto"}]},
+            "topology": {
+                "mode": "explicit_pairs",
+                "pairs": [{"a": "nasa-mars-reconnaissance-orbiter", "b": "mto"}],
+            },
             "endpoints": [
                 {
-                    "select": {"all": [{"segment": "mars_relays"}, {"node": "mro"}]},
+                    "select": {
+                        "all": [
+                            {"segment": "mars_relays"},
+                            {"node": "nasa-mars-reconnaissance-orbiter"},
+                        ]
+                    },
                     "terminal": crosslink,
                 },
                 {
@@ -480,7 +488,9 @@ def test_a_fixed_pair_shares_a_mount_with_a_rule_that_chooses_and_has_its_own_ho
                     "terminal": crosslink,
                 },
                 {
-                    "select": {"all": [{"segment": "mars_relays"}, {"node": "tgo"}]},
+                    "select": {
+                        "all": [{"segment": "mars_relays"}, {"node": "esa-trace-gas-orbiter"}]
+                    },
                     "terminal": crosslink,
                 },
             ],
@@ -492,7 +502,9 @@ def test_a_fixed_pair_shares_a_mount_with_a_rule_that_chooses_and_has_its_own_ho
     [pair] = [c for c in resolved.link_candidates if c.rule_id == "lmo_pair"]
     homes = dict(zip(pair.pair, pair.home_interfaces, strict=True))
     carried = dict(zip(pair.pair, resolved.candidate_interfaces()[pair.pair], strict=True))
-    assert carried["mars-relays-mro"] == (homes["mars-relays-mro"],)
+    assert carried["mars-relays-nasa-mars-reconnaissance-orbiter"] == (
+        homes["mars-relays-nasa-mars-reconnaissance-orbiter"],
+    )
     assert homes["mars-relays-mto"] in carried["mars-relays-mto"]
     assert len(carried["mars-relays-mto"]) > 1
 

@@ -9,12 +9,12 @@ space_node_set:
     orbit: nodalarc:orbits/mars/areo/mars-areostationary-105e.yaml
     tags:
     - areo
-  - id: mro
+  - id: nasa-mars-reconnaissance-orbiter
     node: nodalarc:nodes/space/mars-ion-relay-mro.yaml
     orbit: nodalarc:orbits/mars/lmo/mars-lmo-mro.yaml
     tags:
     - lmo
-  - id: tgo
+  - id: esa-trace-gas-orbiter
     node: nodalarc:nodes/space/mars-ion-relay-tgo.yaml
     orbit: nodalarc:orbits/mars/lmo/mars-lmo-tgo.yaml
     tags:

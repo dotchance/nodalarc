@@ -213,8 +213,8 @@
               "min_elevation_deg": null,
               "node_ids": [
                 "mars-relays-mto",
-                "mars-relays-mro",
-                "mars-relays-tgo"
+                "mars-relays-nasa-mars-reconnaissance-orbiter",
+                "mars-relays-esa-trace-gas-orbiter"
               ],
               "segment_id": "mars_relays",
               "terminal_medium": "rf",
@@ -234,8 +234,8 @@
             {
               "min_elevation_deg": null,
               "node_ids": [
-                "mars-relays-mro",
-                "mars-relays-tgo"
+                "mars-relays-nasa-mars-reconnaissance-orbiter",
+                "mars-relays-esa-trace-gas-orbiter"
               ],
               "segment_id": "mars_relays",
               "terminal_medium": "rf",
@@ -461,162 +461,6 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "10.1.3.1/24",
-                "ipv6": "fd00:da7a:0:3::1/64"
-              }
-            },
-            "lo0": {
-              "ipv4": "10.0.0.7/32",
-              "ipv6": null
-            }
-          },
-          "kind": "satellite",
-          "local_node_id": "mro",
-          "namespace": "mars_relays",
-          "node_id": "mars-relays-mro",
-          "originated_prefixes": {
-            "ipv4": [
-              "10.1.3.0/24"
-            ],
-            "ipv6": [
-              "fd00:da7a:0:3::/64"
-            ]
-          },
-          "plane": null,
-          "profile": "nodalarc:profiles/frr-router.yaml",
-          "role": "router",
-          "routing_instances": [
-            {
-              "area_border": false,
-              "areas": [
-                "49.0001"
-              ],
-              "as_boundary": false,
-              "domain_id": "mars_domain",
-              "interfaces": [
-                {
-                  "area_id": null,
-                  "name": "bus1"
-                },
-                {
-                  "area_id": null,
-                  "name": "gnd0"
-                },
-                {
-                  "area_id": null,
-                  "name": "isl0"
-                }
-              ],
-              "protocol": "isis"
-            }
-          ],
-          "segment_id": "mars_relays",
-          "slot": null,
-          "surface_position": null,
-          "tags": [
-            "lmo"
-          ],
-          "tenant_id": "default",
-          "terminal_inventory": [
-            {
-              "boresight": {
-                "mode": "nadir",
-                "target_body": "mars"
-              },
-              "count": 1,
-              "count_stated_at": "node model 'mars-ion-relay-mro'",
-              "endpoint_role": "access",
-              "field_of_regard_deg": 180.0,
-              "installed_min_elevation_deg": null,
-              "link_role": null,
-              "max_range_km": 2000.0,
-              "medium": "rf",
-              "min_elevation_deg": -75.0,
-              "owner_node_id": "mars-relays-mro",
-              "receive_mbps": 2.048,
-              "source_ref": "nodalarc:terminals/rf/rf-uhf-electra-orbiter.yaml",
-              "source_terminal_id": "rf-uhf-electra-orbiter",
-              "terminal_id": "access_uhf",
-              "tracking_capacity": 1,
-              "tracking_rate_deg_s": 2.0,
-              "transmit_mbps": 0.256
-            },
-            {
-              "boresight": null,
-              "count": 1,
-              "count_stated_at": "node model 'mars-ion-relay-mro'",
-              "endpoint_role": "crosslink",
-              "field_of_regard_deg": 360.0,
-              "installed_min_elevation_deg": null,
-              "link_role": null,
-              "max_range_km": 25000.0,
-              "medium": "rf",
-              "min_elevation_deg": -90.0,
-              "owner_node_id": "mars-relays-mro",
-              "receive_mbps": 25.0,
-              "source_ref": "nodalarc:terminals/rf/rf-x-mars-relay-crosslink.yaml",
-              "source_terminal_id": "rf-x-mars-relay-crosslink",
-              "terminal_id": "relay_x",
-              "tracking_capacity": 1,
-              "tracking_rate_deg_s": 1.0,
-              "transmit_mbps": 25.0
-            }
-          ]
-        },
-        {
-          "epoch_position": {
-            "alt_km": 271.94990302374754,
-            "lat_deg": -87.45078937954432,
-            "lon_deg": -28.42302169035108,
-            "vel_x_km_s": -1.649171303825671,
-            "vel_y_km_s": -3.024091344627724,
-            "vel_z_km_s": -0.0004940438442649657
-          },
-          "forwarding": "host",
-          "interfaces": {
-            "ethernet": {
-              "bus1": {
-                "ipv4": "10.1.3.2/24",
-                "ipv6": "fd00:da7a:0:3::2/64"
-              }
-            },
-            "lo0": {
-              "ipv4": "10.0.0.8/32",
-              "ipv6": null
-            }
-          },
-          "kind": "satellite",
-          "local_node_id": "mro-dtn",
-          "namespace": "mars-relays-mro",
-          "node_id": "mars-relays-mro-dtn",
-          "originated_prefixes": null,
-          "plane": null,
-          "profile": "nodalarc:profiles/ion-mars-relay-network.yaml",
-          "role": "host",
-          "routing_instances": [],
-          "segment_id": "mars_relays",
-          "slot": null,
-          "surface_position": null,
-          "tags": [
-            "ion_mro",
-            "lmo"
-          ],
-          "tenant_id": "default",
-          "terminal_inventory": []
-        },
-        {
-          "epoch_position": {
-            "alt_km": 404.6859974674999,
-            "lat_deg": 76.00513089197634,
-            "lon_deg": 1.2874255454231605,
-            "vel_x_km_s": 0.1061015205112512,
-            "vel_y_km_s": 3.291323141169557,
-            "vel_z_km_s": -0.021423630167533035
-          },
-          "forwarding": "routed",
-          "interfaces": {
-            "ethernet": {
-              "bus1": {
                 "ipv4": "10.1.5.1/24",
                 "ipv6": "fd00:da7a:0:5::1/64"
               }
@@ -627,9 +471,9 @@
             }
           },
           "kind": "satellite",
-          "local_node_id": "tgo",
+          "local_node_id": "nasa-mars-reconnaissance-orbiter",
           "namespace": "mars_relays",
-          "node_id": "mars-relays-tgo",
+          "node_id": "mars-relays-nasa-mars-reconnaissance-orbiter",
           "originated_prefixes": {
             "ipv4": [
               "10.1.5.0/24"
@@ -680,6 +524,162 @@
                 "target_body": "mars"
               },
               "count": 1,
+              "count_stated_at": "node model 'mars-ion-relay-mro'",
+              "endpoint_role": "access",
+              "field_of_regard_deg": 180.0,
+              "installed_min_elevation_deg": null,
+              "link_role": null,
+              "max_range_km": 2000.0,
+              "medium": "rf",
+              "min_elevation_deg": -75.0,
+              "owner_node_id": "mars-relays-nasa-mars-reconnaissance-orbiter",
+              "receive_mbps": 2.048,
+              "source_ref": "nodalarc:terminals/rf/rf-uhf-electra-orbiter.yaml",
+              "source_terminal_id": "rf-uhf-electra-orbiter",
+              "terminal_id": "access_uhf",
+              "tracking_capacity": 1,
+              "tracking_rate_deg_s": 2.0,
+              "transmit_mbps": 0.256
+            },
+            {
+              "boresight": null,
+              "count": 1,
+              "count_stated_at": "node model 'mars-ion-relay-mro'",
+              "endpoint_role": "crosslink",
+              "field_of_regard_deg": 360.0,
+              "installed_min_elevation_deg": null,
+              "link_role": null,
+              "max_range_km": 25000.0,
+              "medium": "rf",
+              "min_elevation_deg": -90.0,
+              "owner_node_id": "mars-relays-nasa-mars-reconnaissance-orbiter",
+              "receive_mbps": 25.0,
+              "source_ref": "nodalarc:terminals/rf/rf-x-mars-relay-crosslink.yaml",
+              "source_terminal_id": "rf-x-mars-relay-crosslink",
+              "terminal_id": "relay_x",
+              "tracking_capacity": 1,
+              "tracking_rate_deg_s": 1.0,
+              "transmit_mbps": 25.0
+            }
+          ]
+        },
+        {
+          "epoch_position": {
+            "alt_km": 271.94990302374754,
+            "lat_deg": -87.45078937954432,
+            "lon_deg": -28.42302169035108,
+            "vel_x_km_s": -1.649171303825671,
+            "vel_y_km_s": -3.024091344627724,
+            "vel_z_km_s": -0.0004940438442649657
+          },
+          "forwarding": "host",
+          "interfaces": {
+            "ethernet": {
+              "bus1": {
+                "ipv4": "10.1.5.2/24",
+                "ipv6": "fd00:da7a:0:5::2/64"
+              }
+            },
+            "lo0": {
+              "ipv4": "10.0.0.12/32",
+              "ipv6": null
+            }
+          },
+          "kind": "satellite",
+          "local_node_id": "nasa-mars-reconnaissance-orbiter-dtn",
+          "namespace": "mars-relays-nasa-mars-reconnaissance-orbiter",
+          "node_id": "mars-relays-nasa-mars-reconnaissance-orbiter-dtn",
+          "originated_prefixes": null,
+          "plane": null,
+          "profile": "nodalarc:profiles/ion-mars-relay-network.yaml",
+          "role": "host",
+          "routing_instances": [],
+          "segment_id": "mars_relays",
+          "slot": null,
+          "surface_position": null,
+          "tags": [
+            "ion_mro",
+            "lmo"
+          ],
+          "tenant_id": "default",
+          "terminal_inventory": []
+        },
+        {
+          "epoch_position": {
+            "alt_km": 404.6859974674999,
+            "lat_deg": 76.00513089197634,
+            "lon_deg": 1.2874255454231605,
+            "vel_x_km_s": 0.1061015205112512,
+            "vel_y_km_s": 3.291323141169557,
+            "vel_z_km_s": -0.021423630167533035
+          },
+          "forwarding": "routed",
+          "interfaces": {
+            "ethernet": {
+              "bus1": {
+                "ipv4": "10.1.3.1/24",
+                "ipv6": "fd00:da7a:0:3::1/64"
+              }
+            },
+            "lo0": {
+              "ipv4": "10.0.0.7/32",
+              "ipv6": null
+            }
+          },
+          "kind": "satellite",
+          "local_node_id": "esa-trace-gas-orbiter",
+          "namespace": "mars_relays",
+          "node_id": "mars-relays-esa-trace-gas-orbiter",
+          "originated_prefixes": {
+            "ipv4": [
+              "10.1.3.0/24"
+            ],
+            "ipv6": [
+              "fd00:da7a:0:3::/64"
+            ]
+          },
+          "plane": null,
+          "profile": "nodalarc:profiles/frr-router.yaml",
+          "role": "router",
+          "routing_instances": [
+            {
+              "area_border": false,
+              "areas": [
+                "49.0001"
+              ],
+              "as_boundary": false,
+              "domain_id": "mars_domain",
+              "interfaces": [
+                {
+                  "area_id": null,
+                  "name": "bus1"
+                },
+                {
+                  "area_id": null,
+                  "name": "gnd0"
+                },
+                {
+                  "area_id": null,
+                  "name": "isl0"
+                }
+              ],
+              "protocol": "isis"
+            }
+          ],
+          "segment_id": "mars_relays",
+          "slot": null,
+          "surface_position": null,
+          "tags": [
+            "lmo"
+          ],
+          "tenant_id": "default",
+          "terminal_inventory": [
+            {
+              "boresight": {
+                "mode": "nadir",
+                "target_body": "mars"
+              },
+              "count": 1,
               "count_stated_at": "node model 'mars-ion-relay-tgo'",
               "endpoint_role": "access",
               "field_of_regard_deg": 180.0,
@@ -688,7 +688,7 @@
               "max_range_km": 2000.0,
               "medium": "rf",
               "min_elevation_deg": -75.0,
-              "owner_node_id": "mars-relays-tgo",
+              "owner_node_id": "mars-relays-esa-trace-gas-orbiter",
               "receive_mbps": 2.048,
               "source_ref": "nodalarc:terminals/rf/rf-uhf-electra-orbiter.yaml",
               "source_terminal_id": "rf-uhf-electra-orbiter",
@@ -708,7 +708,7 @@
               "max_range_km": 25000.0,
               "medium": "rf",
               "min_elevation_deg": -90.0,
-              "owner_node_id": "mars-relays-tgo",
+              "owner_node_id": "mars-relays-esa-trace-gas-orbiter",
               "receive_mbps": 25.0,
               "source_ref": "nodalarc:terminals/rf/rf-x-mars-relay-crosslink.yaml",
               "source_terminal_id": "rf-x-mars-relay-crosslink",
@@ -732,19 +732,19 @@
           "interfaces": {
             "ethernet": {
               "bus1": {
-                "ipv4": "10.1.5.2/24",
-                "ipv6": "fd00:da7a:0:5::2/64"
+                "ipv4": "10.1.3.2/24",
+                "ipv6": "fd00:da7a:0:3::2/64"
               }
             },
             "lo0": {
-              "ipv4": "10.0.0.12/32",
+              "ipv4": "10.0.0.8/32",
               "ipv6": null
             }
           },
           "kind": "satellite",
-          "local_node_id": "tgo-dtn",
-          "namespace": "mars-relays-tgo",
-          "node_id": "mars-relays-tgo-dtn",
+          "local_node_id": "esa-trace-gas-orbiter-dtn",
+          "namespace": "mars-relays-esa-trace-gas-orbiter",
+          "node_id": "mars-relays-esa-trace-gas-orbiter-dtn",
           "originated_prefixes": null,
           "plane": null,
           "profile": "nodalarc:profiles/ion-mars-relay-network.yaml",

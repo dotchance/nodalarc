@@ -30,6 +30,7 @@ from .harness.network import (
     link_interface,
     link_key,
     loopback_of,
+    next_interfaces,
     peer_of,
     ping_reply_times_ms,
     position_km,
@@ -714,6 +715,78 @@ def no_fault_is_reported(operator: Operator) -> list[str]:
     if state["stale"]:
         faults.append("the state shown is marked stale")
     return faults
+
+
+def _routed_path(
+    operator: Operator, shown: ShownNetwork, source: str, destination: str
+) -> list[str]:
+    """The routers a packet passes from one router toward another's loopback, by each one's own
+    forwarding table. It ends early where a router has no route or the packet would come back."""
+    target = loopback_of(shown.nodes[destination])
+    by_address = shown.node_by_address()
+    peers = {
+        (node_id, link_interface(link, node_id)): peer_of(link, node_id)
+        for link in shown.latest["links"]
+        if link["state"] == "active"
+        for node_id in link_key(link)
+    }
+    path = [source]
+    while path[-1] != destination:
+        with operator.terminal(path[-1]) as terminal:
+            hops = next_interfaces(terminal.run(f"show ip route {target} json"))
+        following = [
+            peers.get((path[-1], interface)) or by_address.get(address or "")
+            for interface, address in hops
+        ]
+        if not following or following[0] is None or following[0] in path:
+            break
+        path.append(following[0])
+    return path
+
+
+def _stations_that_reach_each_other(
+    operator: Operator, shown: ShownNetwork, stations: list[str], homes: list[str]
+) -> tuple[list[str], list[str]] | None:
+    """The path there and the path back of the first pair of stations that has both."""
+    for station in stations:
+        for home in homes:
+            there = _routed_path(operator, shown, station, home)
+            back = _routed_path(operator, shown, home, station)
+            if there[-1] == home and back[-1] == station:
+                return there, back
+    return None
+
+
+def each_body_reaches_earth(operator: Operator, *, within_s: float = 900.0) -> list[str]:
+    """A ground station of each other body and one on Earth reach each other.
+
+    The routers' own forwarding tables are followed, since a packet takes minutes to Mars. A
+    station that sees no relay now has no path, so any station of a body will do, and a link needs
+    its light time to come up before the routes can use it.
+    """
+    ground: dict[str, list[str]] = {}
+    for node_id, node in sorted(watch(operator, 4.0).nodes.items()):
+        if node["role"] == "router" and node["node_type"] == "ground_station":
+            ground.setdefault(node["reference_body"], []).append(node_id)
+    earth = ground.pop("earth", [])
+    disagreements = []
+    for body, stations in sorted(ground.items()) if earth else ():
+        deadline = time.monotonic() + within_s
+        while (
+            paths := _stations_that_reach_each_other(
+                operator, watch(operator, 4.0), stations, earth
+            )
+        ) is None and time.monotonic() < deadline:
+            time.sleep(15.0)
+        if paths is None:
+            disagreements.append(
+                f"no ground station on {body} and one on Earth reached each other in "
+                f"{within_s:.0f} s"
+            )
+        else:
+            there, back = paths
+            print(f"bodies: {' > '.join(there)}; back over {len(back) - 1} hops")
+    return disagreements
 
 
 def assert_session_is_truthful(operator: Operator) -> None:

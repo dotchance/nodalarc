@@ -15,7 +15,11 @@ import pytest
 
 from .harness.client import PROJECT_ROOT, Operator
 from .harness.network import let_the_sky_move
-from .truths import assert_session_is_truthful, make_before_break_handover_holds_both_links
+from .truths import (
+    assert_session_is_truthful,
+    each_body_reaches_earth,
+    make_before_break_handover_holds_both_links,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.catalog, pytest.mark.timeout(2400)]
 
@@ -43,6 +47,9 @@ def test_a_shipped_session_runs_and_shows_the_truth(operator: Operator, file_nam
         f"{session['name']}: {len(state['nodes'])} nodes, {len(state['links'])} links, {state['routing_stack']}"
     )
     assert_session_is_truthful(operator)
+    # The sessions NodalArc ships are its examples, so their bodies are joined.
+    apart = each_body_reaches_earth(operator)
+    assert not apart, "\n".join(apart)
 
     changes, started, ended = let_the_sky_move(operator)
     print(f"sky moved from {started} to {ended}: {len(changes)} ground link changes")

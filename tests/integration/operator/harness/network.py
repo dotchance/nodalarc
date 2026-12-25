@@ -143,6 +143,19 @@ def loopback_of(node: Node) -> str:
     )
 
 
+def next_interfaces(printed: str) -> list[tuple[str, str | None]]:
+    """Where a router sends a packet: each (interface, next hop address) in its forwarding table,
+    from `show ip route <address> json`. Empty when it has no route, or drops the packet."""
+    return [
+        (hop["interfaceName"], hop.get("ip"))
+        for routes in json.loads(printed).values()
+        for route in routes
+        if route.get("selected")
+        for hop in route["nexthops"]
+        if hop.get("fib") and "interfaceName" in hop
+    ]
+
+
 def position_km(node: Node, bodies: dict[str, Any]) -> tuple[float, float, float]:
     """The node's position in its body's fixed frame, from the latitude, longitude and altitude shown."""
     body = bodies[node["reference_body"]]

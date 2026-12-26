@@ -74,7 +74,7 @@ def test_required_pair_rejects_key_mismatch() -> None:
         )
 
 
-def test_measurement_returns_rtt_only_for_exact_fresh_identity() -> None:
+def test_measurement_returns_the_fastest_echo_only_for_exact_fresh_identity() -> None:
     measurement = _measurement()
 
     assert (
@@ -87,7 +87,7 @@ def test_measurement_returns_rtt_only_for_exact_fresh_identity() -> None:
             target_node="node-b",
             target_ip="10.0.0.2",
         )
-        == 1.25
+        == 1.0
     )
 
 
@@ -118,7 +118,7 @@ def test_measurement_rejects_stale_or_failed() -> None:
             target_ip="10.0.0.2",
         )
 
-    failed = _measurement(status="failed", success_count=0, median_rtt_ms=None, error_message="no")
+    failed = _measurement(status="failed", success_count=0, min_rtt_ms=None, error_message="no")
     with pytest.raises(ValueError, match="failed"):
         failed.rtt_ms(
             now=NOW + timedelta(seconds=1),

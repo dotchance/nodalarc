@@ -211,7 +211,7 @@ def test_validate_required_measurements_indexes_complete_status() -> None:
         now=NOW,
     )
 
-    assert indexed["node-a->node-b"].median_rtt_ms == 4.0
+    assert indexed["node-a->node-b"].min_rtt_ms == 4.0
 
 
 def test_validate_required_measurements_rejects_missing_document() -> None:

@@ -41,6 +41,11 @@ from node_agent import icmp_echo
 log = logging.getLogger(__name__)
 
 DEFAULT_STALE_AFTER_S = 120.0
+# One measurement: 50 echoes in one second. Most echoes also meet other traffic or a busy
+# server, so few show only the delay the network always adds. Measured on three servers: the
+# fastest of 10 was 0.07 to 0.19 ms, the fastest of 50 was 0.05 to 0.10 ms.
+_ECHOES = 50
+_ECHO_INTERVAL_S = 0.02
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,16 +224,9 @@ def _reset_for_tests() -> None:
 
 
 def measure_one_detail(
-    remote_ip: str,
-    count: int = 10,
-    *,
-    stale_after_s: float = DEFAULT_STALE_AFTER_S,
+    remote_ip: str, *, stale_after_s: float = DEFAULT_STALE_AFTER_S
 ) -> MeasurementResult:
-    """Measure RTT to a single peer. Blocking, with structured evidence.
-
-    Sends ICMP echoes 100 ms apart from this process. 10 samples take about
-    one second. The median rejects outliers.
-    """
+    """Measure RTT to a single peer. Blocking, about one second, with structured evidence."""
     measured_at = datetime.now(UTC)
     stale_after = measured_at + timedelta(seconds=stale_after_s)
     timestamp = measured_at.isoformat()
@@ -237,8 +235,8 @@ def measure_one_detail(
         result = icmp_echo.echo(
             remote_ip,
             packet_bytes=_RTT_PROBE_PACKET_BYTES,
-            count=count,
-            interval_s=0.1,
+            count=_ECHOES,
+            interval_s=_ECHO_INTERVAL_S,
             timeout_s=1.0,
         )
         rtts = list(result.rtts_ms)
@@ -249,7 +247,7 @@ def measure_one_detail(
                 timestamp=timestamp,
                 stale_after=stale_after_iso,
                 status="failed",
-                sample_count=count,
+                sample_count=_ECHOES,
                 success_count=0,
                 median_rtt_ms=None,
                 min_rtt_ms=None,
@@ -259,10 +257,10 @@ def measure_one_detail(
         rtts.sort()
         median = rtts[len(rtts) // 2]
         log.info(
-            "Substrate to %s: median=%.3fms (min=%.3f, max=%.3f, n=%d)",
+            "Substrate to %s: fastest=%.3fms (median=%.3f, slowest=%.3f, n=%d)",
             remote_ip,
-            median,
             rtts[0],
+            median,
             rtts[-1],
             len(rtts),
         )
@@ -271,7 +269,7 @@ def measure_one_detail(
             timestamp=timestamp,
             stale_after=stale_after_iso,
             status="ok",
-            sample_count=count,
+            sample_count=_ECHOES,
             success_count=len(rtts),
             median_rtt_ms=median,
             min_rtt_ms=rtts[0],
@@ -284,7 +282,7 @@ def measure_one_detail(
             timestamp=timestamp,
             stale_after=stale_after_iso,
             status="failed",
-            sample_count=count,
+            sample_count=_ECHOES,
             success_count=0,
             median_rtt_ms=None,
             min_rtt_ms=None,
@@ -293,21 +291,15 @@ def measure_one_detail(
         )
 
 
-def measure_one(remote_ip: str, count: int = 10) -> float | None:
-    """Measure median RTT to a single peer. Blocking. Returns ms or None."""
-    return measure_one_detail(remote_ip, count).median_rtt_ms
-
-
 def measure_required_pair(
     pair: RequiredSubstratePair,
     *,
-    count: int = 10,
     stale_after_s: float = DEFAULT_STALE_AFTER_S,
     session_id: str | None = None,
     wiring_generation: str | None = None,
 ) -> SubstrateMeasurement:
     """Measure one manifest-required substrate pair from this host."""
-    result = measure_one_detail(pair.target_ip, count=count, stale_after_s=stale_after_s)
+    result = measure_one_detail(pair.target_ip, stale_after_s=stale_after_s)
     return SubstrateMeasurement(
         session_id=session_id or _session_id,
         wiring_generation=wiring_generation or _wiring_generation,

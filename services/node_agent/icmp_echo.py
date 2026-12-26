@@ -10,6 +10,11 @@ Node Agent runs on the host network) and wait for the matching replies.
 Fragmentation is forbidden, so a request larger than any hop's MTU never
 returns: the host refuses it locally (``EMSGSIZE``) or a router on the path
 drops it.
+
+The kernel stamps each reply when it arrives, and a round trip ends at that
+stamp. Rejected alternative: reading the clock here once the reply is read. A
+Node Agent that is wiring pods runs many threads, a thread waits up to 5 ms for
+its turn, and a round trip of 0.1 ms was measured as 5.1 ms.
 """
 
 from __future__ import annotations
@@ -30,6 +35,10 @@ _ECHO_REPLY = {4: 0, 6: 129}
 # Forbid fragmentation: IP_MTU_DISCOVER / IPV6_MTU_DISCOVER set to *_PMTUDISC_DO.
 _PMTUDISC_OPTION = {4: (socket.IPPROTO_IP, 10), 6: (socket.IPPROTO_IPV6, 23)}
 _PMTUDISC_DO = 2
+# SO_TIMESTAMPNS (asm-generic/socket.h): every packet read carries its arrival time on the
+# system clock, as a struct timespec in a control message of the same number.
+_SO_TIMESTAMPNS = 35
+_TIMESPEC = struct.Struct("@ll")
 # Echo identifiers for concurrent probes in this process never repeat within
 # 65536 probes, so one probe never counts another probe's replies.
 _identifiers = itertools.count((os.getpid() << 4) & 0xFFFF)
@@ -42,6 +51,15 @@ def _checksum(data: bytes) -> int:
     total = (total >> 16) + (total & 0xFFFF)
     total += total >> 16
     return ~total & 0xFFFF
+
+
+def _arrival_ns(control: list[tuple[int, int, bytes]]) -> int:
+    """When the kernel received the packet, in nanoseconds of the system clock."""
+    for level, kind, data in control:
+        if level == socket.SOL_SOCKET and kind == _SO_TIMESTAMPNS:
+            seconds, nanoseconds = _TIMESPEC.unpack(data)
+            return seconds * 1_000_000_000 + nanoseconds
+    raise RuntimeError("the kernel delivered an ICMP packet without its arrival time")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,12 +105,13 @@ def echo(
     if payload_bytes < 8:
         raise ValueError(f"{packet_bytes}-byte packets leave no room for an echo payload")
     identifier = next(_identifiers) & 0xFFFF
-    sent_at: dict[int, float] = {}
+    sent_at: dict[int, int] = {}
     rtts: list[float] = []
     error = ""
     with socket.socket(family, socket.SOCK_RAW, protocol) as sock:
         level, option = _PMTUDISC_OPTION[version]
         sock.setsockopt(level, option, _PMTUDISC_DO)
+        sock.setsockopt(socket.SOL_SOCKET, _SO_TIMESTAMPNS, 1)
         sock.setblocking(False)
         deadline = None
         next_send = time.monotonic()
@@ -108,12 +127,12 @@ def echo(
                         header[:2] + struct.pack("!H", _checksum(message)) + header[4:] + payload
                     )
                 # The kernel fills in the ICMPv6 checksum on raw ICMPv6 sockets.
+                sent_at[sequence] = time.time_ns()
                 try:
                     sock.sendto(message, (target_ip, 0))
                 except OSError as exc:
                     error = f"send refused: {exc.strerror or exc}"
                     break
-                sent_at[sequence] = time.monotonic()
                 sequence += 1
                 next_send = now + interval_s
                 if sequence == count:
@@ -126,10 +145,11 @@ def echo(
                 continue
             while True:
                 try:
-                    data, (source, *_rest) = sock.recvfrom(65535)
+                    data, control, _flags, (source, *_rest) = sock.recvmsg(
+                        65535, socket.CMSG_SPACE(_TIMESPEC.size)
+                    )
                 except BlockingIOError:
                     break
-                received_at = time.monotonic()
                 if source != target_ip:
                     continue
                 offset = (data[0] & 0x0F) * 4 if version == 4 else 0
@@ -140,7 +160,7 @@ def echo(
                     continue
                 start = sent_at.pop(reply_seq, None)
                 if start is not None:
-                    rtts.append((received_at - start) * 1000.0)
+                    rtts.append((_arrival_ns(control) - start) / 1e6)
     return EchoResult(
         target_ip=target_ip,
         packet_bytes=packet_bytes,

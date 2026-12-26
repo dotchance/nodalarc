@@ -246,7 +246,11 @@ Kubernetes-node pairs owned by this Node Agent:
 - Required pairs come from `required_substrate_pairs` in the typed wiring
   manifest.
 - `HOST_IP` must match the manifest source IP before measurement starts.
-- Median RTT is measured with ICMP samples on the K8s management network.
+- RTT is measured with 50 ICMP echoes in one second on the K8s management
+  network. The kernel stamps each reply when it arrives, so the measurement does
+  not depend on how busy the Node Agent is.
+- The Scheduler subtracts the round trip of the fastest echo. Every packet takes
+  at least that long, so none arrives before its light time.
 - Results are written to `nodalarc-substrate-status-<source-node>` ConfigMaps.
 - The status document is scoped by `session_id` and `wiring_generation` and
   includes sample counts, min/median/max RTT, status, and `stale_after`.

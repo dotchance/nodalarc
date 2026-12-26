@@ -65,6 +65,9 @@ RANGE_ALLOWANCE_KM = 0.05
 SPEED_ALLOWANCE_KM_S = 0.05
 PROCESSING_ALLOWANCE_MS = 0.5
 MOVING_RANGE_ALLOWANCE = 0.03
+# No load makes a reply early. The delay applied is at most one step behind the range, and in the
+# five seconds between two steps no satellite changes a round trip by more than this (8 km/s).
+EARLY_ALLOWANCE_MS = 0.3
 
 
 def clock_runs_at_the_reported_speed(operator: Operator) -> list[str]:
@@ -135,7 +138,8 @@ def latency_shown_is_the_delay_packets_get(operator: Operator, shown: ShownNetwo
     time. The latency shown moves with the range, so it is read just before and just after each ping,
     and the fastest reply has to fall between the two readings. A reply can be late because the
     routers are busy (a session that just started); a delay that is wrong stays wrong. A late
-    result is measured once more over three times as many replies before it counts.
+    result is measured once more over three times as many replies before it counts. An early one
+    counts at once: it arrived before light could.
 
     A satellite in a low orbit serves a station for a few minutes, so the links are read again just
     before they are pinged. A station whose link ends during its ping is measured on its next one.
@@ -202,7 +206,7 @@ def latency_shown_is_the_delay_packets_get(operator: Operator, shown: ShownNetwo
                 f"delay: {ground} -> {satellite}: round trip {min(replies):.3f} ms; "
                 f"shown {low:.3f} to {high:.3f} ms round trip during the ping"
             )
-            if not low - allowance <= min(replies) <= high + allowance:
+            if not low - EARLY_ALLOWANCE_MS <= min(replies) <= high + allowance:
                 disagreements.append(
                     f"{ground} -> {satellite}: round trip {min(replies):.3f} ms; "
                     f"NodalArc shows {low:.3f} to {high:.3f} ms round trip during the ping"

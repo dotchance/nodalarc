@@ -156,8 +156,8 @@ class SubstrateMeasurement(_StrictModel):
     status: SubstrateMeasurementStatus
     sample_count: int
     success_count: int
-    median_rtt_ms: float | None
-    min_rtt_ms: float | None = None
+    min_rtt_ms: float | None
+    median_rtt_ms: float | None = None
     max_rtt_ms: float | None = None
     error_message: str = ""
 
@@ -198,8 +198,8 @@ class SubstrateMeasurement(_StrictModel):
         if self.status == "ok":
             if self.success_count <= 0:
                 raise ValueError("successful substrate measurement requires RTT samples")
-            if self.median_rtt_ms is None:
-                raise ValueError("successful substrate measurement requires median_rtt_ms")
+            if self.min_rtt_ms is None:
+                raise ValueError("successful substrate measurement requires min_rtt_ms")
         return self
 
     def rtt_ms(
@@ -213,7 +213,12 @@ class SubstrateMeasurement(_StrictModel):
         target_node: str,
         target_ip: str,
     ) -> float:
-        """Return RTT when this measurement proves the requested direction."""
+        """The round trip the servers' network adds to every packet: the fastest echo.
+
+        The Scheduler subtracts it from a link's light time, so it has to be what every packet
+        gets. Rejected alternative: the median. Half the packets are faster than it, and they
+        arrived before light could.
+        """
         if now.tzinfo is None:
             raise ValueError("now must be timezone-aware")
         expected = {
@@ -246,9 +251,9 @@ class SubstrateMeasurement(_StrictModel):
                 f"Substrate RTT measurement {self.source_node}->{self.target_node} failed: "
                 f"{self.error_message}"
             )
-        if self.median_rtt_ms is None:
+        if self.min_rtt_ms is None:
             raise ValueError(
-                f"Substrate RTT measurement {self.source_node}->{self.target_node} has no median RTT"
+                f"Substrate RTT measurement {self.source_node}->{self.target_node} has no RTT"
             )
         if self.success_count <= 0:
             raise ValueError(
@@ -259,7 +264,7 @@ class SubstrateMeasurement(_StrictModel):
                 f"Substrate RTT measurement {self.source_node}->{self.target_node} is stale: "
                 f"stale_after={self.stale_after.isoformat()} now={now.isoformat()}"
             )
-        return self.median_rtt_ms
+        return self.min_rtt_ms
 
 
 class SubstrateStatusDocument(_StrictModel):

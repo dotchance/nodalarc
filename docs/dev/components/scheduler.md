@@ -104,7 +104,8 @@ already-active link.
 
 Each end's netem delay is on its egress interface, so it carries the direction
 that end transmits. Substrate compensation subtracts the measured one-way share
-of the substrate round trip from each direction:
+of the substrate round trip from each direction. `substrate_rtt_ms` is the
+fastest echo between the two servers:
 
 ```
 substrate_one_way_ms = substrate_rtt_ms / 2

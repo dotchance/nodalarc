@@ -692,8 +692,9 @@ def test_routers_that_bring_routes_into_an_instance_are_as_boundary_routers() ->
     }
 
 
-def test_each_body_has_one_address_block_and_everything_on_it_draws_from_that() -> None:
-    """The three-body session: loopbacks, site networks and spacecraft buses alike."""
+def test_each_body_has_one_address_block_and_each_network_on_it_a_part_of_it() -> None:
+    """The three-body session: loopbacks, site networks and spacecraft buses alike. The Earth and
+    the deep-space network share Earth, so each is one route, inside Earth's."""
     resolved = resolve_session(_load("earth-luna-mars-dtn.yaml"), catalog=shipped_read_view())
     blocks = {
         "earth": ipaddress.ip_network("10.0.0.0/12"),
@@ -708,13 +709,28 @@ def test_each_body_has_one_address_block_and_everything_on_it_draws_from_that() 
     assert resolved.domain_block("mars_domain", beside="deep_space_domain")["ipv4"] == (
         "10.32.0.0/12",
     )
-    # Two domains share Earth, so neither is Earth's whole block, and no address is in both.
-    shared = [
-        resolved.domain_block(name, beside="mars_domain")["ipv4"]
-        for name in ("earth_domain", "deep_space_domain")
-    ]
-    parts = [[ipaddress.ip_network(prefix) for prefix in block] for block in shared]
-    assert all(parts) and not [(a, b) for a in parts[0] for b in parts[1] if a.overlaps(b)]
+    # The Moon relay is in the Moon's network and in Earth's, and draws from the Moon's.
+    assert resolved.domain_block("deep_space_domain", beside="earth_domain")["ipv4"] == (
+        "10.0.0.0/13",
+    )
+    assert resolved.domain_block("earth_domain", beside="luna_domain")["ipv4"] == ("10.8.0.0/13",)
+    assert resolved.domain_block("luna_domain", beside="earth_domain")["ipv4"] == ("10.16.0.0/12",)
+    router_of = {
+        member.node_id: segment.members[0].node_id
+        for segment in resolved.ethernet_segments
+        for member in segment.members
+    }
+    part = {
+        node_id: ipaddress.ip_network(block)
+        for name, block in (("deep_space_domain", "10.0.0.0/13"), ("earth_domain", "10.8.0.0/13"))
+        for node_id in next(d.node_ids for d in resolved.routing_domains if d.domain_id == name)
+    }
+    for node in resolved.nodes:
+        if node.body == "earth":
+            assert node.interfaces is not None
+            own = part[node.node_id if node.node_id in part else router_of[node.node_id]]
+            for address in (node.interfaces.lo0, *node.interfaces.ethernet.values()):
+                assert ipaddress.ip_interface(address.ipv4).ip in own, node.node_id
 
 
 @pytest.mark.parametrize("path", sorted(SESSIONS.glob("*.yaml")), ids=lambda path: path.stem)

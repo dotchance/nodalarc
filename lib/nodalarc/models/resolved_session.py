@@ -19,7 +19,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from nodalarc.address_blocks import DEFAULT_ROUTE, address_blocks_by_body, shortest_cover
+from nodalarc.address_blocks import DEFAULT_ROUTE, holds, shortest_cover
 from nodalarc.body_frames import FrameBodyName, SupportedSurfaceBody
 from nodalarc.model_validation import ADDRESS_FAMILIES, AddressFamily, NonEmptyReference
 from nodalarc.models.catalog import ForwardingClass, MountRole
@@ -825,6 +825,20 @@ class ResolvedLinkRule(BaseModel):
     tags: tuple[NonEmptyReference, ...] = ()
 
 
+class AddressBlock(BaseModel):
+    """The addresses of one routing domain on one body (``nodalarc.address_blocks``).
+
+    ``domain_id`` is None for the nodes on the body that no routing domain reaches.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    body: NonEmptyReference
+    domain_id: NonEmptyReference | None
+    ipv4: str
+    ipv6: str
+
+
 class SidBlock(BaseModel):
     """The disjoint segment-routing SID block allocated to one routing domain.
 
@@ -895,6 +909,7 @@ class ResolvedSession(BaseModel):
     # Every allocated Ethernet segment (site LANs and carried buses) with
     # its membership; the substrate wires these verbatim.
     ethernet_segments: tuple[ResolvedEthernetSegment, ...] = ()
+    address_blocks: tuple[AddressBlock, ...]
     sid_blocks: tuple[SidBlock, ...]
     simulation: Simulation | None = None
     routing: Routing | None = None
@@ -1260,9 +1275,10 @@ class ResolvedSession(BaseModel):
     ) -> tuple[_NetworksByFamily, _NetworksByFamily]:
         """A domain's own loopbacks and segments, and those of the other domains.
 
-        A router that also belongs to ``beside`` counts for neither: it
-        reaches both by itself. So does a node in no domain, such as a host:
-        its router announces the segment it is on.
+        A segment is the domain's whose block its subnet comes from. A router
+        that also belongs to ``beside`` counts for neither: it reaches both by
+        itself. So does a node in no domain, such as a host: its router
+        announces the segment it is on.
         """
         members = {domain.domain_id: set(domain.node_ids) for domain in self.routing_domains}
         inside = members[domain_id] - members[beside]
@@ -1276,12 +1292,15 @@ class ResolvedSession(BaseModel):
             for family in ADDRESS_FAMILIES:
                 if (loopback := getattr(node.interfaces.lo0, family)) is not None:
                     side[family].append(ipaddress.ip_interface(loopback).network)
+        own_blocks = [
+            ipaddress.ip_network(block.ipv4)
+            for block in self.address_blocks
+            if block.domain_id == domain_id
+        ]
         for segment in self.ethernet_segments:
-            nodes = {member.node_id for member in segment.members}
-            side = own if nodes & inside else others if nodes & outside else None
-            if side is None:
-                continue
-            side["ipv4"].append(ipaddress.ip_network(segment.ipv4_subnet))
+            subnet = ipaddress.ip_network(segment.ipv4_subnet)
+            side = own if any(holds(block, subnet) for block in own_blocks) else others
+            side["ipv4"].append(subnet)
             if segment.ipv6_subnet is not None:
                 side["ipv6"].append(ipaddress.ip_network(segment.ipv6_subnet))
         return own, others
@@ -1289,16 +1308,14 @@ class ResolvedSession(BaseModel):
     def domain_block(self, domain_id: str, *, beside: str) -> dict[AddressFamily, tuple[str, ...]]:
         """The fewest prefixes that hold every address of a domain and of no other.
 
-        They are taken from the blocks of the bodies the domain is on and the
-        loopback ranges the session states. A domain alone on its body is the
-        whole block. ``beside`` is the domain the block is announced to.
+        They are the domain's address blocks, and parts of the loopback ranges
+        the session states. ``beside`` is the domain the block is announced to.
         """
         own, others = self._domain_networks(domain_id, beside=beside)
-        blocks = address_blocks_by_body(node.body for node in self.nodes)
         stated = self.addressing.loopbacks or () if self.addressing is not None else ()
         cover: dict[AddressFamily, tuple[str, ...]] = {}
         for family in ADDRESS_FAMILIES:
-            ranges = [block[family] for block in blocks.values()]
+            ranges = [ipaddress.ip_network(getattr(block, family)) for block in self.address_blocks]
             ranges += [
                 ipaddress.ip_network(pool, strict=False)
                 for assignment in stated

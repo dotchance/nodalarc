@@ -1904,12 +1904,16 @@ free addresses. An omitted or null `allocation` is interpreted as
 No catalog object authors addresses. Ethernet segment subnets (site segments
 and node-carried buses alike), member addresses on those segments, and
 loopbacks are resolver-allocated, deterministically. Each body has one address
-block per family, and everything on the body or in orbit around it takes its
-addresses from that block. A router without an explicit IPv4 loopback
-assignment receives an IPv4 loopback from its body's block. An IPv6 loopback exists only where an assignment with an
-`ipv6_pool` selects the node. Across the fully resolved session, a loopback
-host address belongs to exactly one node per address family; duplicate
-allocated `lo0` addresses are invalid.
+block per family for everything on it or in orbit around it. Each routing
+instance on the body has an equal part of that block, or all of it when it is
+alone there. A router in several instances draws from the first of them that has
+a router of its own on the same body. A segment draws from the instance of its
+first router, and a host from that of its segment. A router without an explicit
+IPv4 loopback assignment receives an IPv4 loopback from its instance's block. An
+IPv6 loopback exists only where an assignment with an `ipv6_pool` selects the
+node. Across the fully resolved session, a loopback host address belongs to
+exactly one node per address family; duplicate allocated `lo0` addresses are
+invalid.
 
 Every Ethernet segment is IPv4. A segment is also IPv6 exactly when a member
 names it in `originated_prefixes.ipv6`. Every member of an IPv6 segment then
@@ -2132,11 +2136,10 @@ and `adapter` are both present or both absent.
   both. There is at least one such router, each instance has a router outside
   the other, and both run IS-IS or OSPF.
 
-`aggregate_of: originated` is the `from` instance's address block: the fewest
-prefixes that hold every address of that instance and none of another. An
-instance alone on its body is announced as the body's whole block. A literal
-prefix sequence is announced as written. `0.0.0.0/0` and `::/0` are default
-routes.
+`aggregate_of: originated` is the `from` instance's address block: its block on
+each body it is on, and the fewest prefixes that hold the loopbacks it has from
+an `addressing.loopbacks` range and none of another instance. A literal prefix
+sequence is announced as written. `0.0.0.0/0` and `::/0` are default routes.
 
 A block is announced by the routers of the `from` instance that are on the
 ground, or by all of its routers outside the other instance when none is on the

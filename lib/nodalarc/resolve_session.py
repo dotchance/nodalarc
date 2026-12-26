@@ -12,7 +12,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -24,7 +24,9 @@ from pydantic import BaseModel, ValidationError
 from nodalarc.address_blocks import (
     DEFAULT_ROUTE,
     SEGMENT_PREFIX,
-    address_blocks_by_body,
+    BlockKey,
+    IpNetwork,
+    address_blocks,
     loopback_range,
     segment_subnets,
 )
@@ -37,6 +39,7 @@ from nodalarc.models.catalog import EnvValueFrom, MountRole, Profile, ResolvedEn
 from nodalarc.models.identity import IdentityMode
 from nodalarc.models.link_rules import LinkLabel, LinkRule, NodeSelector, TerminalSelector
 from nodalarc.models.resolved_session import (
+    AddressBlock,
     LinkDelayClass,
     OspfInstanceAreas,
     ResolutionSubjectKind,
@@ -225,11 +228,15 @@ def resolve_session_with_assets(
     expanded_nodes, segments = _expand_segments(cfg, resolution_catalog)
     _check_catalog_objects(resolution_catalog, support)
     _check_node_workloads(tuple(expanded_nodes), support)
-    allocated_nodes, ethernet_segments = _allocate_segment_addressing(list(expanded_nodes))
-    runtime_nodes = _apply_addressing(cfg, tuple(allocated_nodes))
     _check_boundary_references(cfg)
+    domain_members = _domain_members(cfg, tuple(expanded_nodes))
+    address_plan = _plan_addresses(expanded_nodes, domain_members)
+    allocated_nodes, ethernet_segments = _allocate_segment_addressing(
+        list(expanded_nodes), address_plan
+    )
+    runtime_nodes = _apply_addressing(cfg, tuple(allocated_nodes), address_plan)
     _refuse_forwarding_nodes_without_adapter(runtime_nodes)
-    routing_domains = tuple(_resolve_routing_domains(cfg, runtime_nodes))
+    routing_domains = tuple(_resolve_routing_domains(cfg, runtime_nodes, domain_members))
     runtime_nodes = _derive_host_attachments(runtime_nodes, routing_domains)
     resolved_nodes = tuple(item.node for item in runtime_nodes)
     _check_ground_scheduling_support(resolved_nodes, support)
@@ -251,6 +258,7 @@ def resolve_session_with_assets(
         link_rules=link_rules,
         routing_domains=routing_domains,
         ethernet_segments=ethernet_segments,
+        address_blocks=address_plan.records(),
         sid_blocks=sid_blocks,
         simulation=cfg.simulation,
         routing=cfg.routing,
@@ -279,6 +287,7 @@ def resolve_session_with_assets(
         link_candidates=candidates,
         routing_domains=base_resolved.routing_domains,
         ethernet_segments=base_resolved.ethernet_segments,
+        address_blocks=base_resolved.address_blocks,
         sid_blocks=base_resolved.sid_blocks,
         simulation=base_resolved.simulation,
         routing=base_resolved.routing,
@@ -2006,6 +2015,8 @@ def _wan_interfaces_for_site_node(
 
 # A segment's allocation key: (site id or carrier runtime id, segment id).
 _SegmentKey = tuple[str, str]
+# The routing domain of a session that states no routing.
+_DEFAULT_DOMAIN = "default_domain"
 
 
 def _origination_entries(
@@ -2035,15 +2046,86 @@ def _origination_entries(
     return tuple(entries)
 
 
+def _segment_order(item: _RuntimeNode) -> tuple[int, str]:
+    """The order of a segment's members: routed environments before hosts, each by node id."""
+    return (0 if item.node.forwarding == "routed" else 1, item.node.node_id)
+
+
+@dataclass(frozen=True)
+class _AddressPlan:
+    """The address block every node and every Ethernet segment draws from."""
+
+    blocks: Mapping[BlockKey, Mapping[AddressFamily, IpNetwork]]
+    of_node: Mapping[str, BlockKey]
+    of_segment: Mapping[_SegmentKey, BlockKey]
+
+    def records(self) -> tuple[AddressBlock, ...]:
+        return tuple(
+            AddressBlock(body=body, domain_id=domain_id, ipv4=str(of["ipv4"]), ipv6=str(of["ipv6"]))
+            for (body, domain_id), of in self.blocks.items()
+        )
+
+    def name(self, key: BlockKey) -> str:
+        """How an error names a block."""
+        body, domain_id = key
+        return body if domain_id is None else f"{domain_id} on {body}"
+
+
+def _plan_addresses(
+    nodes: Sequence[_RuntimeNode], domain_members: Mapping[str, tuple[str, ...]]
+) -> _AddressPlan:
+    """Which network each node draws its addresses from, and the blocks that follow.
+
+    A router draws from its routing domain. A router in several takes the first of them that has a
+    router of its own on the same body: a Moon relay that the Earth's domain selects too belongs
+    to the Moon. A segment draws from the domain of its first router, and a node in no domain,
+    such as a host, from that of its segment.
+    """
+    domains_of: dict[str, list[str]] = {}
+    for domain_id, members in domain_members.items():
+        for node_id in members:
+            domains_of.setdefault(node_id, []).append(domain_id)
+    at_home = {
+        (domains[0], item.node.body)
+        for item in nodes
+        if len(domains := domains_of.get(item.node.node_id, [])) == 1
+    }
+    network_of: dict[str, str | None] = {}
+    members_of: dict[_SegmentKey, list[_RuntimeNode]] = {}
+    for item in nodes:
+        domains = domains_of.get(item.node.node_id, [])
+        home = [domain_id for domain_id in domains if (domain_id, item.node.body) in at_home]
+        network_of[item.node.node_id] = next(iter(home or domains), None)
+        for _, site_id, segment in item.ethernet_bindings:
+            members_of.setdefault((site_id, segment), []).append(item)
+    of_segment: dict[_SegmentKey, BlockKey] = {}
+    for key, members in members_of.items():
+        ordered = sorted(members, key=_segment_order)
+        networks = (network_of[item.node.node_id] for item in ordered)
+        network = next((name for name in networks if name is not None), None)
+        of_segment[key] = (ordered[0].node.body, network)
+    of_node: dict[str, BlockKey] = {}
+    for item in nodes:
+        network = network_of[item.node.node_id]
+        if network is None:
+            attached = (of_segment[(site_id, name)] for _, site_id, name in item.ethernet_bindings)
+            network = next((name for _, name in attached if name is not None), None)
+        of_node[item.node.node_id] = (item.node.body, network)
+    networks_by_body: dict[str, set[str | None]] = {}
+    for body, network in (*of_node.values(), *of_segment.values()):
+        networks_by_body.setdefault(body, set()).add(network)
+    return _AddressPlan(address_blocks(networks_by_body), of_node, of_segment)
+
+
 def _allocate_segment_addressing(
-    nodes: list[_RuntimeNode],
+    nodes: list[_RuntimeNode], plan: _AddressPlan
 ) -> tuple[list[_RuntimeNode], tuple[ResolvedEthernetSegment, ...]]:
     """Allocate every Ethernet segment subnet and member address.
 
-    Everything comes from the block of the body the node is on or orbits
-    (``nodalarc.address_blocks``). Deterministic by stable ids: a body's
-    segments order by (site, segment id) and receive consecutive subnets;
-    within a segment, routed environments order before hosts, each class
+    Everything comes from the block of the segment's or the node's network
+    (``_plan_addresses``). Deterministic by stable ids: a block's segments
+    order by (site, segment id) and receive consecutive subnets; within a
+    segment, routed environments order before hosts, each class
     sorted by node id, and receive consecutive host addresses. Every segment
     is IPv4. A segment is IPv6 exactly when a member originates it into
     IPv6: only then does it receive an IPv6 subnet and each member an IPv6
@@ -2052,37 +2134,28 @@ def _allocate_segment_addressing(
     Symbolic origination resolves against the allocated subnets for every
     node that declares it.
     """
-    blocks = address_blocks_by_body(item.node.body for item in nodes)
-    body_of_segment = {
-        (site_id, segment): item.node.body
-        for item in nodes
-        for _, site_id, segment in item.ethernet_bindings
-    }
-    segment_keys = sorted(
-        {(site_id, segment) for item in nodes for _, site_id, segment in item.ethernet_bindings}
-    )
+    segment_keys = sorted(plan.of_segment)
     ipv6_keys = {
         key for item in nodes for key in _origination_entries(item, "ipv6") if key is not None
     }
     subnet_by_key: dict[_SegmentKey, dict[AddressFamily, Any]] = {key: {} for key in segment_keys}
     for family in ADDRESS_FAMILIES:
         subnets = {
-            body: segment_subnets(by_family[family], family) for body, by_family in blocks.items()
+            block: segment_subnets(by_family[family], family)
+            for block, by_family in plan.blocks.items()
         }
         for key in segment_keys:
             if family == "ipv6" and key not in ipv6_keys:
                 continue
-            body = body_of_segment[key]
+            block = plan.of_segment[key]
             try:
-                subnet_by_key[key][family] = next(subnets[body])
+                subnet_by_key[key][family] = next(subnets[block])
             except StopIteration:
                 raise SessionResolutionError(
-                    f"the {family} address block of {body}, {blocks[body][family]}, has no "
-                    f"network left for segment {key[0]}/{key[1]}"
+                    f"the {family} address block of {plan.name(block)}, "
+                    f"{plan.blocks[block][family]}, has no network left for segment "
+                    f"{key[0]}/{key[1]}"
                 ) from None
-
-    def _segment_order(item: _RuntimeNode) -> tuple[int, str]:
-        return (0 if item.node.forwarding == "routed" else 1, item.node.node_id)
 
     members_by_key: dict[_SegmentKey, list[_RuntimeNode]] = {}
     for item in nodes:
@@ -2106,14 +2179,16 @@ def _allocate_segment_addressing(
                 **allocated
             )
 
-    lo_ipv4 = _free_loopbacks(nodes)
+    lo_ipv4 = _free_loopbacks(nodes, plan)
 
     next_nodes: list[_RuntimeNode] = []
     for item in sorted(nodes, key=lambda entry: entry.node.node_id):
         update: dict[str, Any] = {}
         if item.ethernet_bindings:
             update["interfaces"] = ResolvedNodeInterfaces(
-                lo0=ResolvedInterfaceAddress(ipv4=f"{next(lo_ipv4[item.node.body])}/32"),
+                lo0=ResolvedInterfaceAddress(
+                    ipv4=f"{next(lo_ipv4[plan.of_node[item.node.node_id]])}/32"
+                ),
                 ethernet={
                     interface: address_by_node_segment[(item.node.node_id, (site_id, segment))]
                     for interface, site_id, segment in item.ethernet_bindings
@@ -2168,6 +2243,7 @@ def _resolve_origination(
 def _apply_addressing(
     cfg: SegmentSessionConfig,
     runtime_nodes: tuple[_RuntimeNode, ...],
+    plan: _AddressPlan,
 ) -> tuple[_RuntimeNode, ...]:
     nodes = list(runtime_nodes)
     if cfg.addressing is not None and cfg.addressing.loopbacks:
@@ -2264,7 +2340,7 @@ def _apply_addressing(
                 )
             nodes = next_nodes
 
-    nodes = _apply_default_generated_space_loopbacks(nodes)
+    nodes = _apply_default_generated_space_loopbacks(nodes, plan)
 
     missing = sorted(
         item.node.node_id
@@ -2278,7 +2354,9 @@ def _apply_addressing(
     return tuple(nodes)
 
 
-def _apply_default_generated_space_loopbacks(nodes: list[_RuntimeNode]) -> list[_RuntimeNode]:
+def _apply_default_generated_space_loopbacks(
+    nodes: list[_RuntimeNode], plan: _AddressPlan
+) -> list[_RuntimeNode]:
     """Assign resolver-owned IPv4 loopbacks to generated routed space nodes.
 
     Placed ground routers get their loopback from the site placement.
@@ -2291,7 +2369,7 @@ def _apply_default_generated_space_loopbacks(nodes: list[_RuntimeNode]) -> list[
     nodes is not masked.
     """
 
-    lo_ipv4 = _free_loopbacks(nodes)
+    lo_ipv4 = _free_loopbacks(nodes, plan)
 
     next_nodes: list[_RuntimeNode] = []
     for item in nodes:
@@ -2304,7 +2382,7 @@ def _apply_default_generated_space_loopbacks(nodes: list[_RuntimeNode]) -> list[
         ):
             next_nodes.append(item)
             continue
-        ipv4 = f"{next(lo_ipv4[node.body])}/32"
+        ipv4 = f"{next(lo_ipv4[plan.of_node[node.node_id]])}/32"
         if interfaces is None:
             interfaces = ResolvedNodeInterfaces(lo0=ResolvedInterfaceAddress(ipv4=ipv4))
         else:
@@ -2331,18 +2409,21 @@ def _existing_loopback_addresses(
     return ipv4, ipv6
 
 
-def _free_loopbacks(nodes: list[_RuntimeNode]) -> dict[str, Iterator[ipaddress.IPv4Address]]:
-    """The IPv4 loopbacks each body's block still has, given what the nodes already hold."""
+def _free_loopbacks(
+    nodes: list[_RuntimeNode], plan: _AddressPlan
+) -> dict[BlockKey, Iterator[ipaddress.IPv4Address]]:
+    """The IPv4 loopbacks each address block still has, given what the nodes already hold."""
     held, _ = _existing_loopback_addresses(nodes)
 
-    def free(body: str, addresses: ipaddress.IPv4Network) -> Iterator[ipaddress.IPv4Address]:
+    def free(key: BlockKey, addresses: ipaddress.IPv4Network) -> Iterator[ipaddress.IPv4Address]:
         for address in addresses.hosts():
             if address not in held:
                 yield address
-        raise SessionResolutionError(f"the loopbacks of {body}, {addresses}, are all taken")
+        raise SessionResolutionError(
+            f"the loopbacks of {plan.name(key)}, {addresses}, are all taken"
+        )
 
-    blocks = address_blocks_by_body(item.node.body for item in nodes)
-    return {body: free(body, loopback_range(block["ipv4"])) for body, block in blocks.items()}
+    return {key: free(key, loopback_range(of["ipv4"])) for key, of in plan.blocks.items()}
 
 
 def _merge_loopback_assignment(
@@ -2619,34 +2700,24 @@ def _check_domain_members(
         raise UnsupportedFeatureError(unsupported)
 
 
-def _resolve_routing_domains(
-    cfg: SegmentSessionConfig,
-    runtime_nodes: tuple[_RuntimeNode, ...],
-) -> list[ResolvedRoutingDomain]:
-    # A routing domain's participants are the nodes it selects whose profile's
-    # adapter renders routing: they run the domain's protocol, and each one's
-    # adapter must render the domain. A selected node that runs no routing is
-    # inside the domain without participating. Participation alone does not
-    # make a router; a router also forwards between subnets.
+def _domain_members(
+    cfg: SegmentSessionConfig, runtime_nodes: tuple[_RuntimeNode, ...]
+) -> dict[str, tuple[str, ...]]:
+    """The participants of each routing domain, in declared order of the domains.
+
+    A routing domain's participants are the nodes it selects whose profile's
+    adapter renders routing: they run the domain's protocol. A selected node
+    that runs no routing is inside the domain without participating.
+    Participation alone does not make a router; a router also forwards
+    between subnets.
+    """
     adapters = _routing_adapters(runtime_nodes)
     if cfg.routing is None:
-        # With routing omitted, the default domain runs IS-IS over the nodes
-        # that run a routing workload. A session in which no node does runs no
-        # routing at all.
-        participants = [item for item in runtime_nodes if item.node.node_id in adapters]
-        if not participants:
-            return []
-        default_domain = ResolvedRoutingDomain(
-            domain_id="default_domain",
-            protocol="isis",
-            timers=_effective_routing_timers("isis", None),
-            node_ids=tuple(sorted(item.node.node_id for item in participants)),
-            capabilities=(),
-            area_assignment=None,
-        )
-        _check_domain_members(default_domain, participants, adapters)
-        return [default_domain]
-    domains: list[ResolvedRoutingDomain] = []
+        # With routing omitted, the default domain holds the nodes that run a
+        # routing workload. A session in which no node does runs no routing at
+        # all.
+        return {_DEFAULT_DOMAIN: tuple(sorted(adapters))} if adapters else {}
+    members: dict[str, tuple[str, ...]] = {}
     for domain in cfg.routing.domains:
         selected_ids: set[str] = set()
         for selector in domain.selectors:
@@ -2655,27 +2726,54 @@ def _resolve_routing_domains(
             )
         if not selected_ids:
             raise SessionResolutionError(f"routing domain {domain.id!r} matched zero nodes")
+        members[domain.id] = tuple(sorted(selected_ids & set(adapters)))
+        if not members[domain.id]:
+            raise SessionResolutionError(
+                f"routing domain {domain.id!r} selects no node that runs a routing workload"
+            )
+    return members
+
+
+def _resolve_routing_domains(
+    cfg: SegmentSessionConfig,
+    runtime_nodes: tuple[_RuntimeNode, ...],
+    members: Mapping[str, tuple[str, ...]],
+) -> list[ResolvedRoutingDomain]:
+    """The session's routing domains. Each participant's adapter must render its domains."""
+    adapters = _routing_adapters(runtime_nodes)
+    if cfg.routing is None:
+        if not members:
+            return []
+        default_domain = ResolvedRoutingDomain(
+            domain_id=_DEFAULT_DOMAIN,
+            protocol="isis",
+            timers=_effective_routing_timers("isis", None),
+            node_ids=members[_DEFAULT_DOMAIN],
+            capabilities=(),
+            area_assignment=None,
+        )
+        _check_domain_members(
+            default_domain,
+            [item for item in runtime_nodes if item.node.node_id in adapters],
+            adapters,
+        )
+        return [default_domain]
+    domains: list[ResolvedRoutingDomain] = []
+    for domain in cfg.routing.domains:
         capabilities = [
             capability
             for capability in ROUTING_CAPABILITIES
             if domain.capabilities is not None
             and getattr(domain.capabilities, capability) is not None
         ]
-        participants = [
-            item
-            for item in runtime_nodes
-            if item.node.node_id in selected_ids and item.node.node_id in adapters
-        ]
-        if not participants:
-            raise SessionResolutionError(
-                f"routing domain {domain.id!r} selects no node that runs a routing workload"
-            )
+        member_ids = set(members[domain.id])
+        participants = [item for item in runtime_nodes if item.node.node_id in member_ids]
         _validate_area_assignment(domain, tuple(item.node for item in participants))
         resolved_domain = ResolvedRoutingDomain(
             domain_id=domain.id,
             protocol=domain.protocol,
             timers=_effective_routing_timers(domain.protocol, domain.timers),
-            node_ids=tuple(sorted(item.node.node_id for item in participants)),
+            node_ids=members[domain.id],
             capabilities=tuple(capabilities),
             area_assignment=domain.area_assignment,
         )

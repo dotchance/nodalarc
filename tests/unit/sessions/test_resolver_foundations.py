@@ -236,6 +236,7 @@ def _resolved_session(**overrides) -> ResolvedSession:
         "link_rules": (),
         "link_candidates": (),
         "routing_domains": domain,
+        "address_blocks": (),
         "sid_blocks": sid_blocks,
         "time": TimeConfig(
             start_time="2026-06-08T00:00:00Z",

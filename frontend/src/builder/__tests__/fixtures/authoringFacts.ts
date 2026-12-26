@@ -29,10 +29,12 @@ export const AUTHORING_FACTS: BuilderVisualAuthoringFacts = {
     { id: "bgp", label: "BGP", runtime_supported: false, support_note: "planned", timer_fields: false },
     { id: "static", label: "static", runtime_supported: true, support_note: null, timer_fields: false },
   ],
-  boundary_adapters: [
-    { id: "static_ip", label: "static IP", runtime_supported: true, support_note: null },
+  peering_protocols: [
+    { id: "static", label: "static routes", runtime_supported: true, support_note: null },
     { id: "bgp", label: "BGP", runtime_supported: false, support_note: "planned" },
-    { id: "dtn_bundle", label: "DTN bundle", runtime_supported: false, support_note: "planned" },
+    { id: "ospf", label: "OSPF", runtime_supported: false, support_note: "planned" },
+    { id: "isis", label: "IS-IS", runtime_supported: false, support_note: "planned" },
+    { id: "dtn_bundle", label: "DTN bundles", runtime_supported: false, support_note: "planned" },
   ],
   phasing_modes: [
     { id: "walker_delta", label: "Walker delta" },

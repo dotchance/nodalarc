@@ -13,19 +13,11 @@ ip route 0.0.0.0/0 Null0
 ipv6 route ::/0 Null0
 {% endif %}
 
-{# Static routes to a static_ip boundary peer's loopbacks over the
-   point-to-point boundary link, in each family both ends carry. #}
-{% for link in static_links %}
-ip route {{ link.peer_loopback_ipv4 }}/32 {{ link.name }}
-{% if link.peer_loopback_ipv6 %}
-ipv6 route {{ link.peer_loopback_ipv6 }}/128 {{ link.name }}
-{% endif %}
-{% endfor %}
-
-{# What the router holds for the session's routing boundaries: a route toward
-   a boundary peer by the peer's loopback, which the route above reaches; a
-   default through an address of another domain's block, which holds only while
-   the block does; and a discard for a block the router announces. #}
+{# What the router holds for the session's routing boundaries: the way to a
+   boundary peer, over the interface of the link they share; the peer's
+   networks through the peer; a default through an address of another domain's
+   block, which holds only while the block does; and a discard for a block the
+   router announces. #}
 {% for route in held_routes %}
 {% if route.family == "ipv6" %}
 ipv6 route {{ route.prefix }} {{ route.via }}

@@ -83,7 +83,6 @@ def build_template_vars_from_resolved(
     }
     exchange = context.router_exchanges.get(node.node_id, RouterExchange())
     protocol_of = {domain.domain_id: domain.protocol for domain in domains}
-    carries_ipv6 = "ipv6" in node.address_families
     result: dict[str, Any] = {
         "hostname": node.node_id,
         "log_file": LOG_FILE,
@@ -111,25 +110,19 @@ def build_template_vars_from_resolved(
             }
             for name in links
         ],
-        "static_links": [
-            {
-                "name": name,
-                "peer_loopback_ipv4": _ip_from_interface(
-                    link["static_peer"].interfaces.lo0.ipv4,
-                    field=f"{link['static_peer'].node_id}.lo0.ipv4",
-                ),
-                # Both ends carry IPv6 and the peer holds an IPv6 loopback.
-                "peer_loopback_ipv6": (
-                    _lo0_address(link["static_peer"], "ipv6") if carries_ipv6 else None
-                ),
-            }
-            for name, link in links.items()
-            if link["static_peer"] is not None
-        ],
         "segment_interfaces": [
             {"name": name, "addresses": segment["addresses"]} for name, segment in segments.items()
         ],
-        "held_routes": _held_routes(context, node, exchange),
+        # The routes the router holds for the session's boundaries. FRR takes an interface, an
+        # address or Null0 in one place, and Null0 is its discard.
+        "held_routes": [
+            {
+                "prefix": route.prefix,
+                "via": route.interface or route.through or "Null0",
+                "family": route.family,
+            }
+            for route in exchange.held
+        ],
         "route_filters": [
             {"name": _filter_name(into, family), "family": family, "prefixes": prefixes}
             for (into, family), prefixes in exchange.announces.items()
@@ -312,39 +305,19 @@ def _te_link_params(node: ResolvedNode, interface: str) -> dict[str, str]:
 def _wan_links(context: SessionContext, node: ResolvedNode) -> dict[str, dict[str, Any]]:
     """Every WAN interface the node's FRR configuration names, once each.
 
-    Every interface that can carry a link, in WAN order. ``static_peer`` is the peer of a pair
-    a ``static_ip`` routing boundary crosses, on the interface that is home to the pair here;
-    None on every other interface. ``reaches_ipv6`` marks an
+    Every interface that can carry a link, in WAN order. ``reaches_ipv6`` marks an
     interface some possible peer of which carries IPv6. ``access`` marks an
     interface of an access mount, which takes the access link metric. Every
     other interface takes its metric from its own terminal's transmit rate.
     Rejected alternative: the access metric for every interface whose peer OME
     chooses, which gave a crosslink a different metric when its rule changed mode.
     """
-    resolved = context.resolved
-    static_rules = resolved.static_boundary_rule_ids()
     carries_ipv6 = {
         other.node_id for other in context.nodes_by_id.values() if "ipv6" in other.address_families
     }
-    static_peers: dict[str, ResolvedNode] = {}
-    for candidate in resolved.link_candidates:
-        if candidate.rule_id not in static_rules or node.node_id not in candidate.pair:
-            continue
-        side = candidate.pair.index(node.node_id)
-        home = candidate.home_interfaces[side]
-        if home is None:
-            continue
-        peer_id = candidate.pair[1 - side]
-        peer = context.nodes_by_id.get(peer_id)
-        if peer is None or peer.interfaces is None:
-            raise AdapterRenderRefusal(
-                f"link candidate {candidate.rule_id!r} references unresolved peer {peer_id!r}"
-            )
-        static_peers[home] = peer
     peers = context.wan_interface_peers
     return {
         name: {
-            "static_peer": static_peers.get(name),
             "access": node.wan_terminal(name).endpoint_role == "access",
             "reaches_ipv6": bool(peers.get((node.node_id, name), frozenset()) & carries_ipv6),
         }
@@ -426,39 +399,6 @@ def _isis_system_id(resolved: ResolvedSession, node: ResolvedNode) -> str:
     """
     value = resolved.node_index_by_node_id()[node.node_id] + 1
     return f"0000.{(value >> 16) & 0xFFFF:04x}.{value & 0xFFFF:04x}"
-
-
-def _lo0_address(node: ResolvedNode, family: str) -> str | None:
-    if node.interfaces is None:
-        return None
-    value = getattr(node.interfaces.lo0, family)
-    return value.split("/")[0] if value is not None else None
-
-
-def _held_routes(
-    context: SessionContext, node: ResolvedNode, exchange: RouterExchange
-) -> list[dict[str, str]]:
-    """The routes a router holds for the session's boundaries, as static routes.
-
-    A route toward a boundary peer goes by the peer's loopback, which the
-    router reaches over the boundary link's own route. A default goes by an
-    address of the other domain's block, so it holds only while that block is
-    in the routing table. A discard is a route to Null0. The two routers'
-    own loopbacks need no route here.
-    """
-    routes: list[dict[str, str]] = []
-    for route in exchange.held:
-        via = route.through or "Null0"
-        if route.peer_id is not None:
-            via = _lo0_address(context.node(route.peer_id), route.family)
-            network = ipaddress.ip_network(route.prefix)
-            if network.prefixlen == network.max_prefixlen and str(network.network_address) in (
-                via,
-                _lo0_address(node, route.family),
-            ):
-                continue
-        routes.append({"prefix": route.prefix, "via": via, "family": route.family})
-    return routes
 
 
 def _filter_name(domain_id: str, family: AddressFamily) -> str:

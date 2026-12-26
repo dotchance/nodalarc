@@ -183,12 +183,12 @@ export function LinkAndRoutingOutline({
             key={index}
             icon="columns-2"
             name={
-              boundary.overRuleId === null
-                ? "at routers in both domains"
-                : `over ${boundary.overRuleId}`
+              boundary.domainIds.length === 0
+                ? `boundary ${index + 1}`
+                : boundary.domainIds.join(" and ")
             }
             detail={details(
-              boundary.card?.adapter,
+              boundary.protocol ?? "at shared routers",
               boundaries.pending === null ? null : "pending edit",
             )}
             target={BOUNDARIES}

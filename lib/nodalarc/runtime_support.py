@@ -32,7 +32,7 @@ class FeatureCategory(StrEnum):
     CENTRAL_BODY = "central_body"
     REFERENCE_BODY = "reference_body"
     FRAME_BODY = "frame_body"
-    PROTOCOL_ADAPTER = "protocol_adapter"
+    PEERING_PROTOCOL = "peering_protocol"
     TERMINAL_CAPABILITY = "terminal_capability"
     ROUTING_PROTOCOL = "routing_protocol"
     ROUTING_CAPABILITY = "routing_capability"
@@ -69,10 +69,8 @@ FEATURE_SUPPORT_NOTES: dict[tuple[FeatureCategory, str], str] = {
         "future runtime capability - three-body (CR3BP) propagation for NRHO/halo "
         "orbits; Kepler elements cannot represent these trajectories truthfully"
     ),
-    (FeatureCategory.PROTOCOL_ADAPTER, "static_ip"): "supported by the production runtime",
-    (FeatureCategory.PROTOCOL_ADAPTER, "bgp"): "future runtime capability",
-    (FeatureCategory.PROTOCOL_ADAPTER, "dtn_bundle"): "future runtime capability",
-    (FeatureCategory.PROTOCOL_ADAPTER, "custom"): "future runtime capability",
+    (FeatureCategory.PEERING_PROTOCOL, "bgp"): "planned runtime capability",
+    (FeatureCategory.PEERING_PROTOCOL, "dtn_bundle"): "future runtime capability",
     (FeatureCategory.ROUTING_PROTOCOL, "bgp"): "planned runtime capability (eBGP-first)",
     (FeatureCategory.ADDRESSING_POOL, "loopbacks"): "supported pool class",
     (FeatureCategory.ADDRESSING_POOL, "point_to_point"): (
@@ -98,6 +96,15 @@ def _registered_routing_protocols() -> frozenset[str]:
         protocol
         for support in registered_adapter_support().values()
         for protocol in support.routing
+    )
+
+
+def _registered_peering_protocols() -> frozenset[str]:
+    """Protocols some registered adapter renders between two routing domains."""
+    return frozenset(
+        protocol
+        for support in registered_adapter_support().values()
+        for protocol in support.peering
     )
 
 
@@ -291,6 +298,31 @@ def check_router_domains(
     ]
 
 
+def check_peering_routers(
+    *, boundary: str, protocol: str, routers: Mapping[str, str]
+) -> list[UnsupportedFeature]:
+    """Check that every router where two domains meet has an adapter that renders the protocol
+    between them. ``routers`` maps each to its adapter; ``boundary`` names the boundary."""
+    refused: dict[str, list[str]] = {}
+    for node_id, adapter in sorted(routers.items()):
+        support = registered_adapter_support().get(adapter)
+        if support is None:
+            raise ValueError(f"workload adapter {adapter!r} is not registered")
+        if protocol not in support.peering:
+            refused.setdefault(adapter, []).append(node_id)
+    return [
+        UnsupportedFeature(
+            category=FeatureCategory.PEERING_PROTOCOL,
+            value=f"{adapter}:{protocol}",
+            message=(
+                f"{boundary} meets at {_named_members(tuple(node_ids))}, whose workload adapter "
+                f"{adapter!r} renders no {protocol} between two routing domains"
+            ),
+        )
+        for adapter, node_ids in refused.items()
+    ]
+
+
 def _protocol_support(adapter: str, protocol: str) -> RoutingProtocolSupport:
     support = registered_adapter_support().get(adapter)
     if support is None:
@@ -388,7 +420,7 @@ class RuntimeSupport(BaseModel):
     supported_central_bodies: frozenset[str]
     supported_reference_bodies: frozenset[str]
     supported_frame_bodies: frozenset[str]
-    supported_protocol_adapters: frozenset[str]
+    supported_peering_protocols: frozenset[str]
     supported_routing_protocols: frozenset[str]
     supported_routing_capabilities: frozenset[str]
     supported_addressing_pools: frozenset[str]
@@ -417,7 +449,7 @@ class RuntimeSupport(BaseModel):
             supported_central_bodies=frozenset({"earth"}),
             supported_reference_bodies=frozenset({"earth"}),
             supported_frame_bodies=frozenset({"earth"}),
-            supported_protocol_adapters=frozenset(),
+            supported_peering_protocols=frozenset(),
             supported_routing_protocols=_registered_routing_protocols(),
             supported_routing_capabilities=_registered_routing_capabilities(),
             supported_addressing_pools=frozenset({"loopbacks"}),
@@ -445,7 +477,7 @@ class RuntimeSupport(BaseModel):
             supported_central_bodies=frozenset({"earth", "luna", "mars"}),
             supported_reference_bodies=frozenset({"earth", "luna", "mars"}),
             supported_frame_bodies=frozenset({"earth", "luna", "mars"}),
-            supported_protocol_adapters=frozenset({"static_ip"}),
+            supported_peering_protocols=_registered_peering_protocols(),
             supported_routing_protocols=_registered_routing_protocols(),
             supported_routing_capabilities=_registered_routing_capabilities(),
             supported_addressing_pools=frozenset({"loopbacks"}),
@@ -509,11 +541,19 @@ class RuntimeSupport(BaseModel):
             return None
         return self._unsupported(FeatureCategory.FRAME_BODY, body, "frame body")
 
-    def check_protocol_adapter(self, adapter: str) -> UnsupportedFeature | None:
-        if adapter in self.supported_protocol_adapters:
+    def check_peering_protocol(self, protocol: str) -> UnsupportedFeature | None:
+        if protocol in self.supported_peering_protocols:
             return None
         return self._unsupported(
-            FeatureCategory.PROTOCOL_ADAPTER, adapter, "protocol_boundary adapter"
+            FeatureCategory.PEERING_PROTOCOL, protocol, "protocol between two routing domains"
+        )
+
+    def unsupported_peering_capability(self, protocol: str, capability: str) -> UnsupportedFeature:
+        """No adapter renders a routing capability between two routing domains yet."""
+        return self._unsupported(
+            FeatureCategory.ROUTING_CAPABILITY,
+            f"{protocol}:{capability}",
+            "capability between two routing domains",
         )
 
     def check_routing_protocol(self, protocol: str) -> UnsupportedFeature | None:

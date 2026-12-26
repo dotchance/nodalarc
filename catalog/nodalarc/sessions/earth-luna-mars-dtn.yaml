@@ -512,8 +512,7 @@ routing:
       to: luna_domain
       prefixes:
       - 0.0.0.0/0
-  - over: earth_mars_trunk
-    adapter: static_ip
+  - protocol: static
     export:
     - from: mars_domain
       to: deep_space_domain

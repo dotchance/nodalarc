@@ -538,9 +538,9 @@ def test_pending_edit_values_fit_their_address_and_keep_its_id() -> None:
     with pytest.raises(ValidationError, match="holds that object"):
         PENDING_EDIT.validate_python(_member_edit("/link_rules", "isl", base=[]))
     with pytest.raises(ValidationError, match="holds that list"):
-        PENDING_EDIT.validate_python(_boundaries_edit(working={"over": "isl"}))
+        PENDING_EDIT.validate_python(_boundaries_edit(working={"protocol": "static"}))
     with pytest.raises(ValidationError, match="holds that list"):
-        PENDING_EDIT.validate_python(_boundaries_edit(base={"over": "isl"}))
+        PENDING_EDIT.validate_python(_boundaries_edit(base={"protocol": "static"}))
     for values in (
         {"working": {"id": "renamed"}},
         {"working": {"topology": {"mode": "visible_candidates"}}},

@@ -16,6 +16,7 @@ import type {
   BuilderVisualLinkRuleListing,
   BuilderVisualObjectEditResult,
   BuilderVisualRoutingBoundary,
+  PeeringProtocol,
   BuilderVisualRoutingBoundaryListing,
   BuilderVisualRoutingDomain,
   BuilderVisualRoutingDomainListing,
@@ -60,9 +61,12 @@ export interface ListedRoutingBoundary {
   /** The card value of the boundary as the list now stands. Null when no card
    *  states it. */
   readonly card: BuilderVisualRoutingBoundary | null;
-  /** The rule the boundary exchanges over; null while the list's pending
-   *  edit states none for it. */
-  readonly overRuleId: string | null;
+  /** The domains the boundary joins; empty while the list's pending edit
+   *  states none for it. */
+  readonly domainIds: ReadonlyArray<string>;
+  /** The protocol between the two domains; null when they meet at the
+   *  routers that belong to both. */
+  readonly protocol: PeeringProtocol | null;
 }
 
 /** The routing boundary list as the page lists it. The list is edited as a
@@ -161,7 +165,8 @@ function listedBoundaries(
       items: accepted.map((boundary) => ({
         accepted: boundary,
         card: boundary.widget,
-        overRuleId: boundary.over_rule_id,
+        domainIds: boundary.domain_ids,
+        protocol: boundary.protocol,
       })),
     };
   }
@@ -174,7 +179,8 @@ function listedBoundaries(
         : cards.map((card) => ({
             accepted: null,
             card,
-            overRuleId: card?.over_rule_id ?? null,
+            domainIds: [card?.from_domain_id, card?.to_domain_id].flatMap((id) => id || []),
+            protocol: card?.protocol ?? null,
           })),
   };
 }

@@ -2,7 +2,7 @@
    SPDX-License-Identifier: AGPL-3.0-only
    Additional terms under AGPL-3.0 Section 7 are in the NOTICE file. -#}
 {# LDP runs on the interfaces of the router's MPLS domains that use LDP
-   labels; a static_ip boundary link belongs to no domain and carries none. #}
+   labels; a link between two domains belongs to neither and carries none. #}
 mpls ldp
  router-id {{ ipv4_loopback }}
  address-family ipv4

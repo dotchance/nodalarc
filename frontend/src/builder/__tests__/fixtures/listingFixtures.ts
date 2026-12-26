@@ -16,6 +16,7 @@ import type {
   BuilderVisualSessionListing,
   BuilderWholeListAddress,
   MountRole,
+  PeeringProtocol,
   RoutingProtocol,
 } from "../../generated/builderApi";
 
@@ -78,14 +79,13 @@ export function acceptedDomain(
 
 export function boundaryCard(
   index: number,
-  overRuleId: string,
+  protocol: PeeringProtocol | null,
   from: string,
   to: string,
 ): BuilderVisualRoutingBoundary {
   return {
     boundary_id: `boundary-${index + 1}`,
-    over_rule_id: overRuleId,
-    adapter: "static_ip",
+    protocol,
     from_domain_id: from,
     to_domain_id: to,
     from_announces: "block",
@@ -95,11 +95,11 @@ export function boundaryCard(
 
 export function acceptedBoundary(
   index: number,
-  overRuleId: string,
+  protocol: PeeringProtocol | null,
   domainIds: ReadonlyArray<string>,
   card: BuilderVisualRoutingBoundary | null,
 ): BuilderVisualRoutingBoundaryListing {
-  return { index, over_rule_id: overRuleId, domain_ids: domainIds, widget: card };
+  return { index, protocol, domain_ids: domainIds, widget: card };
 }
 
 export function sessionListing(

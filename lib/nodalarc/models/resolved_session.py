@@ -39,7 +39,6 @@ from nodalarc.models.segment_session import (
     Dispatch,
     ExportRule,
     Routing,
-    RoutingBoundary,
     RoutingCapability,
     RoutingProtocol,
     RoutingTimers,
@@ -146,37 +145,60 @@ class InstanceLink(NamedTuple):
     interfaces_b: tuple[str, ...]
 
 
-class BoundaryImport(NamedTuple):
-    """One router receiving a boundary export into an instance.
+class BoundaryPlace(BaseModel):
+    """One place where the two routing domains of a boundary meet.
 
-    ``node_id`` participates in the export's ``to`` instance. Over a
-    ``static_ip`` link it installs the exported prefixes toward ``peer_id``,
-    which participates in the ``from`` instance. The record names no
-    interface: a static route is router configuration and does not follow
-    from which interface or terminal joins the two routers. A boundary that
-    names no link has no peer: ``node_id`` participates in both instances and
-    passes on what it holds from the first.
+    ``node_ids`` holds the router of each of ``domain_ids``. It is the same router twice when the
+    router belongs to both domains. Otherwise the two routers share the Ethernet segment
+    ``segment``, or the link rule ``rule_id`` can join them.
     """
 
-    boundary: RoutingBoundary
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    boundary: int = Field(ge=0)
+    domain_ids: tuple[NonEmptyReference, NonEmptyReference]
+    node_ids: tuple[NonEmptyReference, NonEmptyReference]
+    segment: tuple[NonEmptyReference, NonEmptyReference] | None = None
+    rule_id: NonEmptyReference | None = None
+
+    @model_validator(mode="after")
+    def _one_way_to_meet(self) -> BoundaryPlace:
+        shared = self.node_ids[0] == self.node_ids[1]
+        if (shared, self.segment is not None, self.rule_id is not None).count(True) != 1:
+            raise ValueError(
+                f"the domains {self.domain_ids} meet at {self.node_ids} by one of: a router in "
+                "both, a shared segment, a link rule"
+            )
+        return self
+
+
+class BoundaryImport(NamedTuple):
+    """One router that receives an export of a routing boundary, at one place.
+
+    ``position`` is that of the boundary and of the export in it. ``node_id`` participates in the
+    export's ``to`` domain. ``peer_id`` is the router it receives the routes from, or None when
+    ``node_id`` is in both domains and passes on what it holds from the first.
+    """
+
+    position: tuple[int, int]
     export: ExportRule
     node_id: str
     peer_id: str | None
+    place: BoundaryPlace
 
 
 @dataclass(frozen=True, slots=True)
 class HeldRoute:
     """A route a router holds so that routing domains reach each other.
 
-    It leads to ``peer_id`` across a boundary's link, or follows the route to
-    the address ``through``. With neither it is a discard: the router
-    announces the prefix, and drops what matches nothing more specific.
+    It follows the route to the address ``through``, or leaves by ``interface``. With neither it is
+    a discard: the router announces the prefix, and drops what matches nothing more specific.
     """
 
     family: AddressFamily
     prefix: str
-    peer_id: str | None = None
     through: str | None = None
+    interface: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -825,6 +847,17 @@ class ResolvedLinkRule(BaseModel):
     tags: tuple[NonEmptyReference, ...] = ()
 
 
+def _loopback(node: ResolvedNode, family: AddressFamily) -> str | None:
+    """A node's loopback address in a family, without its prefix length."""
+    address = getattr(node.interfaces.lo0, family) if node.interfaces is not None else None
+    return None if address is None else str(ipaddress.ip_interface(address).ip)
+
+
+def _host_route(address: str) -> str:
+    """The prefix that holds one address alone."""
+    return str(ipaddress.ip_network(address))
+
+
 class AddressBlock(BaseModel):
     """The addresses of one routing domain on one body (``nodalarc.address_blocks``).
 
@@ -906,6 +939,7 @@ class ResolvedSession(BaseModel):
     link_rules: tuple[ResolvedLinkRule, ...]
     link_candidates: tuple[ResolvedLinkCandidate, ...] = ()
     routing_domains: tuple[ResolvedRoutingDomain, ...] = ()
+    boundary_places: tuple[BoundaryPlace, ...] = ()
     # Every allocated Ethernet segment (site LANs and carried buses) with
     # its membership; the substrate wires these verbatim.
     ethernet_segments: tuple[ResolvedEthernetSegment, ...] = ()
@@ -1152,11 +1186,9 @@ class ResolvedSession(BaseModel):
         A fixed link, a link on terminals assigned per pass or a shared Ethernet
         segment joins two participants of an instance when each end has an
         interface in the instance toward the other (``domain_interfaces_by_node``).
-        A link a ``static_ip`` boundary crosses belongs to no instance.
         """
         interfaces_by_node = self.domain_interfaces_by_node()
         carried = self.candidate_interfaces()
-        static_rules = self.static_boundary_rule_ids()
         links: dict[str, list[InstanceLink]] = {
             domain.domain_id: [] for domain in self.routing_domains
         }
@@ -1166,8 +1198,6 @@ class ResolvedSession(BaseModel):
             return tuple(name for name in names if name in own)
 
         for candidate in self.link_candidates:
-            if candidate.rule_id in static_rules:
-                continue
             names_a, names_b = carried[candidate.pair]
             for domain_id in links:
                 ends = (
@@ -1234,41 +1264,79 @@ class ResolvedSession(BaseModel):
         }
 
     def boundary_imports(self) -> tuple[BoundaryImport, ...]:
-        """Every router receiving a boundary export, per export.
-
-        The receiving end of ``from: X, to: Y`` over a ``static_ip`` link is
-        the link's end that participates in Y while its peer participates in
-        X. Without a link it is every router that participates in both.
-        """
-        if self.routing is None or not self.routing.boundaries:
-            return ()
-        participants = {domain.domain_id: set(domain.node_ids) for domain in self.routing_domains}
+        """Every router that receives a boundary's export, per export and per place."""
+        places: dict[int, list[BoundaryPlace]] = {}
+        for place in self.boundary_places:
+            places.setdefault(place.boundary, []).append(place)
         imports: list[BoundaryImport] = []
-        for boundary in self.routing.boundaries:
-            if boundary.over is None:
-                imports.extend(
-                    BoundaryImport(boundary, export, node_id, None)
-                    for export in boundary.export
-                    for node_id in sorted(participants[export.from_] & participants[export.to])
-                )
-                continue
-            if boundary.adapter != "static_ip":
-                continue
-            for export in boundary.export:
-                for candidate in self.link_candidates:
-                    if candidate.rule_id != boundary.over:
-                        continue
-                    ends = (
-                        (candidate.node_a, candidate.node_b),
-                        (candidate.node_b, candidate.node_a),
-                    )
-                    for node_id, peer_id in ends:
-                        if (
-                            node_id in participants[export.to]
-                            and peer_id in participants[export.from_]
-                        ):
-                            imports.append(BoundaryImport(boundary, export, node_id, peer_id))
+        for position, export in self._exports().items():
+            for place in places.get(position[0], ()):
+                receiver = place.node_ids[place.domain_ids.index(export.to)]
+                giver = place.node_ids[place.domain_ids.index(export.from_)]
+                peer_id = None if giver == receiver else giver
+                imports.append(BoundaryImport(position, export, receiver, peer_id, place))
         return tuple(imports)
+
+    def _exports(self) -> dict[tuple[int, int], ExportRule]:
+        """Every export of the session, by the position of its boundary and its own in it."""
+        boundaries = self.routing.boundaries or () if self.routing is not None else ()
+        return {
+            (index, at): export
+            for index, boundary in enumerate(boundaries)
+            for at, export in enumerate(boundary.export)
+        }
+
+    def _announcements(self) -> dict[tuple[int, int], dict[AddressFamily, tuple[str, ...]]]:
+        """The networks each export announces, by its position.
+
+        An export announces what it names. With ``transit`` it also announces what the other
+        exports bring into its ``from`` domain, except the ``to`` domain's own addresses. What one
+        export passes on another can pass on again, so this repeats until nothing is added.
+        """
+        exports = self._exports()
+        announced: dict[tuple[int, int], dict[AddressFamily, dict[str, None]]] = {}
+        for position, export in exports.items():
+            if isinstance(export.prefixes, AggregateOf):
+                named = self.domain_block(export.from_, beside=export.to)
+            else:
+                named = {
+                    family: tuple(p for p in export.prefixes if (":" in p) == (family == "ipv6"))
+                    for family in ADDRESS_FAMILIES
+                }
+            announced[position] = {family: dict.fromkeys(named[family]) for family in named}
+        own_blocks = {
+            export.to: [
+                ipaddress.ip_network(prefix)
+                for prefixes in self.domain_block(export.to, beside=export.from_).values()
+                for prefix in prefixes
+            ]
+            for export in exports.values()
+            if export.transit
+        }
+
+        def is_of(prefix: str, domain_id: str) -> bool:
+            network = ipaddress.ip_network(prefix)
+            return any(holds(block, network) for block in own_blocks[domain_id])
+
+        growing = True
+        while growing:
+            growing = False
+            for position, export in exports.items():
+                if not export.transit:
+                    continue
+                for other, brought in exports.items():
+                    if brought.to != export.from_ or brought.from_ == export.to:
+                        continue
+                    for family, prefixes in announced[other].items():
+                        for prefix in tuple(prefixes):
+                            if prefix in announced[position][family] or is_of(prefix, export.to):
+                                continue
+                            announced[position][family][prefix] = None
+                            growing = True
+        return {
+            position: {family: tuple(prefixes) for family, prefixes in families.items()}
+            for position, families in announced.items()
+        }
 
     def _domain_networks(
         self, domain_id: str, *, beside: str
@@ -1309,13 +1377,19 @@ class ResolvedSession(BaseModel):
         """The fewest prefixes that hold every address of a domain and of no other.
 
         They are the domain's address blocks, and parts of the loopback ranges
-        the session states. ``beside`` is the domain the block is announced to.
+        the session states. A router in two domains draws its address from one
+        of them, and only that one announces it. ``beside`` is the domain the
+        block is announced to.
         """
         own, others = self._domain_networks(domain_id, beside=beside)
         stated = self.addressing.loopbacks or () if self.addressing is not None else ()
         cover: dict[AddressFamily, tuple[str, ...]] = {}
         for family in ADDRESS_FAMILIES:
-            ranges = [ipaddress.ip_network(getattr(block, family)) for block in self.address_blocks]
+            ranges = [
+                ipaddress.ip_network(getattr(block, family))
+                for block in self.address_blocks
+                if block.domain_id == domain_id
+            ]
             ranges += [
                 ipaddress.ip_network(pool, strict=False)
                 for assignment in stated
@@ -1338,10 +1412,12 @@ class ResolvedSession(BaseModel):
         that router announcing the block by itself, which draws traffic to a
         router that cannot deliver it while another one could.
 
-        Across a ``static_ip`` link the receiving end holds what the export
-        names toward its peer. The peer holds its own block as a discard, so
-        an address nobody has is dropped there and does not follow a default
-        route back.
+        Between two routers the receiving one holds static routes to what the
+        export announces: through its peer's address on the Ethernet segment
+        they share, or over a link through its peer's loopback, which it
+        reaches by the link's interface. The peer holds its own block as a
+        discard, so an address nobody has is dropped there and does not follow
+        a default route back.
 
         A block that other domains share is announced in pieces, and a piece
         can be exactly one router's network. That router announces it already.
@@ -1360,6 +1436,18 @@ class ResolvedSession(BaseModel):
             announces.setdefault(node_id, {}).setdefault(key, {})[prefix] = None
             sources.setdefault(node_id, {}).setdefault(key, {})[source] = None
 
+        nodes = {node.node_id: node for node in self.nodes}
+        home = {
+            (node_id, peer_id): name
+            for candidate in self.link_candidates
+            for node_id, peer_id, name in zip(
+                candidate.pair,
+                reversed(candidate.pair),
+                candidate.home_interfaces,
+                strict=True,
+            )
+        }
+        announced = self._announcements()
         blocks: dict[tuple[str, str], dict[AddressFamily, tuple[str, ...]]] = {}
         discards: dict[tuple[str, str], dict[AddressFamily, tuple[str, ...]]] = {}
         for item in self.boundary_imports():
@@ -1379,23 +1467,30 @@ class ResolvedSession(BaseModel):
             block, discard = blocks[source_id, target_id], discards[source_id, target_id]
             aggregate = isinstance(item.export.prefixes, AggregateOf)
             for family in ADDRESS_FAMILIES:
-                exported = (
-                    block[family]
-                    if aggregate
-                    else tuple(
-                        prefix
-                        for prefix in item.export.prefixes
-                        if (":" in prefix) == (family == "ipv6")
-                    )
-                )
+                exported = announced[item.position][family]
                 default = DEFAULT_ROUTE[family] in exported
                 if not self.carries_boundary(item, family):
                     continue
                 networks = tuple(prefix for prefix in exported if prefix != DEFAULT_ROUTE[family])
                 routes = held.setdefault(item.node_id, {})
                 if item.peer_id is not None:
+                    through = self._peer_address(item, nodes[item.peer_id], family)
+                    if through is None:
+                        raise ValueError(
+                            f"{item.peer_id!r} has no {family} address toward {item.node_id!r}"
+                        )
+                    if item.place.rule_id is not None:
+                        interface = home[item.node_id, item.peer_id]
+                        routes[HeldRoute(family, _host_route(through), interface=interface)] = None
+                    # The two routers' own loopbacks need no route through each other.
+                    ends = {
+                        _host_route(address)
+                        for node_id in item.place.node_ids
+                        if (address := _loopback(nodes[node_id], family)) is not None
+                    }
                     for prefix in exported:
-                        routes[HeldRoute(family, prefix, peer_id=item.peer_id)] = None
+                        if prefix not in ends:
+                            routes[HeldRoute(family, prefix, through=through)] = None
                     for prefix in networks:
                         announce(item.node_id, target_id, family, prefix, "static")
                     if aggregate:
@@ -1432,19 +1527,32 @@ class ResolvedSession(BaseModel):
         }
 
     def carries_boundary(self, item: BoundaryImport, family: AddressFamily) -> bool:
-        """Whether a router can hold a boundary's routes of a family: it carries the family,
-        and so does the loopback of the peer it routes toward."""
+        """Whether a router can hold a boundary's routes of a family: it carries the family, and
+        so does the address it reaches its peer by."""
         node = self.node_by_id(item.node_id)
         if node is None or family not in node.address_families:
             return False
         if item.peer_id is None:
             return True
         peer = self.node_by_id(item.peer_id)
-        return (
-            peer is not None
-            and peer.interfaces is not None
-            and getattr(peer.interfaces.lo0, family) is not None
+        return peer is not None and self._peer_address(item, peer, family) is not None
+
+    def _peer_address(
+        self, item: BoundaryImport, peer: ResolvedNode, family: AddressFamily
+    ) -> str | None:
+        """The address a router reaches its boundary peer by: the peer's on the Ethernet segment
+        they share, or the peer's loopback over a link."""
+        if item.place.segment is None:
+            return _loopback(peer, family)
+        [port] = (
+            member.interface
+            for segment in self.ethernet_segments
+            if (segment.scope_id, segment.segment_id) == item.place.segment
+            for member in segment.members
+            if member.node_id == peer.node_id
         )
+        address = getattr(peer.interfaces.ethernet[port], family) if peer.interfaces else None
+        return None if address is None else str(ipaddress.ip_interface(address).ip)
 
     def _block_announcers(
         self, domain_id: str, *, beside: str, family: AddressFamily
@@ -1523,9 +1631,9 @@ class ResolvedSession(BaseModel):
         belongs to the domains the node shares with the peer on it. An
         interface assigned per pass belongs to the domains the node shares
         with the nodes it can reach over the links it can carry
-        (``candidate_interfaces``). A link a ``static_ip`` boundary crosses
-        belongs to none, so it gives no interface a domain: an interface that
-        can carry only such links runs no instance. An Ethernet segment
+        (``candidate_interfaces``). A link between two domains belongs to
+        none, so it gives no interface a domain: an interface that can carry
+        only such links runs no instance. An Ethernet segment
         interface belongs to the domains the node shares with the segment's
         other participants, or, when it shares none, to every domain the node
         participates in. Inner keys follow declared domain order; the loopback
@@ -1535,12 +1643,9 @@ class ResolvedSession(BaseModel):
         for domain in self.routing_domains:
             for member in domain.node_ids:
                 participation.setdefault(member, set()).add(domain.domain_id)
-        static_rules = self.static_boundary_rule_ids()
         assigned: dict[str, dict[str, set[str]]] = {node_id: {} for node_id in participation}
         carried = self.candidate_interfaces()
         for candidate in self.link_candidates:
-            if candidate.rule_id in static_rules:
-                continue
             names_a, names_b = carried[candidate.pair]
             ends = (
                 (candidate.node_a, candidate.node_b, names_a),
@@ -1647,14 +1752,6 @@ class ResolvedSession(BaseModel):
             for node_id, by_rule in self.ground_min_elevation_by_gs_and_rule().items()
         }
 
-    def static_boundary_rule_ids(self) -> frozenset[str]:
-        """The link rules a ``static_ip`` routing boundary crosses."""
-        if self.routing is None or not self.routing.boundaries:
-            return frozenset()
-        return frozenset(
-            boundary.over for boundary in self.routing.boundaries if boundary.adapter == "static_ip"
-        )
-
     def assigned_rule_mounts(self) -> dict[tuple[str, str], frozenset[str]]:
         """The mounts each enabled rule draws on at each of its nodes, keyed by (rule_id,
         node_id): every mount of the node that an endpoint of the rule holding the node
@@ -1711,8 +1808,7 @@ class ResolvedSession(BaseModel):
         interface can reach or carry comes from here: its peers, its routing domains and the
         senders into its queue. Rejected alternative: reading a node's assigned interfaces as
         one pool, which gave an interface the peers of rules that draw on another mount, and
-        ran a routing instance on an interface that can carry only a ``static_ip`` boundary's
-        links.
+        ran a routing instance on an interface that can carry only links between two domains.
         """
         rule_mounts = self.assigned_rule_mounts()
         node_by_id = {node.node_id: node for node in self.nodes}

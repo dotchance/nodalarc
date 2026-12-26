@@ -7,10 +7,9 @@
  *  protocol over member segments (whole-segment membership — per-terminal
  *  membership is a gated grammar change). Timers are the expert card;
  *  engine defaults apply when unset. bgp/static are offered and the
- *  resolver's gate speaks verbatim on resolve. Boundaries are controlled
- *  exchanges over a fixed link rule (never access — those links schedule);
- *  v1 export is the shipped exchange: originated prefixes both ways via
- *  peer loopback.
+ *  resolver's gate speaks verbatim on resolve. A boundary lets two domains
+ *  exchange routes: at the routers that belong to both, or by a protocol
+ *  wherever a router of each shares a site network or a link.
  *
  *  A domain's window edits the domain as a pending edit. It shows the card
  *  while the backend states a card value for the domain. Otherwise it shows
@@ -47,7 +46,7 @@ import type {
   BuilderVisualRoutingBoundary,
   BuilderVisualRoutingDomain,
   BuilderVisualRoutingDomainWidget,
-  RoutingBoundaryAdapter,
+  PeeringProtocol,
   RoutingProtocol,
 } from "./generated/builderApi";
 import {
@@ -61,7 +60,6 @@ import {
   type FieldEditorTree,
 } from "./pendingEditKit";
 import type {
-  ListedLinkRule,
   ListedRoutingBoundaries,
   ListedRoutingBoundary,
   ListedRoutingDomain,
@@ -304,9 +302,7 @@ export function RoutingDomainWindow({
 interface BoundaryEditorProps {
   /** The boundary's card value as the card shows it. */
   boundary: BuilderVisualRoutingBoundary;
-  /** The link rules and routing domains as the page lists them: the
-   *  boundary's choices. */
-  linkRules: ReadonlyArray<ListedLinkRule>;
+  /** The routing domains as the page lists them: the boundary's choices. */
   routingDomains: ReadonlyArray<ListedRoutingDomain>;
   onUpdate: (patch: Partial<BuilderVisualRoutingBoundary>) => void;
   authoring: BuilderVisualAuthoringFacts;
@@ -322,62 +318,32 @@ function withNamedValue(options: SelectOption[], named: string | null): SelectOp
 
 function BoundaryEditor({
   boundary,
-  linkRules,
   routingDomains,
   onUpdate,
   authoring,
 }: BoundaryEditorProps) {
-  // Boundaries run over fixed links. Access rules schedule on visibility, so
-  // the resolver refuses a boundary over one. A rule whose card value states
-  // an access endpoint is offered disabled.
-  const ruleOptions = linkRules.map((rule) => {
-    const access = rule.card?.a?.role === "access" || rule.card?.b?.role === "access";
-    return {
-      value: rule.id,
-      label: access ? `${rule.id} (access)` : rule.id,
-      disabled: access,
-      title: access
-        ? "Access links schedule on visibility; a boundary runs over a fixed link."
-        : undefined,
-    };
-  });
   const domainOptions = routingDomains.map((domain) => ({ value: domain.id, label: domain.id }));
-  const overRuleId = boundary.over_rule_id || null;
   return (
     <div className="builder-inspector-stack" data-testid="builder-boundary-editor">
       <SelectField
         stack
-        label="where the domains meet"
-        ariaLabel="Boundary link rule"
-        value={boundary.over_rule_id ?? ""}
-        onChange={(over_rule_id) =>
-          onUpdate({
-            over_rule_id,
-            // A link rule and the way to cross it are stated together.
-            adapter: over_rule_id === "" ? null : (boundary.adapter ?? "static_ip"),
-          })
+        label="how the domains exchange routes"
+        ariaLabel="Boundary protocol"
+        value={boundary.protocol ?? ""}
+        onChange={(value) =>
+          onUpdate({ protocol: value === "" ? null : (value as PeeringProtocol) })
         }
         options={[
-          { value: "", label: "at every router in both domains" },
-          ...withNamedValue(ruleOptions, overRuleId).map((option) => ({
-            ...option,
-            label: `over ${option.label}`,
+          { value: "", label: "at the routers that belong to both" },
+          ...authoring.peering_protocols.map((choice) => ({
+            value: choice.id,
+            label:
+              `${choice.label}, where their routers share a site network or a link` +
+              (choice.runtime_supported ? "" : " — runtime-gated"),
+            title: choice.support_note ?? undefined,
           })),
         ]}
       />
-      {overRuleId !== null && (
-        <SelectField
-          label="adapter"
-          ariaLabel="Boundary adapter"
-          value={boundary.adapter ?? null}
-          onChange={(value) => onUpdate({ adapter: value as RoutingBoundaryAdapter })}
-          options={authoring.boundary_adapters.map((choice) => ({
-            value: choice.id,
-            label: choice.label + (choice.runtime_supported ? "" : " — runtime-gated"),
-            title: choice.support_note ?? undefined,
-          }))}
-        />
-      )}
       {(["from_domain_id", "to_domain_id"] as const).map((side) => {
         const named = boundary[side] || null;
         return (
@@ -407,12 +373,26 @@ function BoundaryEditor({
           }
           options={[
             { value: "block", label: "its address block, as one route" },
+            {
+              value: "block_and_learned",
+              label: "its address block and what it learned from other domains",
+            },
             { value: "default", label: "a default route" },
           ]}
         />
       ))}
     </div>
   );
+}
+
+/** How a boundary's two domains exchange routes, in a few words. */
+function boundarySummary(
+  protocol: PeeringProtocol | null,
+  authoring: BuilderVisualAuthoringFacts,
+): string {
+  if (protocol === null) return "at routers in both domains";
+  const choice = authoring.peering_protocols.find((entry) => entry.id === protocol);
+  return choice?.label ?? protocol;
 }
 
 /** One change of the boundary list: the card value of every boundary, or a
@@ -473,7 +453,6 @@ function BoundaryFieldEditor({
 }
 
 interface BoundaryListShared {
-  linkRules: ReadonlyArray<ListedLinkRule>;
   routingDomains: ReadonlyArray<ListedRoutingDomain>;
   authoring: BuilderVisualAuthoringFacts;
 }
@@ -514,13 +493,13 @@ function BoundaryItems({
   return (
     <>
       {edits.shown.map((card, index) => {
-        const overRuleId =
-          card === null ? (items[index]?.overRuleId ?? null) : card.over_rule_id || null;
+        const protocol =
+          card === null ? (items[index]?.protocol ?? null) : (card.protocol ?? null);
         return (
           <EditorCard
             key={index}
             title={`Boundary ${index + 1}`}
-            summary={overRuleId === null ? "at routers in both domains" : `over ${overRuleId}`}
+            summary={boundarySummary(protocol, shared.authoring)}
             open
           >
             {card !== null ? (

@@ -594,21 +594,13 @@ export interface BuilderVisualAuthoringFacts {
   readonly link_media: ReadonlyArray<BuilderVisualLinkMediumMetadata>;
   readonly forwarding_classes: ReadonlyArray<BuilderVisualForwardingClassMetadata>;
   readonly routing_protocols: ReadonlyArray<BuilderVisualRoutingProtocolMetadata>;
-  readonly boundary_adapters: ReadonlyArray<BuilderVisualBoundaryAdapterMetadata>;
+  readonly peering_protocols: ReadonlyArray<BuilderVisualPeeringProtocolMetadata>;
   readonly phasing_modes: ReadonlyArray<BuilderVisualPhasingModeMetadata>;
   readonly topology_modes: ReadonlyArray<BuilderVisualTopologyModeMetadata>;
 }
 
-/** Presentation and runtime facts for one routing-boundary adapter. */
-export interface BuilderVisualBoundaryAdapterMetadata {
-  readonly runtime_supported: boolean;
-  readonly support_note: string | null;
-  readonly id: RoutingBoundaryAdapter;
-  readonly label: string;
-}
-
 /**  */
-export type BuilderVisualBoundaryAnnouncement = "block" | "default";
+export type BuilderVisualBoundaryAnnouncement = "block" | "block_and_learned" | "default";
 
 /** Create a link rule whose initial physics comes from both endpoints. */
 export interface BuilderVisualConnectSegmentsCommand {
@@ -862,6 +854,14 @@ export interface BuilderVisualObjectEditResult {
   readonly issues: ReadonlyArray<BuilderIssue>;
 }
 
+/** Presentation and runtime facts for one protocol between two routing domains. */
+export interface BuilderVisualPeeringProtocolMetadata {
+  readonly runtime_supported: boolean;
+  readonly support_note: string | null;
+  readonly id: PeeringProtocol;
+  readonly label: string;
+}
+
 /**  */
 export type BuilderVisualPhasingMode = "walker_delta" | "walker_star" | "evenly_spaced_mean_anomaly";
 
@@ -897,11 +897,10 @@ export interface BuilderVisualRoutingBoundariesWidget {
   readonly boundaries: ReadonlyArray<BuilderVisualRoutingBoundary | null>;
 }
 
-/** Editable routing boundary assembled without omission. Without a link rule and an adapter the two domains meet at every router that belongs to both. */
+/** Editable routing boundary assembled without omission. Without a protocol the two domains meet at every router that belongs to both. */
 export interface BuilderVisualRoutingBoundary {
   readonly boundary_id?: string;
-  readonly over_rule_id?: string;
-  readonly adapter?: RoutingBoundaryAdapter | null;
+  readonly protocol?: PeeringProtocol | null;
   readonly from_domain_id?: string;
   readonly to_domain_id?: string;
   readonly from_announces?: BuilderVisualBoundaryAnnouncement;
@@ -911,7 +910,7 @@ export interface BuilderVisualRoutingBoundary {
 /** One routing boundary of the accepted session, addressed by its position. */
 export interface BuilderVisualRoutingBoundaryListing {
   readonly index: number;
-  readonly over_rule_id: string | null;
+  readonly protocol: PeeringProtocol | null;
   readonly domain_ids: ReadonlyArray<string>;
   readonly widget: BuilderVisualRoutingBoundary | null;
 }
@@ -1542,6 +1541,9 @@ export interface NodeRoutingInstance {
 }
 
 /**  */
+export type PeeringProtocol = "static" | "isis" | "ospf" | "bgp" | "dtn_bundle";
+
+/**  */
 export type PreviewScope = "computed" | "terrestrial_pending" | "disabled";
 
 /**  */
@@ -1594,9 +1596,6 @@ export interface ResolvedTerminalBlock {
   readonly boresight: TerminalBoresight | SatGroundTerminalBoresight | null;
   readonly source_ref: string;
 }
-
-/**  */
-export type RoutingBoundaryAdapter = "static_ip" | "bgp" | "dtn_bundle";
 
 /**  */
 export type RoutingProtocol = "isis" | "ospf" | "bgp" | "static";

@@ -26,8 +26,10 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from nodalarc.model_validation import ADDRESS_FAMILIES, AddressFamily
 from nodalarc.models.segment_session import (
+    PEERING_PROTOCOLS,
     ROUTING_CAPABILITIES,
     ROUTING_PROTOCOLS,
+    PeeringProtocol,
     RoutingCapability,
 )
 
@@ -177,14 +179,19 @@ class AdapterSupport:
 
     ``routing`` maps each routing-domain protocol the adapter renders to what
     it renders for that protocol; an empty mapping declares a non-routing
-    adapter. The declaration is plain data: reading it loads no template and
+    adapter. ``peering`` names the protocols it renders between two routing
+    domains. The declaration is plain data: reading it loads no template and
     imports no rendering dependency, so every service that resolves sessions
     can read it.
     """
 
     routing: Mapping[str, RoutingProtocolSupport] = field(default_factory=dict)
+    peering: frozenset[PeeringProtocol] = frozenset()
 
     def __post_init__(self) -> None:
+        unknown = sorted(set(self.peering) - set(PEERING_PROTOCOLS))
+        if unknown:
+            raise ValueError(f"adapter declares peering protocols outside the grammar {unknown}")
         routing = MappingProxyType(dict(self.routing))
         for protocol, support in routing.items():
             if protocol not in ROUTING_PROTOCOLS:

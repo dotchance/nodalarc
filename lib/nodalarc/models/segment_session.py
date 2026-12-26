@@ -32,7 +32,10 @@ LINK_STATE_PROTOCOLS: frozenset[RoutingProtocol] = frozenset({"isis", "ospf"})
 # A routing domain's capability names: the fields of RoutingCapabilities.
 RoutingCapability = Literal["mpls", "segment_routing", "traffic_engineering"]
 ROUTING_CAPABILITIES: tuple[RoutingCapability, ...] = get_args(RoutingCapability)
-type RoutingBoundaryAdapter = Literal["static_ip", "bgp", "dtn_bundle"]
+# How two routing domains exchange routes: a routing protocol, or DTN bundles between networks
+# that have no IP path between them.
+type PeeringProtocol = Literal["static", "isis", "ospf", "bgp", "dtn_bundle"]
+PEERING_PROTOCOLS: tuple[PeeringProtocol, ...] = get_args(PeeringProtocol.__value__)
 
 
 class SessionMeta(BaseModel):
@@ -388,22 +391,7 @@ class RoutingDomain(BaseModel):
             ]
             for area_id in area_ids:
                 _validate_protocol_area_id(self.protocol, area_id)
-        if self.timers is not None and self.protocol not in LINK_STATE_PROTOCOLS:
-            raise ValueError(
-                f"routing domain {self.id!r} declares timers on protocol "
-                f"{self.protocol!r}; IGP timers apply to isis/ospf domains only"
-            )
-        if self.protocol == "ospf" and self.timers is not None:
-            unsupported = [
-                field
-                for field in ("holddown_ms", "time_to_learn_ms")
-                if getattr(self.timers.spf, field) is not None
-            ]
-            if unsupported:
-                raise ValueError(
-                    f"routing domain {self.id!r} declares IS-IS-only SPF field(s) "
-                    f"for OSPF: {', '.join(unsupported)}"
-                )
+        _validate_timers(f"routing domain {self.id!r}", self.protocol, self.timers)
         return self
 
 
@@ -427,6 +415,26 @@ def _validate_protocol_area_id(protocol: str, area_id: str) -> None:
         raise ValueError(
             f"IS-IS area_id {area_id!r} must be a canonical lowercase hex dotted area token"
         )
+
+
+def _validate_timers(owner: str, protocol: str, timers: RoutingTimers | None) -> None:
+    """Timers a protocol does not have are refused, in a domain and between two domains alike."""
+    if timers is None:
+        return
+    if protocol not in LINK_STATE_PROTOCOLS:
+        raise ValueError(
+            f"{owner} declares timers on protocol {protocol!r}; IGP timers apply to isis/ospf only"
+        )
+    if protocol == "ospf":
+        unsupported = [
+            field
+            for field in ("holddown_ms", "time_to_learn_ms")
+            if getattr(timers.spf, field) is not None
+        ]
+        if unsupported:
+            raise ValueError(
+                f"{owner} declares IS-IS-only SPF field(s) for OSPF: {', '.join(unsupported)}"
+            )
 
 
 class AggregateOf(BaseModel):
@@ -460,6 +468,12 @@ class ExportRule(BaseModel):
             "a default route."
         ),
     )
+    transit: StrictBoolean | None = Field(
+        default=None,
+        description=(
+            "Set it to true to also announce what the `from` domain has learned from other domains."
+        ),
+    )
 
 
 class RoutingBoundary(BaseModel):
@@ -467,18 +481,27 @@ class RoutingBoundary(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    over: Identifier | None = Field(
+    protocol: PeeringProtocol | None = Field(
         default=None,
         description=(
-            "Link rule whose links join the two domains. Without it, they meet at every router "
-            "that belongs to both."
+            "How the two domains exchange routes where their routers share a site network or a "
+            "link: `static` uses static routes. `isis`, `ospf`, `bgp` and `dtn_bundle` are not "
+            "supported yet. Without it, the domains meet at the routers that belong to both."
         ),
     )
-    adapter: RoutingBoundaryAdapter | None = Field(
+    capabilities: RoutingCapabilities | None = Field(
+        default=None,
+        description="MPLS, segment routing and traffic engineering between the two domains.",
+    )
+    timers: RoutingTimers | None = Field(
+        default=None,
+        description="Protocol timers. Only for IS-IS and OSPF.",
+    )
+    at: NodeSelector | None = Field(
         default=None,
         description=(
-            "How routes cross the links of `over`: `static_ip` uses static routes. `bgp` and "
-            "`dtn_bundle` are not supported yet. State it together with `over`."
+            "Routers where the domains meet. One end of a link is enough. Without it, they meet "
+            "everywhere they can."
         ),
     )
     export: tuple[ExportRule, ...] = Field(
@@ -487,9 +510,15 @@ class RoutingBoundary(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _a_link_and_how_to_cross_it(self) -> RoutingBoundary:
-        if (self.over is None) != (self.adapter is None):
-            raise ValueError("a routing boundary states both `over` and `adapter`, or neither")
+    def _protocol_specific_fields(self) -> RoutingBoundary:
+        if self.protocol is None:
+            stated = [
+                name for name in ("capabilities", "timers") if getattr(self, name) is not None
+            ]
+            if stated:
+                raise ValueError(f"a routing boundary states {stated[0]} without a protocol")
+            return self
+        _validate_timers("a routing boundary", self.protocol, self.timers)
         return self
 
 

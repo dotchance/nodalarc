@@ -203,7 +203,7 @@ def test_bootstrap_is_complete_scope_free_and_truthful(tmp_path: Path) -> None:
     )
     assert (
         next(
-            item for item in bootstrap.authoring.boundary_adapters if item.id == "static_ip"
+            item for item in bootstrap.authoring.peering_protocols if item.id == "static"
         ).runtime_supported
         is True
     )

@@ -164,8 +164,7 @@ routing:
     area_assignment:
       strategy: flat
   boundaries:
-  - over: earth_mars_trunk
-    adapter: static_ip
+  - protocol: static
     export:
     - from: mars_domain
       to: earth_domain

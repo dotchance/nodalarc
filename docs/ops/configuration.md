@@ -484,9 +484,9 @@ BFD runs one session per neighbor on an interface, shared by every routing
 protocol on it. Instances that enable BFD on a shared interface must declare
 the same BFD timers; resolution refuses a session where they differ.
 
-A fixed link rule that can join two routers sharing no instance must have a
-declared boundary over it. The current runtime supports the `static_ip`
-boundary adapter; `bgp` and `dtn_bundle` adapters are support-gated.
+A fixed link rule that can join two routers sharing no instance needs a
+boundary with a `protocol` between their instances. The current runtime supports
+`static`; `isis`, `ospf`, `bgp` and `dtn_bundle` are support-gated.
 
 IS-IS and OSPF instances may declare MPLS, segment routing, and traffic
 engineering capabilities. Static instances carry no IGP capabilities.

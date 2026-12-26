@@ -139,8 +139,8 @@ def test_the_listing_names_every_rule_domain_and_boundary_of_every_shipped_sessi
     assert [(entry.domain_id, entry.protocol) for entry in listing.routing_domains] == [
         (domain["id"], domain["protocol"]) for domain in routing.get("domains", [])
     ]
-    assert [(entry.index, entry.over_rule_id) for entry in listing.boundaries] == [
-        (index, boundary.get("over"))
+    assert [(entry.index, entry.protocol) for entry in listing.boundaries] == [
+        (index, boundary.get("protocol"))
         for index, boundary in enumerate(routing.get("boundaries", []))
     ]
 
@@ -182,9 +182,9 @@ def test_the_listing_states_the_segments_and_domains_each_object_names(
     assert domains["earth_domain"].widget is None
     assert domains["luna_domain"].segment_ids == ("luna_relay", "luna_ground")
     assert domains["luna_domain"].widget is not None
-    # The domains meet at the Moon relays, which are in both, so the boundary names no rule.
+    # The domains meet at the Moon relays, which are in both, so the boundary names no protocol.
     [boundary] = listing.boundaries
-    assert boundary.over_rule_id is None
+    assert boundary.protocol is None
     assert boundary.domain_ids == ("luna_domain", "earth_domain")
     assert boundary.widget is not None
     assert (boundary.widget.from_announces, boundary.widget.to_announces) == ("block", "default")
@@ -254,7 +254,7 @@ def test_a_listed_boundary_is_addressed_by_its_position() -> None:
                     "boundaries": [
                         {
                             "index": 1,
-                            "over_rule_id": "geo_to_luna",
+                            "protocol": "static",
                             "domain_ids": ["earth_domain", "luna_domain"],
                             "widget": None,
                         }
@@ -429,8 +429,7 @@ def _boundary(**export_fields: Any) -> dict[str, Any]:
         }
 
     return {
-        "over": "geo_relay",
-        "adapter": "static_ip",
+        "protocol": "static",
         "export": [export("earth_domain", "luna_domain"), export("luna_domain", "earth_domain")],
     }
 

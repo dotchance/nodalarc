@@ -680,7 +680,6 @@
             ]
           },
           {
-            "adapter": "static_ip",
             "export": [
               {
                 "from": "mars_domain",
@@ -697,7 +696,7 @@
                 "to": "mars_domain"
               }
             ],
-            "over": "earth_mars_trunk"
+            "protocol": "static"
           }
         ],
         "domains": [

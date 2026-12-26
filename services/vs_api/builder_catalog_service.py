@@ -49,10 +49,10 @@ from nodalarc.models.builder_catalog_api import (
     BuilderCatalogBootstrap,
     BuilderCatalogCapabilities,
     BuilderVisualAuthoringFacts,
-    BuilderVisualBoundaryAdapterMetadata,
     BuilderVisualForwardingClassMetadata,
     BuilderVisualLinkMediumMetadata,
     BuilderVisualMountRoleMetadata,
+    BuilderVisualPeeringProtocolMetadata,
     BuilderVisualPhasingModeMetadata,
     BuilderVisualRoutingProtocolMetadata,
     BuilderVisualSchedulingPresetMetadata,
@@ -85,7 +85,6 @@ from pydantic import BaseModel, ValidationError
 
 from .builder_compiler import canonicalize_persisted_configuration
 from .builder_visual_defaults import (
-    BOUNDARY_ADAPTER_LABELS,
     DEFAULT_BODY_REF,
     DEFAULT_COMPONENT_IDS,
     DEFAULT_MOUNT_ROLE,
@@ -93,6 +92,7 @@ from .builder_visual_defaults import (
     FORWARDING_CLASS_LABELS,
     LINK_MEDIUM_LABELS,
     MOUNT_ROLE_LABELS,
+    PEERING_PROTOCOL_LABELS,
     PHASING_MODE_LABELS,
     ROUTING_PROTOCOL_LABELS,
     SCHEDULING_PRESET_LABELS,
@@ -616,15 +616,15 @@ class BuilderCatalogAuthoringService:
                     )
                     for identifier, label in ROUTING_PROTOCOL_LABELS
                 ),
-                boundary_adapters=tuple(
-                    BuilderVisualBoundaryAdapterMetadata(
+                peering_protocols=tuple(
+                    BuilderVisualPeeringProtocolMetadata(
                         id=identifier,
                         label=label,
-                        runtime_supported=(issue := runtime.check_protocol_adapter(identifier))
+                        runtime_supported=(issue := runtime.check_peering_protocol(identifier))
                         is None,
                         support_note=issue.support_note if issue is not None else None,
                     )
-                    for identifier, label in BOUNDARY_ADAPTER_LABELS
+                    for identifier, label in PEERING_PROTOCOL_LABELS
                 ),
                 phasing_modes=tuple(
                     BuilderVisualPhasingModeMetadata(id=identifier, label=label)

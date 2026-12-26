@@ -408,73 +408,36 @@ def test_explicit_area_assignment_rejects_overlapping_plane_mappings() -> None:
         resolve_session(raw)
 
 
-def _configure_split_space_boundary(
-    raw: dict[str, Any],
-    *,
-    left_select: dict[str, Any],
-    right_select: dict[str, Any],
-) -> None:
-    raw["link_rules"][1]["endpoints"][0]["select"] = left_select
-    raw["link_rules"][1]["endpoints"][1]["select"] = right_select
-    raw["routing"] = {
-        "domains": [
-            {
-                "id": "space-plane-0",
-                "protocol": "isis",
-                "selectors": [{"plane": 0}],
-            },
-            {
-                "id": "space-plane-1",
-                "protocol": "isis",
-                "selectors": [{"plane": 1}],
-            },
-            {
-                "id": "ground-domain",
-                "protocol": "isis",
-                "selectors": [{"segment": "ground"}],
-            },
-        ],
-        "boundaries": [
-            {
-                "over": "space-isl",
-                "adapter": "static_ip",
-                "export": [
-                    {
-                        "from": "space-plane-0",
-                        "to": "space-plane-1",
-                        "prefixes": {"aggregate_of": "originated"},
-                    }
-                ],
-            }
-        ],
+def test_a_rule_may_join_routers_of_one_domain_and_of_two() -> None:
+    """One link rule over the whole constellation, with a domain per plane: a link inside a plane
+    runs that plane's protocol, and a link between the planes is where the two domains meet."""
+    raw = _per_plane_domains(shared_space_domain=False)
+    raw["routing"]["boundaries"] = [
+        {
+            "protocol": "static",
+            "export": [
+                {"from": here, "to": there, "prefixes": {"aggregate_of": "originated"}}
+                for here, there in (("plane-0", "plane-1"), ("plane-1", "plane-0"))
+            ],
+        }
+    ]
+    resolved = resolve_session(raw)
+    plane = {node.node_id: node.plane for node in resolved.nodes}
+    links = {
+        frozenset(candidate.pair)
+        for candidate in resolved.link_candidates
+        if candidate.kind != "access"
     }
-
-
-@pytest.mark.parametrize(
-    ("left_select", "right_select", "mixed_endpoint"),
-    [
-        ({"segment": "space"}, {"segment": "space"}, 0),
-        ({"segment": "space"}, {"plane": 0}, 0),
-        ({"plane": 0}, {"segment": "space"}, 1),
-    ],
-)
-def test_routing_boundary_rejects_endpoint_domain_mixing(
-    left_select: dict[str, Any],
-    right_select: dict[str, Any],
-    mixed_endpoint: int,
-) -> None:
-    raw = _raw_session()
-    _configure_split_space_boundary(
-        raw,
-        left_select=left_select,
-        right_select=right_select,
-    )
-
-    with pytest.raises(
-        SessionResolutionError,
-        match=rf"endpoint {mixed_endpoint} spans routing domains.*resolve wholly to one of the boundary's",
-    ):
-        resolve_session(raw)
+    between = {pair for pair in links if len({plane[node_id] for node_id in pair}) == 2}
+    assert between and links - between
+    assert {frozenset(place.node_ids) for place in resolved.boundary_places} == between
+    adjacent = {
+        frozenset((link.node_a, link.node_b))
+        for domain_id in ("plane-0", "plane-1")
+        for link in resolved.instance_links()[domain_id]
+        if None not in (plane[link.node_a], plane[link.node_b])
+    }
+    assert adjacent == links - between
 
 
 def _per_plane_domains(*, shared_space_domain: bool) -> dict[str, Any]:
@@ -555,7 +518,7 @@ def test_a_boundary_naming_an_undeclared_domain_is_refused_as_that_boundary(
         resolver_module.resolve_session(session, catalog=shipped_read_view())
 
     assert str(refused.value) == (
-        f"routing boundary 0 at shared routers export 0 '{field_name}' names undeclared "
+        f"routing boundary 0 export 0 '{field_name}' names undeclared "
         f"routing domain '{removed_domain}'"
     )
 

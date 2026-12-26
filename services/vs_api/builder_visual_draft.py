@@ -141,7 +141,6 @@ from nodalarc.models.segments import (
     LagrangeSegment,
     SpaceSegment,
 )
-from nodalarc.resolve_session import SessionResolutionError, endpoint_terminal_role
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from .builder_catalog_draft import forked_document, rewrite_catalog_references
@@ -346,22 +345,6 @@ def _session_segments(session: SegmentSessionConfig) -> dict[str, _PlacedSegment
     }
 
 
-def _boundary_may_run_over(rule: LinkRule) -> bool:
-    """Whether a routing boundary may run over a link rule: it is enabled and not access.
-
-    The resolver's own rule decides access: an endpoint whose terminal selector
-    names the access role. An endpoint that names no single role leaves the
-    rule without one. The compile reports the resolver's refusal of that rule.
-    """
-    if not rule.enabled:
-        return False
-    try:
-        roles = {endpoint_terminal_role(endpoint.terminal) for endpoint in rule.endpoints}
-    except SessionResolutionError:
-        return False
-    return "access" not in roles
-
-
 def _reserved_authoring_ids(
     draft: BuilderVisualDraftEnvelope,
     pending_edits: BuilderPendingEdits,
@@ -453,12 +436,10 @@ def _routing_domain_authoring_ids(domain: JsonValue) -> Iterator[str]:
 
 
 def _routing_boundary_authoring_ids(boundary: JsonValue) -> Iterator[str]:
-    """The link rule a routing boundary runs over, if any, and the domains its exports join."""
+    """The segments a routing boundary's `at` names, and the domains its exports join."""
     if not isinstance(boundary, dict):
         return
-    over = boundary.get("over")
-    if isinstance(over, str):
-        yield over
+    yield from _selector_segment_ids(boundary.get("at"))
     for export in _json_items(boundary.get("export")):
         if isinstance(export, dict):
             for field_name in ("from", "to"):
@@ -797,16 +778,18 @@ def _boundary_exchange(
     if target:
         exchange["to"] = target
     exchange["prefixes"] = (
-        {"aggregate_of": "originated"} if announces == "block" else [DEFAULT_ROUTE["ipv4"]]
+        [DEFAULT_ROUTE["ipv4"]] if announces == "default" else {"aggregate_of": "originated"}
     )
+    if announces == "block_and_learned":
+        exchange["transit"] = True
     return exchange
 
 
 def _boundary_announcement(export: ExportRule) -> BuilderVisualBoundaryAnnouncement | None:
     """What a boundary card says an export announces; None when no card says it."""
     if isinstance(export.prefixes, AggregateOf):
-        return "block"
-    return "default" if export.prefixes == (DEFAULT_ROUTE["ipv4"],) else None
+        return "block_and_learned" if export.transit else "block"
+    return "default" if export.prefixes == (DEFAULT_ROUTE["ipv4"],) and not export.transit else None
 
 
 def _routing_boundary_document(
@@ -817,28 +800,8 @@ def _routing_boundary_document(
 ) -> JsonDocument:
     """The grammar boundary one boundary card states, with an issue for each absent field."""
     document: JsonDocument = {}
-    if boundary.over_rule_id:
-        document["over"] = boundary.over_rule_id
-    elif boundary.adapter is not None:
-        issues.append(
-            _object_issue(
-                "builder.draft.boundary_over_required",
-                "Boundary link rule is required",
-                *at,
-                "over",
-            )
-        )
-    if boundary.adapter is None and boundary.over_rule_id:
-        issues.append(
-            _object_issue(
-                "builder.draft.routing_adapter_required",
-                "Routing boundary adapter is required",
-                *at,
-                "adapter",
-            )
-        )
-    elif boundary.adapter is not None:
-        document["adapter"] = boundary.adapter
+    if boundary.protocol is not None:
+        document["protocol"] = boundary.protocol
     # A boundary domain is the source of one export and the target of the other.
     # A missing domain therefore leaves one field absent in each export.
     for name, domain_id, reverse in (
@@ -1109,8 +1072,7 @@ def _routing_boundary_projection(
         return None
     projected = BuilderVisualRoutingBoundary(
         boundary_id=f"boundary-{index + 1}",
-        over_rule_id=boundary.over or "",
-        adapter=boundary.adapter,
+        protocol=boundary.protocol,
         from_domain_id=first.from_,
         to_domain_id=first.to,
         from_announces=from_announces,
@@ -1159,7 +1121,7 @@ def _accepted_session_listing(session: SegmentSessionConfig) -> BuilderVisualSes
         boundaries=tuple(
             BuilderVisualRoutingBoundaryListing(
                 index=index,
-                over_rule_id=boundary.over,
+                protocol=boundary.protocol,
                 domain_ids=tuple(
                     dict.fromkeys(
                         domain_id
@@ -2469,10 +2431,6 @@ class BuilderVisualDraftService:
             affected_kind = "routing_domain"
             affected_id = domain_id
         elif isinstance(command, BuilderVisualAddBoundaryCommand):
-            over = next(
-                (rule.id for rule in session.link_rules or () if _boundary_may_run_over(rule)),
-                None,
-            )
             domains: tuple[RoutingDomain, ...] = (
                 session.routing.domains if session.routing is not None else ()
             )
@@ -2528,11 +2486,15 @@ class BuilderVisualDraftService:
                 if current is not None
                 else []
             )
+            # Two domains that name a segment in common have routers in common, and need no
+            # protocol between them.
+            in_common = set(_named_segments(domains[0].selectors)) & set(
+                _named_segments(domains[1].selectors)
+            )
             listed.append(
                 _routing_boundary_document(
                     BuilderVisualRoutingBoundary(
-                        over_rule_id=over or "",
-                        adapter="static_ip" if over is not None else None,
+                        protocol=None if in_common else "static",
                         from_domain_id=domains[0].id,
                         to_domain_id=domains[1].id,
                     ),

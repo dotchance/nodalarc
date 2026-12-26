@@ -93,5 +93,6 @@ FRR_SUPPORT = AdapterSupport(
         "static": RoutingProtocolSupport(
             address_families=_BOTH_FAMILIES, domains_per_router=None, link_rate_floor_mbps=None
         ),
-    }
+    },
+    peering=frozenset({"static"}),
 )

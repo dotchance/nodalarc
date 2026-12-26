@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Literal
 
@@ -40,6 +41,7 @@ from nodalarc.models.identity import IdentityMode
 from nodalarc.models.link_rules import LinkLabel, LinkRule, NodeSelector, TerminalSelector
 from nodalarc.models.resolved_session import (
     AddressBlock,
+    BoundaryPlace,
     LinkDelayClass,
     OspfInstanceAreas,
     ResolutionSubjectKind,
@@ -95,6 +97,7 @@ from nodalarc.runtime_support import (
     adapter_renders_routing,
     bfd_spans_mixed_family_peers,
     check_link_rates,
+    check_peering_routers,
     check_router_domains,
     check_routing_members,
     check_sid_indices,
@@ -245,7 +248,7 @@ def resolve_session_with_assets(
     ephemeris_files = _resolve_ephemeris_files(cfg, resolved_nodes)
     link_rules = tuple(_resolve_link_rule(rule, runtime_nodes) for rule in cfg.link_rules or ())
     resolved_nodes = _aim_satellite_access_terminals(cfg, resolved_nodes, link_rules)
-    _validate_routing_boundaries(cfg, routing_domains, link_rules)
+    _validate_routing_boundaries(cfg, routing_domains, link_rules, runtime_nodes)
     sid_blocks = tuple(_allocate_sid_blocks(routing_domains))
     dispatch = _resolve_dispatch(cfg)
 
@@ -277,6 +280,7 @@ def resolve_session_with_assets(
     _refuse_divergent_ground_masks(base_resolved)
     candidates = tuple(_resolve_link_candidates(base_resolved, cfg))
     _enforce_link_rule_constraints(base_resolved, candidates)
+    boundary_places = _resolve_boundary_places(cfg, runtime_nodes, base_resolved, candidates)
     resolved = ResolvedSession(
         identity_mode=base_resolved.identity_mode,
         session=base_resolved.session,
@@ -286,6 +290,7 @@ def resolve_session_with_assets(
         link_rules=base_resolved.link_rules,
         link_candidates=candidates,
         routing_domains=base_resolved.routing_domains,
+        boundary_places=boundary_places,
         ethernet_segments=base_resolved.ethernet_segments,
         address_blocks=base_resolved.address_blocks,
         sid_blocks=base_resolved.sid_blocks,
@@ -440,10 +445,16 @@ def _check_runtime_support(
     for boundary in (
         cfg.routing.boundaries if cfg.routing is not None and cfg.routing.boundaries else ()
     ):
-        if boundary.adapter is not None and (
-            feature := support.check_protocol_adapter(boundary.adapter)
-        ):
+        if boundary.protocol is None:
+            continue
+        if feature := support.check_peering_protocol(boundary.protocol):
             unsupported.append(feature)
+        elif boundary.capabilities is not None:
+            unsupported += [
+                support.unsupported_peering_capability(boundary.protocol, capability)
+                for capability in ROUTING_CAPABILITIES
+                if getattr(boundary.capabilities, capability) is not None
+            ]
     if unsupported:
         raise UnsupportedFeatureError(unsupported)
 
@@ -4101,27 +4112,23 @@ def _enforce_link_rule_constraints(resolved: ResolvedSession, candidates: tuple[
 
 def _boundary_name(index: int, boundary: RoutingBoundary) -> str:
     """How an error names a boundary, which has no id of its own."""
-    where = f"over {boundary.over!r}" if boundary.over is not None else "at shared routers"
-    return f"routing boundary {index} {where}"
+    export = boundary.export[0]
+    return f"routing boundary {index} between {export.from_!r} and {export.to!r}"
 
 
 def _check_boundary_references(cfg: SegmentSessionConfig) -> None:
-    """Every name a routing boundary holds is declared by the session.
+    """Every routing domain a boundary's exports name is declared by the session.
 
-    A boundary's ``over`` names a link rule, and the ``from`` and ``to`` of
-    each export name routing domains. The check reads the declared names
-    only, so it runs before domain participation resolves. A boundary left
-    naming a removed domain is refused as that boundary, before the routers
-    the removal left in no domain are counted.
+    The check reads the declared names only, so it runs before domain
+    participation resolves. A boundary left naming a removed domain is
+    refused as that boundary, before the routers the removal left in no
+    domain are counted.
     """
     if cfg.routing is None:
         return
-    rule_ids = {rule.id for rule in cfg.link_rules or ()}
     domain_ids = {domain.id for domain in cfg.routing.domains}
     for boundary_index, boundary in enumerate(cfg.routing.boundaries or ()):
-        name = _boundary_name(boundary_index, boundary)
-        if boundary.over is not None and boundary.over not in rule_ids:
-            raise SessionResolutionError(f"{name} names no declared link rule")
+        name = f"routing boundary {boundary_index}"
         for export_index, export in enumerate(boundary.export):
             for field_name, domain_id in (("from", export.from_), ("to", export.to)):
                 if domain_id not in domain_ids:
@@ -4135,31 +4142,27 @@ def _validate_routing_boundaries(
     cfg: SegmentSessionConfig,
     domains: tuple[ResolvedRoutingDomain, ...],
     link_rules: tuple[ResolvedLinkRule, ...],
+    runtime_nodes: tuple[_RuntimeNode, ...],
 ) -> None:
-    """Boundary declarations must be materializable, and domain separation
-    must be real. ``_check_boundary_references`` has already found every
-    rule and domain a boundary names.
+    """Domain separation must be real. ``_check_boundary_references`` has already found every
+    domain a boundary names, and ``_resolve_boundary_places`` finds where its two domains meet.
 
-    1. The exports of a boundary join exactly two domains. A boundary over a
-       link names an enabled, non-access rule, and each endpoint's nodes all
-       participate in the same one of the two, opposite to the other
-       endpoint's. Endpoint nodes may also participate in other domains. A
-       boundary without a link needs a router in both domains.
+    1. The exports of a boundary join exactly two domains, and without a
+       protocol the two have a router in common.
     2. A non-access rule that can connect two routers sharing no routing
-       domain must be covered by a boundary. A link between such routers
-       belongs to no domain, so without a boundary the session declares no
-       way for routes to cross it. Two routers sharing a domain run that
-       domain over the link.
+       domain needs a boundary with a protocol between a domain of each. A
+       link between such routers belongs to no domain, so without a boundary
+       the session declares no way for routes to cross it. Two routers
+       sharing a domain run that domain over the link.
     """
-    rules_by_id = {rule.rule_id: rule for rule in link_rules}
     domains_of_node: dict[str, frozenset[str]] = {}
     for domain in domains:
         for node_id in domain.node_ids:
             domains_of_node[node_id] = domains_of_node.get(node_id, frozenset()) | {
                 domain.domain_id
             }
-    boundary_rule_ids: set[str] = set()
-
+    by_id = {domain.domain_id: domain for domain in domains}
+    joined: set[frozenset[str]] = set()
     declared = cfg.routing.boundaries or () if cfg.routing is not None else ()
     for index, boundary in enumerate(declared):
         name = _boundary_name(index, boundary)
@@ -4174,43 +4177,15 @@ def _validate_routing_boundaries(
                 f"{name} exports between domains {sorted(pair)}; a boundary joins exactly two "
                 "domains"
             )
-        if boundary.over is None:
-            _check_shared_routers(name, [item for item in domains if item.domain_id in pair])
+        if boundary.protocol is not None:
+            joined.add(frozenset(pair))
             continue
-        rule = rules_by_id[boundary.over]
-        if not rule.enabled:
-            raise SessionResolutionError(f"{name} names a disabled link rule")
-        if rule.kind == "access":
-            raise SessionResolutionError(
-                f"{name} names an access rule; boundaries run over fixed inter-domain links"
-            )
-        sides: list[str] = []
-        for endpoint_index, endpoint in enumerate(rule.endpoints):
-            reached = {
-                domain_id
-                for node_id in endpoint.node_ids
-                for domain_id in domains_of_node.get(node_id, frozenset()) & pair
-            }
-            wholly = all(
-                domains_of_node.get(node_id, frozenset()) & pair == reached
-                for node_id in endpoint.node_ids
-            )
-            if len(reached) != 1 or not wholly:
-                raise SessionResolutionError(
-                    f"{name} endpoint {endpoint_index} spans routing domains {sorted(reached)}; "
-                    "each boundary endpoint must resolve wholly to one of the boundary's domains "
-                    f"{sorted(pair)}"
-                )
-            sides.append(next(iter(reached)))
-        if sides[0] == sides[1]:
-            raise SessionResolutionError(
-                f"{name} has both endpoints in routing domain {sides[0]!r}; boundary endpoints "
-                "must be in opposite domains"
-            )
-        boundary_rule_ids.add(rule.rule_id)
+        first, second = (by_id[domain_id] for domain_id in sorted(pair))
+        at = _shared_routers(boundary, first, second, runtime_nodes)
+        _check_shared_routers(name, [first, second], at)
 
     for rule in link_rules:
-        if rule.kind == "access" or not rule.enabled or rule.rule_id in boundary_rule_ids:
+        if rule.kind == "access" or not rule.enabled:
             continue
         # The distinct domain sets on each side; routers outside every domain
         # take no part.
@@ -4224,12 +4199,121 @@ def _validate_routing_boundaries(
         )
         for left_domains in sorted(left, key=sorted):
             for right_domains in sorted(right, key=sorted):
-                if not left_domains & right_domains:
-                    raise SessionResolutionError(
-                        f"link rule {rule.rule_id!r} joins routing domains "
-                        f"{sorted(left_domains | right_domains)} without a routing boundary; "
-                        "declare a boundary over it or keep the rule inside shared domains"
-                    )
+                if left_domains & right_domains or any(
+                    pair & left_domains and pair & right_domains for pair in joined
+                ):
+                    continue
+                raise SessionResolutionError(
+                    f"link rule {rule.rule_id!r} joins routing domains "
+                    f"{sorted(left_domains | right_domains)} without a routing boundary; "
+                    "declare a boundary with a protocol between them or keep the rule inside "
+                    "shared domains"
+                )
+
+
+def _resolve_boundary_places(
+    cfg: SegmentSessionConfig,
+    runtime_nodes: tuple[_RuntimeNode, ...],
+    resolved: ResolvedSession,
+    candidates: tuple[ResolvedLinkCandidate, ...],
+) -> tuple[BoundaryPlace, ...]:
+    """Every place where the two domains of each routing boundary meet.
+
+    Without a protocol a place is a router in both domains. With one it is a router of each, neither
+    in both, that share an Ethernet segment or that a link rule can join. ``at`` keeps the places
+    with a selected router at either end. A boundary with no place is an error, since its exports
+    would reach nobody.
+    """
+    if cfg.routing is None:
+        return ()
+    adapters = _routing_adapters(runtime_nodes)
+    domains = {domain.domain_id: domain for domain in resolved.routing_domains}
+    places: list[BoundaryPlace] = []
+    unsupported: list[UnsupportedFeature] = []
+    for index, boundary in enumerate(cfg.routing.boundaries or ()):
+        name = _boundary_name(index, boundary)
+        pair = (boundary.export[0].from_, boundary.export[0].to)
+        if boundary.protocol is None:
+            at = _shared_routers(boundary, domains[pair[0]], domains[pair[1]], runtime_nodes)
+            places += [
+                BoundaryPlace(boundary=index, domain_ids=pair, node_ids=(node_id, node_id))
+                for node_id in at
+            ]
+            continue
+        first, second = (frozenset(domains[domain_id].node_ids) for domain_id in pair)
+        chosen = _chosen_routers(boundary, runtime_nodes)
+        met: list[tuple[tuple[str, str], dict[str, Any]]] = [
+            ((one.node_id, other.node_id), {"segment": (segment.scope_id, segment.segment_id)})
+            for segment in resolved.ethernet_segments
+            for one, other in combinations(segment.members, 2)
+        ]
+        met += [(candidate.pair, {"rule_id": candidate.rule_id}) for candidate in candidates]
+        own: list[BoundaryPlace] = []
+        for (one, other), where in met:
+            ends = (one, other) if one in first - second else (other, one)
+            if (
+                ends[0] in first - second
+                and ends[1] in second - first
+                and (chosen is None or chosen & set(ends))
+            ):
+                own.append(BoundaryPlace(boundary=index, domain_ids=pair, node_ids=ends, **where))
+        if not own:
+            raise SessionResolutionError(
+                f"{name}: no router of one shares a site network or a link with a router of the "
+                "other" + (" where `at` says they meet" if chosen is not None else "")
+            )
+        if boundary.protocol == "static":
+            _refuse_static_routes_to_a_changing_peer(name, own, candidates)
+        unsupported += check_peering_routers(
+            boundary=name,
+            protocol=boundary.protocol,
+            routers={node_id: adapters[node_id] for place in own for node_id in place.node_ids},
+        )
+        places += own
+    if unsupported:
+        raise UnsupportedFeatureError(unsupported)
+    return tuple(places)
+
+
+def _chosen_routers(
+    boundary: RoutingBoundary, runtime_nodes: tuple[_RuntimeNode, ...]
+) -> frozenset[str] | None:
+    """The nodes a boundary's ``at`` selects, or None when it says nothing."""
+    if boundary.at is None:
+        return None
+    return frozenset(item.node.node_id for item in _eval_node_selector(boundary.at, runtime_nodes))
+
+
+def _shared_routers(
+    boundary: RoutingBoundary,
+    first: ResolvedRoutingDomain,
+    second: ResolvedRoutingDomain,
+    runtime_nodes: tuple[_RuntimeNode, ...],
+) -> list[str]:
+    """The routers in both domains at which a boundary without a protocol says they meet."""
+    shared = frozenset(first.node_ids) & frozenset(second.node_ids)
+    chosen = _chosen_routers(boundary, runtime_nodes)
+    return sorted(shared if chosen is None else shared & chosen)
+
+
+def _refuse_static_routes_to_a_changing_peer(
+    name: str, places: list[BoundaryPlace], candidates: tuple[ResolvedLinkCandidate, ...]
+) -> None:
+    """A static route names one next hop. On a link whose terminals take other peers over time no
+    interface leads to one router for good, so a static route there can never be used."""
+    open_pairs = {
+        frozenset(candidate.pair) for candidate in candidates if None in candidate.home_interfaces
+    }
+    for place in places:
+        if place.rule_id is not None and frozenset(place.node_ids) in open_pairs:
+            raise SessionResolutionError(
+                f"{name} holds static routes over link rule {place.rule_id!r}, which gives "
+                f"{place.node_ids[0]!r} and {place.node_ids[1]!r} no terminals of their own; the "
+                "router at the far end changes, and a static route needs one that stays. Say where "
+                "the domains meet with `at`, or choose another protocol",
+                subject_kind="link_rule",
+                subject_id=place.rule_id,
+            )
 
 
 def _refuse_written_networks_nobody_can_hold(resolved: ResolvedSession) -> None:
@@ -4243,22 +4327,25 @@ def _refuse_written_networks_nobody_can_hold(resolved: ResolvedSession) -> None:
             written = [p for p in item.export.prefixes if (":" in p) == (family == "ipv6")]
             if written and not resolved.carries_boundary(item, family):
                 toward = f" toward {item.peer_id!r}" if item.peer_id is not None else ""
+                index = item.position[0]
                 raise SessionResolutionError(
-                    f"{_boundary_name(declared.index(item.boundary), item.boundary)} exports "
+                    f"{_boundary_name(index, declared[index])} exports "
                     f"{', '.join(written)} to {item.node_id!r}{toward}, which carries no {family}"
                 )
 
 
-def _check_shared_routers(name: str, pair: list[ResolvedRoutingDomain]) -> None:
-    """Two domains can meet at their shared routers: there is one, each domain has a router
+def _check_shared_routers(name: str, pair: list[ResolvedRoutingDomain], at: list[str]) -> None:
+    """Two domains can meet at their shared routers ``at``: there is one, each domain has a router
     outside the other, and each runs a protocol that carries the routes further."""
     first, second = pair
     shared = set(first.node_ids) & set(second.node_ids)
-    if not shared:
+    if not at:
         raise SessionResolutionError(
-            f"{name}: no router belongs to both {first.domain_id!r} and {second.domain_id!r}; "
-            "select one into both domains, or name the link rule that joins them with `over` and "
-            "`adapter`"
+            f"{name}: no router "
+            + ("that `at` selects " if shared else "")
+            + f"belongs to both {first.domain_id!r} and {second.domain_id!r}; "
+            "select one into both domains, or state the `protocol` that their routers exchange "
+            "routes with where they share a site network or a link"
         )
     for domain in pair:
         if domain.protocol not in LINK_STATE_PROTOCOLS:

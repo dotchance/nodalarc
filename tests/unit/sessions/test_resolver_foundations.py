@@ -688,10 +688,10 @@ def test_earth_multi_regime_rejects_future_kinds_and_bodies() -> None:
     assert rs.check_frame_body("sun").support_note == "future runtime capability"
 
 
-def test_earth_multi_regime_rejects_protocol_adapters() -> None:
+def test_earth_multi_regime_rejects_peering_protocols() -> None:
     rs = RuntimeSupport.earth_multi_regime()
-    assert rs.check_protocol_adapter("static_ip") is not None
-    assert rs.check_protocol_adapter("bgp") is not None
+    assert rs.check_peering_protocol("static") is not None
+    assert rs.check_peering_protocol("bgp") is not None
 
 
 def test_unsupported_feature_error_message() -> None:

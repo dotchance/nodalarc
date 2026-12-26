@@ -16,7 +16,7 @@ from nodalarc.models.builder_visual_api import (
     BuilderVisualTopologyMode,
 )
 from nodalarc.models.catalog import ForwardingClass, MountRole
-from nodalarc.models.segment_session import RoutingBoundaryAdapter, RoutingProtocol
+from nodalarc.models.segment_session import PeeringProtocol, RoutingProtocol
 
 DEFAULT_PHASING_MODE: BuilderVisualPhasingMode = "walker_delta"
 SINGLE_PLANE_PHASING_MODE: BuilderVisualPhasingMode = "evenly_spaced_mean_anomaly"
@@ -59,10 +59,12 @@ ROUTING_PROTOCOL_LABELS: tuple[tuple[RoutingProtocol, str], ...] = (
     ("bgp", "BGP"),
     ("static", "static"),
 )
-BOUNDARY_ADAPTER_LABELS: tuple[tuple[RoutingBoundaryAdapter, str], ...] = (
-    ("static_ip", "static IP"),
+PEERING_PROTOCOL_LABELS: tuple[tuple[PeeringProtocol, str], ...] = (
+    ("static", "static routes"),
     ("bgp", "BGP"),
-    ("dtn_bundle", "DTN bundle"),
+    ("ospf", "OSPF"),
+    ("isis", "IS-IS"),
+    ("dtn_bundle", "DTN bundles"),
 )
 PHASING_MODE_LABELS: tuple[tuple[BuilderVisualPhasingMode, str], ...] = (
     ("walker_delta", "Walker delta"),

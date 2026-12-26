@@ -135,7 +135,7 @@ def test_runtime_unsupported_grammar_branches_remain_graphically_bound() -> None
 
     owners = {(binding.owner_model, binding.field_name) for binding in built.bindings.values()}
     assert (NearestStartTopology, "mode") in owners
-    assert (RoutingBoundary, "adapter") in owners
+    assert (RoutingBoundary, "protocol") in owners
 
 
 def test_catalog_refs_are_typed_reference_pickers() -> None:

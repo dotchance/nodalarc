@@ -1541,8 +1541,8 @@ network into its instances. A host's gateway is always a router.
 
 A router takes part in an instance through its interfaces. Its loopback
 belongs to every instance it participates in. A fixed link belongs to the
-instances its two ends share. A link that a `static_ip` boundary crosses
-belongs to no instance. An access interface belongs to the instances its
+instances its two ends share. A link between two routers that share no instance
+belongs to none. An access interface belongs to the instances its
 router shares with the nodes it can reach over access links. An Ethernet
 segment interface belongs to the instances its router shares with the
 segment's other participants. When it shares none, the segment interface
@@ -2085,16 +2085,25 @@ ExportRule = MappingBegin,
              (* What to announce: the domain's address block, or networks you write. `0.0.0.0/0` is
                 a default route. *)
              "prefixes", ( IpNetworkSequence | AggregateOf ),
+             (* Set it to true to also announce what the `from` domain has learned from other
+                domains. *)
+             [ "transit", ( Boolean | Null ) ],
              MappingEnd ;
 
 (* Lets two routing domains reach each other. *)
 RoutingBoundary = MappingBegin,
-                  (* Link rule whose links join the two domains. Without it, they meet at every
-                     router that belongs to both. *)
-                  [ "over", ( Identifier | Null ) ],
-                  (* How routes cross the links of `over`: `static_ip` uses static routes. `bgp` and
-                     `dtn_bundle` are not supported yet. State it together with `over`. *)
-                  [ "adapter", ( "static_ip" | "bgp" | "dtn_bundle" | Null ) ],
+                  (* How the two domains exchange routes where their routers share a site network or
+                     a link: `static` uses static routes. `isis`, `ospf`, `bgp` and `dtn_bundle` are
+                     not supported yet. Without it, the domains meet at the routers that belong to
+                     both. *)
+                  [ "protocol", ( "static" | "isis" | "ospf" | "bgp" | "dtn_bundle" | Null ) ],
+                  (* MPLS, segment routing and traffic engineering between the two domains. *)
+                  [ "capabilities", ( RoutingCapabilities | Null ) ],
+                  (* Protocol timers. Only for IS-IS and OSPF. *)
+                  [ "timers", ( RoutingTimers | Null ) ],
+                  (* Routers where the domains meet. One end of a link is enough. Without it, they
+                     meet everywhere they can. *)
+                  [ "at", ( NodeSelector | Null ) ],
                   (* What each domain announces to the other. *)
                   "export", SequenceBegin, ExportRule, { ExportRule }, SequenceEnd,
                   MappingEnd ;
@@ -2126,30 +2135,41 @@ an instance, and every instance has at least one participant; "Workload
 profile assignment" defines participation and routers. An enabled non-access
 rule that can join two routers sharing no instance requires a boundary.
 
-A boundary's exports join exactly two different, existing instances. `over`
-and `adapter` are both present or both absent.
+A boundary's exports join exactly two different, existing instances.
 
-- With `over`, the boundary names an existing enabled non-access link rule. The
-  nodes of each endpoint of the rule all participate in the same one of the two
-  instances, opposite to the other endpoint's.
-- Without `over`, the two instances meet at every router that participates in
-  both. There is at least one such router, each instance has a router outside
+- With `protocol`, the two instances meet wherever a router of each, neither in
+  both, shares an Ethernet segment or can be joined by an enabled link rule. The
+  two routers exchange routes by that protocol. `capabilities` and `timers` mean
+  what they mean in a domain.
+- Without `protocol`, the two instances meet at every router that participates
+  in both. There is at least one such router, each instance has a router outside
   the other, and both run IS-IS or OSPF.
+
+`at` keeps the places with a selected router at either end. A boundary that
+meets nowhere is an error. `static` needs links whose two ends stay the same: a
+place on a link whose terminals take other peers over time is an error.
 
 `aggregate_of: originated` is the `from` instance's address block: its block on
 each body it is on, and the fewest prefixes that hold the loopbacks it has from
 an `addressing.loopbacks` range and none of another instance. A literal prefix
 sequence is announced as written. `0.0.0.0/0` and `::/0` are default routes.
 
-A block is announced by the routers of the `from` instance that are on the
-ground, or by all of its routers outside the other instance when none is on the
-ground. A router in both instances passes a block or a literal prefix on while
-its routing table holds it from the `from` instance, and passes a default on
-while it holds the `from` instance's block. Over a link, the receiving router
-holds each exported prefix toward the opposite endpoint's loopback.
+An export with `transit: true` also announces what the `from` instance learns
+from other instances, except the `to` instance's own block. Without it an
+instance announces nothing it has learned. With static routes, instances that
+pass routes on to each other in a ring can keep a route after its network is
+gone, or send packets around the ring.
+
+At routers in both instances, a block is announced by the routers of the `from`
+instance that are on the ground, or by all of its routers outside the other
+instance when none is on the ground. A router in both passes a block or a
+literal prefix on while its routing table holds it from the `from` instance, and
+passes a default on while it holds the `from` instance's block. With `static`,
+the receiving router holds each announced prefix toward the other router: its
+address on the Ethernet segment they share, or its loopback over a link.
 
 A block has no route in an address family that a receiving router does not
-carry, or in which the opposite endpoint has no loopback. A literal prefix of
+carry, or in which the other router has no such address. A literal prefix of
 such a family is an error.
 
 When `routing` is omitted and at least one node runs a routing workload, the
@@ -2365,7 +2385,7 @@ construct. The production profile currently supports:
   the instance. IS-IS BFD is refused on an interface of an IPv6 router that
   reaches both IPv6 and IPv4-only neighbors, since FRR's isisd starts BFD
   there only toward neighbors that carry IPv6;
-- `static_ip` routing boundaries;
+- routing boundaries at routers in both instances, and with `protocol: static`;
 - serialized ground handovers with `handover_concurrency: one_at_a_time`, at
   most one reserved MBB overlap, and one-tick BBM acquisition;
 - workload profiles at all three assignment levels, with the `frr` adapter
@@ -2390,7 +2410,7 @@ runtime execution:
 - BFD timers outside the ranges the participant's adapter renders;
 - a routing-instance participant whose adapter does not render the
   instance's protocol, capabilities or BFD timers;
-- `bgp` and `dtn_bundle` routing boundaries;
+- routing boundaries with `protocol` `isis`, `ospf`, `bgp` or `dtn_bundle`;
 - an access link between ground stations on two bodies (a direct
   surface-to-surface link across bodies);
 - scheduling stated at both nodes of one candidate pair;

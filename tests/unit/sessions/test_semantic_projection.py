@@ -334,7 +334,7 @@ def test_projection_digest_changes_for_runtime_semantic_changes(resolved) -> Non
             "routing": resolved.routing.model_copy(
                 update={
                     "boundaries": (
-                        boundary.model_copy(update={"adapter": "bgp"}),
+                        boundary.model_copy(update={"protocol": "bgp"}),
                         *resolved.routing.boundaries[1:],
                     )
                 }

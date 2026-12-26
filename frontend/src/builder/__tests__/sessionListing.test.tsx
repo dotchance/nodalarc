@@ -41,11 +41,11 @@ const LISTING = sessionListing({
   boundaries: [
     acceptedBoundary(
       0,
-      "geo-relay",
+      "static",
       ["leo-core", "geo-core"],
-      boundaryCard(0, "geo-relay", "leo-core", "geo-core"),
+      boundaryCard(0, "static", "leo-core", "geo-core"),
     ),
-    acceptedBoundary(1, "leo-isl", ["leo-core", "geo-core"], null),
+    acceptedBoundary(1, null, ["leo-core", "geo-core"], null),
   ],
 });
 
@@ -61,9 +61,11 @@ describe("listSessionObjects", () => {
       ["leo-core", "isis"],
       ["geo-core", "ospf"],
     ]);
-    expect(listed.boundaries.items?.map((boundary) => boundary.overRuleId)).toEqual([
-      "geo-relay",
-      "leo-isl",
+    expect(
+      listed.boundaries.items?.map((boundary) => [boundary.protocol, boundary.domainIds]),
+    ).toEqual([
+      ["static", ["leo-core", "geo-core"]],
+      [null, ["leo-core", "geo-core"]],
     ]);
   });
 
@@ -105,14 +107,15 @@ describe("listSessionObjects", () => {
     const stated = listSessionObjects(LISTING, [
       pendingAnswer(BOUNDARIES_ADDRESS, {
         kind: "routing_boundaries",
-        boundaries: [boundaryCard(0, "leo-isl", "leo-core", "geo-core")],
+        boundaries: [boundaryCard(0, null, "geo-core", "leo-core")],
       }),
     ]);
     expect(stated.boundaries.items).toEqual([
       {
         accepted: null,
-        card: boundaryCard(0, "leo-isl", "leo-core", "geo-core"),
-        overRuleId: "leo-isl",
+        card: boundaryCard(0, null, "geo-core", "leo-core"),
+        domainIds: ["geo-core", "leo-core"],
+        protocol: null,
       },
     ]);
     const unstated = listSessionObjects(LISTING, [pendingAnswer(BOUNDARIES_ADDRESS, null)]);
@@ -191,7 +194,8 @@ describe("the outline's Links and Routing groups", () => {
     // A pending rule or domain opens its window, which shows the pending edit.
     fireEvent.click(rule);
     expect(onOpen).toHaveBeenCalledWith({ kind: "link", id: "leo-isl" });
-    const domain = screen.getByRole("button", { name: /leo-core/ });
+    // A boundary's row names both of its domains; the domain's own names it alone.
+    const domain = screen.getByRole("button", { name: /^leo-core(?! and)/ });
     expect(domain.textContent).toContain("pending edit");
     expect(domain.textContent).not.toContain("isis");
     fireEvent.click(domain);

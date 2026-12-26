@@ -206,8 +206,9 @@ def _routing_boundary_projection(resolved: ResolvedSession) -> list[dict[str, An
             exports.append(item)
         boundaries.append(
             {
-                "over": boundary.over,
-                "adapter": boundary.adapter,
+                **boundary.model_dump(
+                    mode="json", by_alias=True, exclude_none=True, exclude={"export"}
+                ),
                 "export": _sorted_json(exports),
             }
         )

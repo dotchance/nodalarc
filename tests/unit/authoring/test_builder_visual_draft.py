@@ -127,12 +127,9 @@ def _boundary_overlay_session() -> dict[str, Any]:
             ],
         }
 
-    def boundary(
-        over: str, source: str, target: str, prefixes: dict[str, str] | list[str]
-    ) -> dict[str, Any]:
+    def boundary(source: str, target: str, prefixes: dict[str, str] | list[str]) -> dict[str, Any]:
         return {
-            "over": over,
-            "adapter": "static_ip",
+            "protocol": "static",
             "export": [
                 {"from": source, "to": target, "prefixes": prefixes},
                 {"from": target, "to": source, "prefixes": {"aggregate_of": "originated"}},
@@ -175,9 +172,9 @@ def _boundary_overlay_session() -> dict[str, Any]:
             ],
             "boundaries": [
                 # No card writes out a network.
-                boundary("polar_to_meo", "polar_domain", "meo_domain", ["10.9.0.0/16"]),
-                boundary("meo_to_heo", "meo_domain", "heo_domain", block),
-                boundary("heo_to_geo", "heo_domain", "geo_domain", block),
+                boundary("polar_domain", "meo_domain", ["10.9.0.0/16"]),
+                boundary("meo_domain", "heo_domain", block),
+                boundary("heo_domain", "geo_domain", block),
             ],
         },
         "simulation": {"candidate_limits": {"max_pairs_per_rule": 100, "max_pairs_per_tick": 300}},
@@ -513,8 +510,7 @@ def test_backend_gestures_never_mint_an_id_the_session_or_a_pending_edit_holds(
             None,
             [
                 {
-                    "over": "link-2",
-                    "adapter": "static_ip",
+                    "protocol": "static",
                     "export": [{"from": "relay_domain", "to": "domain-1"}],
                 }
             ],
@@ -523,7 +519,7 @@ def test_backend_gestures_never_mint_an_id_the_session_or_a_pending_edit_holds(
     assert [
         _command(service, accepted, gesture, pending_edits=pending_edits).affected_id
         for gesture in _ID_GESTURES
-    ] == ["space-4", "space-4", "ground-4", "ground-4", "domain-2", "link-3"]
+    ] == ["space-4", "space-4", "ground-4", "ground-4", "domain-2", "link-2"]
 
 
 def test_backend_authoring_allocation_history_survives_segment_deletion(
@@ -622,7 +618,7 @@ def test_a_command_result_is_one_accepted_revision_or_edits_at_the_same_revision
 def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
     service: BuilderVisualDraftService,
 ) -> None:
-    """A boundary left naming a removed rule and domain is never repaired.
+    """A boundary left naming a removed domain is never repaired.
 
     A new domain skips the id the boundary still names. "+ boundary" refuses where
     it used to pick. Connect refuses the draft, since the boundary keeps it from
@@ -638,8 +634,7 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
         }
 
     boundary = {
-        "over": "link-1",
-        "adapter": "static_ip",
+        "protocol": "static",
         "export": [exchange("domain-1", "domain-2"), exchange("domain-2", "domain-1")],
     }
     session = {
@@ -686,7 +681,7 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
         ],
     )
     assert removed.applied is True and removed.assembly is not None
-    # With the allocation history emptied, only the dangling boundary holds link-1 and domain-2.
+    # With the allocation history emptied, only the dangling boundary holds domain-2.
     draft = removed.assembly.visual_draft.model_copy(update={"reserved_authoring_ids": ()})
     assert draft.applied_session is not None
     assert "link_rules" not in draft.applied_session
@@ -710,18 +705,21 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
     assert draft.applied_session["routing"]["domains"][1]["selectors"] == [{"segment": "meo"}]
 
     # Connect cannot learn terminal facts from a draft that does not resolve.
-    with pytest.raises(BuilderVisualDraftCommandError, match="names no declared link rule"):
+    with pytest.raises(BuilderVisualDraftCommandError, match="names undeclared routing domain"):
         _command(
             service,
             draft,
             {"operation": "connect_segments", "from_segment_id": "polar", "to_segment_id": "meo"},
         )
-    # With no link rule to run over, a new boundary joins the domains at their shared routers.
+    # The two domains share no segment, so the new boundary states a protocol between them.
     added = _command(service, draft, {"operation": "add_boundary"}).draft
     assert added.applied_session is not None
     assert added.applied_session["routing"]["boundaries"] == [
         boundary,
-        {"export": [exchange("domain-1", "domain-3"), exchange("domain-3", "domain-1")]},
+        {
+            "protocol": "static",
+            "export": [exchange("domain-1", "domain-3"), exchange("domain-3", "domain-1")],
+        },
     ]
 
     compiled = service.compile(
@@ -730,45 +728,35 @@ def test_backend_never_reuses_topology_ids_or_repairs_dangling_boundaries(
     )
     assert compiled.compile_result.save_verdict.allowed is False
     assert any(
-        "names no declared link rule" in issue.message for issue in compiled.compile_result.issues
+        "names undeclared routing domain" in issue.message
+        for issue in compiled.compile_result.issues
     )
 
 
-def test_a_new_boundary_runs_over_the_first_enabled_rule_that_is_not_access(
+def test_a_new_boundary_states_a_protocol_only_for_domains_with_no_segment_in_common(
     service: BuilderVisualDraftService,
 ) -> None:
-    """The resolver's own rule decides access: the role an endpoint's terminal names
-    outside every `not`. An endpoint that names no single role leaves its rule without
-    one."""
-    session = _boundary_overlay_session()
-    polar_to_meo, meo_to_heo, heo_to_geo = session["link_rules"]
-    polar_to_meo["enabled"] = False
-    meo_to_heo["endpoints"][1]["terminal"] = {"medium": "optical"}
-    heo_to_geo["endpoints"][0]["terminal"] = {"all": [{"role": "access"}, {"medium": "optical"}]}
-    not_access = {"all": [{"not": {"role": "access"}}, {"role": "crosslink"}]}
-    session["link_rules"].append(
-        {
-            "id": "geo_to_polar",
-            "topology": {"mode": "nearest_start", "n": 1},
-            "endpoints": [
-                {"select": {"segment": "geo"}, "terminal": not_access},
-                {"select": {"segment": "polar"}, "terminal": not_access},
-            ],
-        }
-    )
-    draft = _applied_yaml(service, session)
-    assert draft.applied_session is not None
-    declared = draft.applied_session["routing"]["boundaries"]
+    """Two domains that name a segment in common meet at its routers, which pass routes from one
+    to the other without a protocol between them."""
+    for in_common, protocol in ((False, "static"), (True, None)):
+        session = _boundary_overlay_session()
+        if in_common:
+            session["routing"]["domains"][1]["selectors"] = [
+                {"any": [{"segment": "polar"}, {"segment": "meo"}]}
+            ]
+        draft = _applied_yaml(service, session)
+        assert draft.applied_session is not None
+        declared = draft.applied_session["routing"]["boundaries"]
 
-    result = _command(service, draft, {"operation": "add_boundary"})
-    assert (result.affected_kind, result.affected_id) == ("boundary", "/routing/boundaries")
-    boundaries = result.draft.applied_session["routing"]["boundaries"]
-    assert boundaries[:3] == declared
-    assert boundaries[3]["over"] == "geo_to_polar"
-    assert [(item["from"], item["to"]) for item in boundaries[3]["export"]] == [
-        ("polar_domain", "meo_domain"),
-        ("meo_domain", "polar_domain"),
-    ]
+        result = _command(service, draft, {"operation": "add_boundary"})
+        assert (result.affected_kind, result.affected_id) == ("boundary", "/routing/boundaries")
+        boundaries = result.draft.applied_session["routing"]["boundaries"]
+        assert boundaries[:3] == declared
+        assert boundaries[3].get("protocol") == protocol
+        assert [(item["from"], item["to"]) for item in boundaries[3]["export"]] == [
+            ("polar_domain", "meo_domain"),
+            ("meo_domain", "polar_domain"),
+        ]
 
 
 def test_a_new_boundary_joins_the_list_as_its_pending_edit_holds_it(
@@ -1114,14 +1102,13 @@ def test_backend_visual_commands_own_seeds_and_advance_one_fenced_revision(
     assert split.applied is True and split.assembly is not None
     draft = split.assembly.visual_draft
     assert draft.applied_session is not None
-    # An access rule cannot carry a boundary, so the seed joins the two domains at the routers in
-    # both. There is none yet: the list is held as a pending edit, and the accepted session stays
-    # one that can be saved.
-    at_shared_routers = _command(service, draft, {"operation": "add_boundary"})
-    assert at_shared_routers.draft == draft
-    [held] = at_shared_routers.created_edits
-    assert [sorted(boundary) for boundary in held.model_dump(mode="json")["working"]] == [
-        ["export"]
+    # The seed gives two domains that share no segment a protocol between their routers. The list is
+    # held as a pending edit, and the accepted session stays one that can be saved.
+    seeded = _command(service, draft, {"operation": "add_boundary"})
+    assert seeded.draft == draft
+    [held] = seeded.created_edits
+    assert [boundary["protocol"] for boundary in held.model_dump(mode="json")["working"]] == [
+        "static"
     ]
 
     scheduling_result = apply(
@@ -1172,8 +1159,7 @@ def test_backend_visual_commands_own_seeds_and_advance_one_fenced_revision(
             None,
             [
                 {
-                    "over": "link-1",
-                    "adapter": "static_ip",
+                    "protocol": "static",
                     "export": [
                         {"from": "domain-1", "to": "domain-2", **exchange},
                         {"from": "domain-2", "to": "domain-1", **exchange},
@@ -1447,7 +1433,7 @@ def test_connect_refuses_a_draft_that_does_not_resolve(
     service: BuilderVisualDraftService,
 ) -> None:
     exchange = {"prefixes": {"aggregate_of": "originated"}}
-    # The boundary names no declared link rule, so the draft does not resolve.
+    # No link rule joins the two domains the boundary names, so the draft does not resolve.
     draft = _applied_yaml(
         service,
         {
@@ -1466,8 +1452,7 @@ def test_connect_refuses_a_draft_that_does_not_resolve(
                 ],
                 "boundaries": [
                     {
-                        "over": "link-1",
-                        "adapter": "static_ip",
+                        "protocol": "static",
                         "export": [
                             {"from": "domain-1", "to": "domain-2", **exchange},
                             {"from": "domain-2", "to": "domain-1", **exchange},
@@ -1493,7 +1478,7 @@ def test_connect_refuses_a_draft_that_does_not_resolve(
             ),
             available_node_count=1_000_000,
         )
-    assert "names no declared link rule" in str(refused.value)
+    assert "shares a site network or a link" in str(refused.value)
 
 
 def _with_candidate_limits(
@@ -2405,10 +2390,10 @@ def test_complete_card_values_build_objects_that_validate_on_their_own() -> None
         (
             BuilderVisualRoutingBoundary(
                 boundary_id="boundary-1",
-                over_rule_id="leo_meo",
-                adapter="static_ip",
+                protocol="static",
                 from_domain_id="leo_domain",
                 to_domain_id="meo_domain",
+                to_announces="block_and_learned",
             ),
             BuilderVisualRoutingBoundary(
                 boundary_id="boundary-2",
@@ -2421,8 +2406,7 @@ def test_complete_card_values_build_objects_that_validate_on_their_own() -> None
     assert boundary_issues == ()
     assert boundaries == [
         {
-            "over": "leo_meo",
-            "adapter": "static_ip",
+            "protocol": "static",
             "export": [
                 {
                     "from": "leo_domain",
@@ -2433,6 +2417,7 @@ def test_complete_card_values_build_objects_that_validate_on_their_own() -> None
                     "from": "meo_domain",
                     "to": "leo_domain",
                     "prefixes": {"aggregate_of": "originated"},
+                    "transit": True,
                 },
             ],
         },
@@ -2525,28 +2510,18 @@ def test_missing_card_values_stay_absent_and_each_is_named_in_an_issue() -> None
 
     boundaries, boundary_issues = _routing_boundary_documents(
         (
-            BuilderVisualRoutingBoundary(
-                over_rule_id="leo_meo",
-                from_domain_id="leo_domain",
-                to_domain_id="meo_domain",
-            ),
-            BuilderVisualRoutingBoundary(adapter="static_ip", to_domain_id="meo_domain"),
+            BuilderVisualRoutingBoundary(from_domain_id="leo_domain", to_domain_id="meo_domain"),
+            BuilderVisualRoutingBoundary(protocol="static", to_domain_id="meo_domain"),
         )
     )
     assert boundaries[1] == {
-        "adapter": "static_ip",
+        "protocol": "static",
         "export": [
             {"to": "meo_domain", "prefixes": {"aggregate_of": "originated"}},
             {"from": "meo_domain", "prefixes": {"aggregate_of": "originated"}},
         ],
     }
-    # A link rule and the way to cross it are stated together.
-    assert _issue_pointers(boundary_issues) == {
-        "/0/adapter",
-        "/1/over",
-        "/1/export/0/from",
-        "/1/export/1/to",
-    }
+    assert _issue_pointers(boundary_issues) == {"/1/export/0/from", "/1/export/1/to"}
 
 
 def _object_edit(
@@ -3269,8 +3244,7 @@ def test_removing_a_domain_a_boundary_names_compiles_to_that_boundary_refusal(
         (
             "builder.semantic.session_resolution",
             "semantic",
-            "routing boundary 1 over 'earth_mars_trunk' export 0 'from' names undeclared "
-            "routing domain 'mars_domain'",
+            "routing boundary 1 export 0 'from' names undeclared routing domain 'mars_domain'",
         )
     ]
 
@@ -3354,8 +3328,7 @@ def test_apply_edits_is_revision_fenced_and_needs_an_accepted_valid_session(
 
     # Each boundary is valid on its own, but a routing section needs a domain.
     boundary = {
-        "over": "leo_isl",
-        "adapter": "static_ip",
+        "protocol": "static",
         "export": [
             {"from": "a_domain", "to": "b_domain", "prefixes": {"aggregate_of": "originated"}}
         ],
@@ -3385,8 +3358,7 @@ def test_a_preview_refuses_an_edit_as_the_apply_route_does(
     assert opened.applied_session is not None
     # The boundary is valid on its own, but the routing section it creates needs a domain.
     boundary = {
-        "over": "leo_isl",
-        "adapter": "static_ip",
+        "protocol": "static",
         "export": [
             {"from": "a_domain", "to": "b_domain", "prefixes": {"aggregate_of": "originated"}}
         ],

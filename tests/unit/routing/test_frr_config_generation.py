@@ -795,6 +795,18 @@ def test_a_block_is_announced_from_inside_its_domain_by_the_routers_on_the_groun
         assert ground and announcers == ground
 
 
+def _trunk(resolved, node_id: str) -> str:
+    """The interface of a router's one link into another routing domain."""
+    [interface] = {
+        home
+        for candidate in resolved.link_candidates
+        if node_id in candidate.pair
+        and any(set(place.node_ids) == set(candidate.pair) for place in resolved.boundary_places)
+        for home in [candidate.home_interfaces[candidate.pair.index(node_id)]]
+    }
+    return interface
+
+
 def test_a_static_link_carries_one_block_one_way_and_a_default_the_other() -> None:
     """The Mars trunk. Each end routes toward its peer's loopback, and Mars's end drops what
     nobody on Mars has, so it does not follow the default back to Earth."""
@@ -808,13 +820,13 @@ def test_a_static_link_carries_one_block_one_way_and_a_default_the_other() -> No
     }
 
     earth, mars = _frr_conf(resolved, earth_end), _frr_conf(resolved, mars_end)
-    [earth_seed, *earth_routes] = _static_routes(earth)
-    [mars_seed, *mars_routes] = _static_routes(mars)
-    assert earth_seed.startswith(f"ip route {loopback[mars_end]}/32 isl")
-    assert mars_seed.startswith(f"ip route {loopback[earth_end]}/32 isl")
-    assert earth_routes == [f"ip route {block} {loopback[mars_end]}"]
-    assert sorted(mars_routes) == [
+    assert sorted(_static_routes(earth)) == [
+        f"ip route {block} {loopback[mars_end]}",
+        f"ip route {loopback[mars_end]}/32 {_trunk(resolved, earth_end)}",
+    ]
+    assert sorted(_static_routes(mars)) == [
         f"ip route 0.0.0.0/0 {loopback[earth_end]}",
+        f"ip route {loopback[earth_end]}/32 {_trunk(resolved, mars_end)}",
         f"ip route {block} Null0",
     ]
     assert " redistribute ipv4 static level-2 route-map into-earth_domain" in _router_block(
@@ -1278,14 +1290,14 @@ def test_a_block_crosses_a_static_link_in_ipv6_where_both_ends_have_an_ipv6_loop
     [to_earth, _to_mars] = resolved.boundary_imports()
     border = to_earth.node_id
     vars_for_node = _vars_for(resolved, border)
-    [link] = vars_for_node["static_links"]
+    peer, trunk = _vars_for(resolved, to_earth.peer_id)["ipv6_loopback"], _trunk(resolved, border)
     conf = _frr_conf(resolved, border)
 
-    assert f"ipv6 route {link['peer_loopback_ipv6']}/128 {link['name']}" in conf
+    assert f"ipv6 route {peer}/128 {trunk}" in conf
     blocks = resolved.domain_block("mars_domain", beside="earth_domain")["ipv6"]
     assert "fd00:6e1:3::/64" in blocks
     for block in blocks:
-        assert f"ipv6 route {block} {link['peer_loopback_ipv6']}" in conf
+        assert f"ipv6 route {block} {peer}" in conf
         assert f"ipv6 prefix-list into-earth_domain-ipv6 permit {block}" in conf
     assert " redistribute ipv6 static level-2 route-map into-earth_domain-ipv6" in _router_block(
         conf, "router isis earth_domain"
@@ -1293,7 +1305,7 @@ def test_a_block_crosses_a_static_link_in_ipv6_where_both_ends_have_an_ipv6_loop
     # The unnumbered boundary link borrows the IPv6 loopback, so the peer's
     # seed next hop is on-link.
     assert f" ipv6 address {vars_for_node['ipv6_loopback']}/128" in _stanza_lines(
-        conf, f"interface {link['name']}"
+        conf, f"interface {trunk}"
     )
 
 
@@ -1301,19 +1313,18 @@ def test_no_ipv6_route_goes_to_a_peer_without_an_ipv6_loopback() -> None:
     """The Mars session's sites carry IPv6 and its routers have no IPv6 loopback."""
     resolved = _shipped("earth-mars-hdtn-relay")
     for item in resolved.boundary_imports():
-        vars_for_node = _vars_for(resolved, item.node_id)
-        assert all(entry["peer_loopback_ipv6"] is None for entry in vars_for_node["static_links"])
-        assert not [r for r in vars_for_node["held_routes"] if r["family"] == "ipv6"]
+        held = _vars_for(resolved, item.node_id)["held_routes"]
+        assert held and not [route for route in held if route["family"] == "ipv6"]
 
 
 def test_no_instance_is_configured_on_an_interface_that_carries_only_boundary_links() -> None:
     resolved = _shipped("earth-mars-hdtn-relay")
     for item in resolved.boundary_imports():
-        [link] = _vars_for(resolved, item.node_id)["static_links"]
+        trunk = _trunk(resolved, item.node_id)
         conf = _frr_conf(resolved, item.node_id)
         assert f" ip router isis {item.export.to}" in conf
-        lines = _stanza_lines(conf, f"interface {link['name']}")
-        assert lines, f"{link['name']} has no interface stanza"
+        lines = _stanza_lines(conf, f"interface {trunk}")
+        assert lines, f"{trunk} has no interface stanza"
         assert not [line for line in lines if "router isis" in line or "isis " in line]
 
 
@@ -1324,11 +1335,11 @@ def test_ldp_never_runs_on_a_static_boundary_link() -> None:
     resolved = resolve_session(raw, source_context=SourceContext(origin="test.frr.ldp"))
     border = resolved.boundary_imports()[0].node_id
     vars_for_node = _vars_for(resolved, border)
-    static_links = {entry["name"] for entry in vars_for_node["static_links"]}
+    static_links = {_trunk(resolved, border)}
     igp_links = {
         entry["name"] for domain in vars_for_node["domains"] for entry in domain["interfaces"]
     }
-    assert static_links and igp_links
+    assert igp_links
 
     ldp = {line.strip() for line in _stanza_lines(_frr_conf(resolved, border), "mpls ldp")}
 

@@ -39,7 +39,7 @@ from nodalarc.models.builder_visual_api import (
     BuilderVisualTopologyMode,
 )
 from nodalarc.models.catalog import ForwardingClass, MountRole, NadirBoresight
-from nodalarc.models.segment_session import RoutingBoundaryAdapter, RoutingProtocol
+from nodalarc.models.segment_session import PeeringProtocol, RoutingProtocol
 
 type CatalogImportOutcome = Literal["proposed", "committed", "unchanged", "blocked"]
 type CatalogImportCollisionReason = Literal[
@@ -159,10 +159,10 @@ class BuilderVisualRoutingProtocolMetadata(BuilderVisualRuntimeChoiceMetadata):
     timer_fields: bool
 
 
-class BuilderVisualBoundaryAdapterMetadata(BuilderVisualRuntimeChoiceMetadata):
-    """Presentation and runtime facts for one routing-boundary adapter."""
+class BuilderVisualPeeringProtocolMetadata(BuilderVisualRuntimeChoiceMetadata):
+    """Presentation and runtime facts for one protocol between two routing domains."""
 
-    id: RoutingBoundaryAdapter
+    id: PeeringProtocol
     label: str = Field(min_length=1, max_length=80)
 
 
@@ -199,7 +199,7 @@ class BuilderVisualAuthoringFacts(_CatalogApplicationModel):
     link_media: tuple[BuilderVisualLinkMediumMetadata, ...]
     forwarding_classes: tuple[BuilderVisualForwardingClassMetadata, ...]
     routing_protocols: tuple[BuilderVisualRoutingProtocolMetadata, ...]
-    boundary_adapters: tuple[BuilderVisualBoundaryAdapterMetadata, ...]
+    peering_protocols: tuple[BuilderVisualPeeringProtocolMetadata, ...]
     phasing_modes: tuple[BuilderVisualPhasingModeMetadata, ...]
     topology_modes: tuple[BuilderVisualTopologyModeMetadata, ...]
 
@@ -210,7 +210,7 @@ class BuilderVisualAuthoringFacts(_CatalogApplicationModel):
             ("link media", self.link_media, TerminalMedium),
             ("forwarding classes", self.forwarding_classes, ForwardingClass),
             ("routing protocols", self.routing_protocols, RoutingProtocol),
-            ("boundary adapters", self.boundary_adapters, RoutingBoundaryAdapter),
+            ("peering protocols", self.peering_protocols, PeeringProtocol),
             ("phasing modes", self.phasing_modes, BuilderVisualPhasingMode),
             ("topology modes", self.topology_modes, BuilderVisualTopologyMode),
         )

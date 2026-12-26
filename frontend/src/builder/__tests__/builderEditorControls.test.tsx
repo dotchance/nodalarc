@@ -771,15 +771,15 @@ describe("the closed vocabularies have one owner", () => {
     ).toEqual([]);
   });
 
-  it("no builder source file re-lists the boundary adapters", () => {
-    const tok = "static_ip|bgp|dtn_bundle";
+  it("no builder source file re-lists the protocols between domains", () => {
+    const tok = "static|isis|ospf|bgp|dtn_bundle";
     expect(
       vocabularyOffenders(new RegExp(`value:\\s*"(${tok})"[\\s\\S]{0,80}value:\\s*"(${tok})"`)),
-      "adapter vocabulary re-listed outside generated contracts and backend metadata",
+      "peering vocabulary re-listed outside generated contracts and backend metadata",
     ).toEqual([]);
     expect(
       vocabularyOffenders(new RegExp(`\\[\\s*"(${tok})"\\s*,\\s*"(${tok})"`)),
-      "adapter array re-listed outside generated contracts and backend metadata",
+      "peering array re-listed outside generated contracts and backend metadata",
     ).toEqual([]);
   });
 

@@ -1656,7 +1656,6 @@ export function BuilderView({
             <BoundaryListWindow
               authoring={authoring!}
               listed={listed.boundaries}
-              linkRules={listed.linkRules}
               routingDomains={listed.routingDomains}
               appliedRevision={appliedRevision}
               onEdit={(change) => editPendingObject(address, change)}

@@ -602,7 +602,7 @@ def _interfaces_of_mount(resolved, node_id: str, mount: str) -> set[str]:
 
 
 def test_a_link_a_static_boundary_crosses_gives_no_interface_a_routing_instance() -> None:
-    """The Mars session joins its two IS-IS domains by a static_ip boundary over the trunk. The
+    """The Mars session joins its two IS-IS domains by static routes over the trunk. The
     trunk interface at each end carries that link alone, so it runs no instance, and no
     instance has a link between the two ends."""
     resolved = resolve_session(_load("earth-mars-hdtn-relay.yaml"), catalog=shipped_read_view())
@@ -748,7 +748,7 @@ def test_no_router_drops_a_network_that_another_router_is_on(path: Path) -> None
         dropped = {
             route.prefix
             for route in exchange.held
-            if route.peer_id is None and route.through is None
+            if route.interface is None and route.through is None
         }
         assert not dropped & real, node_id
 

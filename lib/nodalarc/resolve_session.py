@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,6 +31,7 @@ from nodalarc.address_blocks import (
     loopback_range,
     segment_subnets,
 )
+from nodalarc.bgp_peering import networks_spoken_for, session_ends
 from nodalarc.catalog_closure import CatalogReadDocument, CatalogReadView, load_catalog_object
 from nodalarc.catalog_refs import CatalogRef
 from nodalarc.configuration_yaml import load_configuration_yaml
@@ -96,6 +97,7 @@ from nodalarc.runtime_support import (
     UnsupportedFeatureError,
     adapter_renders_routing,
     bfd_spans_mixed_family_peers,
+    check_bgp_beside_areas,
     check_link_rates,
     check_peering_routers,
     check_router_domains,
@@ -309,7 +311,11 @@ def resolve_session_with_assets(
     _refuse_caps_beyond_terminals(resolved)
     _refuse_divergent_bfd_on_shared_interfaces(resolved)
     _refuse_ospf_instances_without_a_contiguous_backbone(resolved)
+    _refuse_instances_that_would_become_one(resolved)
     _refuse_written_networks_nobody_can_hold(resolved)
+    _refuse_bgp_routers_of_two_networks(resolved)
+    _refuse_bgp_over_links_a_boundary_leaves_out(resolved)
+    _refuse_divergent_bgp_timers_on_one_session(resolved)
     workload_profiles = {
         reference: Profile.model_validate(_load_expected(reference, resolution_catalog, "profile"))
         for reference in sorted({node.profile for node in resolved_nodes})
@@ -449,12 +455,15 @@ def _check_runtime_support(
             continue
         if feature := support.check_peering_protocol(boundary.protocol):
             unsupported.append(feature)
-        elif boundary.capabilities is not None:
-            unsupported += [
-                support.unsupported_peering_capability(boundary.protocol, capability)
-                for capability in ROUTING_CAPABILITIES
-                if getattr(boundary.capabilities, capability) is not None
-            ]
+            continue
+        unsupported += [
+            support.unsupported_peering_capability(boundary.protocol, capability)
+            for capability in ROUTING_CAPABILITIES
+            if boundary.capabilities is not None
+            and getattr(boundary.capabilities, capability) is not None
+        ]
+        if boundary.timers is not None and boundary.timers.bfd.enabled:
+            unsupported.append(support.unsupported_peering_bfd(boundary.protocol))
     if unsupported:
         raise UnsupportedFeatureError(unsupported)
 
@@ -3084,6 +3093,59 @@ def _refuse_divergent_bfd_on_shared_interfaces(resolved: ResolvedSession) -> Non
         )
 
 
+def _refuse_instances_that_would_become_one(resolved: ResolvedSession) -> None:
+    """Refuse two IS-IS instances, or two OSPF instances, whose routers would find each other.
+
+    An interface that can carry a link inside its instance runs the instance's protocol, also while
+    it carries a link to a router of another instance. When that router's interface does the same,
+    the two become neighbors and the two instances one. So they do on an Ethernet segment with two
+    routers of each. OSPF routers ignore each other when their timers or areas differ; IS-IS routers
+    do not.
+    """
+    domains = {
+        domain.domain_id: domain
+        for domain in resolved.routing_domains
+        if domain.protocol in LINK_STATE_PROTOCOLS
+    }
+    runs: dict[tuple[str, str], set[str]] = {}
+    for node_id, names_by_domain in resolved.domain_interfaces_by_node().items():
+        for domain_id, names in names_by_domain.items():
+            for name in names if domain_id in domains else ():
+                runs.setdefault((node_id, name), set()).add(domain_id)
+
+    nodes = {node.node_id: node for node in resolved.nodes}
+
+    def heard_by(domain_id: str) -> tuple[object, ...]:
+        """What a router compares before it takes another as a neighbor."""
+        domain = domains[domain_id]
+        if domain.protocol != "ospf":
+            return (domain.protocol,)
+        timers = domain.timers
+        area = domain.area_id_for(nodes[domain.node_ids[0]])
+        return (domain.protocol, timers.hello_interval_s, timers.hold_interval_s, area)
+
+    def refuse(one: str, other: str, where: str) -> None:
+        if one != other and heard_by(one) == heard_by(other):
+            raise SessionResolutionError(
+                f"routing domains {one!r} and {other!r} both run {domains[one].protocol} {where}, "
+                "where their routers would become neighbors and the two domains one; give the link "
+                "rule or the site network that joins them interfaces that carry nothing else"
+            )
+
+    for pair, ends in resolved.candidate_interfaces().items():
+        first, second = (
+            sorted({d for name in names for d in runs.get((node_id, name), ())})
+            for node_id, names in zip(pair, ends, strict=True)
+        )
+        for one, other in product(first, second):
+            refuse(one, other, f"on a terminal that can link {pair[0]!r} to {pair[1]!r}")
+    for segment in resolved.ethernet_segments:
+        here = {member.node_id for member in segment.members}
+        active = sorted(d for d in domains if len(here.intersection(domains[d].node_ids)) > 1)
+        for one, other in combinations(active, 2):
+            refuse(one, other, f"on Ethernet segment {segment.scope_id}/{segment.segment_id}")
+
+
 def _refuse_routing_beyond_adapter_limits(
     resolved: ResolvedSession, workload_profiles: Mapping[str, Profile]
 ) -> None:
@@ -4228,6 +4290,7 @@ def _resolve_boundary_places(
         return ()
     adapters = _routing_adapters(runtime_nodes)
     domains = {domain.domain_id: domain for domain in resolved.routing_domains}
+    nodes = {node.node_id: node for node in resolved.nodes}
     places: list[BoundaryPlace] = []
     unsupported: list[UnsupportedFeature] = []
     for index, boundary in enumerate(cfg.routing.boundaries or ()):
@@ -4269,6 +4332,17 @@ def _resolve_boundary_places(
             protocol=boundary.protocol,
             routers={node_id: adapters[node_id] for place in own for node_id in place.node_ids},
         )
+        if boundary.protocol == "bgp":
+            for side, domain_id in enumerate(pair):
+                domain = domains[domain_id]
+                if domain.protocol in LINK_STATE_PROTOCOLS:
+                    unsupported += check_bgp_beside_areas(
+                        boundary=name,
+                        domain_id=domain_id,
+                        protocol=domain.protocol,
+                        areas=len({domain.area_id_for(nodes[n]) for n in domain.node_ids}),
+                        adapters=(adapters[place.node_ids[side]] for place in own),
+                    )
         places += own
     if unsupported:
         raise UnsupportedFeatureError(unsupported)
@@ -4332,6 +4406,61 @@ def _refuse_written_networks_nobody_can_hold(resolved: ResolvedSession) -> None:
                     f"{_boundary_name(index, declared[index])} exports "
                     f"{', '.join(written)} to {item.node_id!r}{toward}, which carries no {family}"
                 )
+
+
+def _refuse_bgp_routers_of_two_networks(resolved: ResolvedSession) -> None:
+    """A router that belongs to two domains cannot speak BGP for both: it has one autonomous
+    system number, and its neighbors know its network by it."""
+    for node_id, domain_ids in networks_spoken_for(resolved).items():
+        if len(domain_ids) > 1:
+            raise SessionResolutionError(
+                f"router {node_id!r} would speak BGP for the routing domains "
+                f"{sorted(domain_ids)}, and a router speaks it for one; say with `at` which "
+                "routers each boundary meets at, or leave the router in one domain",
+                subject_kind="node",
+                subject_id=node_id,
+            )
+
+
+def _refuse_bgp_over_links_a_boundary_leaves_out(resolved: ResolvedSession) -> None:
+    """A BGP session over a link is with whichever router is at the far end. Where two routers have
+    such sessions for places of their own, a link between them is one too, so `at` cannot leave
+    that link out."""
+    network_of = {
+        node_id: next(iter(domain_ids))
+        for node_id, domain_ids in networks_spoken_for(resolved).items()
+    }
+    ends = {(end.node_id, end.interface) for end in session_ends(resolved) if end.interface}
+    chosen = {frozenset(place.node_ids) for place in resolved.boundary_places}
+    for pair, names in resolved.candidate_interfaces().items():
+        networks = {network_of.get(node_id) for node_id in pair}
+        if None in networks or len(networks) < 2 or frozenset(pair) in chosen:
+            continue
+        if all(
+            ends & {(node_id, name) for name in own}
+            for node_id, own in zip(pair, names, strict=True)
+        ):
+            raise SessionResolutionError(
+                f"`at` leaves out a link between {pair[0]!r} and {pair[1]!r}, but both speak BGP "
+                "to other routers on the terminals that would carry it, and a session over a link "
+                "takes whichever router is at the far end; choose both routers, or give the links "
+                "that `at` keeps terminals of their own",
+                subject_kind="node",
+                subject_id=pair[0],
+            )
+
+
+def _refuse_divergent_bgp_timers_on_one_session(resolved: ResolvedSession) -> None:
+    """Boundaries whose networks a router can meet at one interface share its one BGP session
+    there, so they state the same timers."""
+    for end, positions in session_ends(resolved).items():
+        stated = {resolved.boundary(at).timers or RoutingTimers() for at in positions}
+        if len(stated) > 1:
+            where = f"interface {end.interface!r}" if end.interface else f"router {end.peer_id!r}"
+            raise SessionResolutionError(
+                f"routing boundaries {sorted(positions)} share the BGP session of "
+                f"{end.node_id!r} at {where} and state different timers"
+            )
 
 
 def _check_shared_routers(name: str, pair: list[ResolvedRoutingDomain], at: list[str]) -> None:

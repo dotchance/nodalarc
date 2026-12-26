@@ -536,6 +536,7 @@
                 "49.0001"
               ],
               "as_boundary": true,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -724,6 +725,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -880,6 +882,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -1036,6 +1039,7 @@
                 "49.0001"
               ],
               "as_boundary": true,
+              "as_number": null,
               "domain_id": "earth_domain",
               "interfaces": [
                 {
@@ -1182,6 +1186,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -1319,6 +1324,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -1456,6 +1462,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "mars_domain",
               "interfaces": [
                 {
@@ -1593,6 +1600,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "earth_domain",
               "interfaces": [
                 {
@@ -1726,6 +1734,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "earth_domain",
               "interfaces": [
                 {

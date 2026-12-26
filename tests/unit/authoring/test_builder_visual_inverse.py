@@ -294,6 +294,11 @@ _OFFERED_CARDS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...
         ("luna_domain",),
         (0,),
     ),
+    "earth-leo-meo-geo-peering": (
+        ("leo_access", "meo_access", "leo_isl", "geo_isl"),
+        (),
+        (0, 1),
+    ),
     "earth-leo-polar-seam-tracking": (("leo_access",), (), ()),
     "earth-leo-polar-seam": (("leo_access",), (), ()),
     "earth-leo-polar": (("leo_access",), (), ()),

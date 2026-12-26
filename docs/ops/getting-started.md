@@ -158,6 +158,7 @@ Sessions NodalArc ships:
 | `earth-geo-inmarsat` | 8 | GEO commercial-relay-style constellation |
 | `earth-geo-tdrs` | 10 | GEO relay, TDRS-style |
 | `earth-leo-heo-geo-luna-reachability` | 132 | LEO, HEO, GEO, a lunar relay constellation and lunar ground sites |
+| `earth-leo-meo-geo-peering` | 87 | LEO, MEO and GEO networks that exchange routes by BGP on the ground and in orbit |
 | `earth-luna-quic` | 81 | A QUIC client on Earth reaches a QUIC server on the lunar surface |
 | `earth-luna-dtn` | 86 | The same sky with a uD3TN DTN relay vehicle carrying bundles to the Moon |
 | `earth-luna-dtn-custody` | 86 | The DTN relay with bundle custody: bundles held while a peer is occluded |

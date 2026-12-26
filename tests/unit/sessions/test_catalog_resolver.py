@@ -114,6 +114,7 @@ SHIPPED_SESSION_SHAPES = {
     # are visible_candidates, so each holds every pair its endpoints select: 108, 192, 24
     # and 16 pairs.
     "earth-leo-heo-geo-luna-reachability.yaml": (137, 1091),
+    "earth-leo-meo-geo-peering.yaml": (87, 608),
     # 80/153: a full Iridium-class 66-satellite shell (continuous
     # mid-latitude coverage), GEO ring, lunar ELFO relays, one Earth QUIC
     # lab and one lunar QUIC lab, each pairing a routed gateway with a

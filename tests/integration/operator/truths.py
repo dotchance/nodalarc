@@ -30,11 +30,11 @@ from .harness.network import (
     link_interface,
     link_key,
     loopback_of,
-    next_interfaces,
     peer_of,
     ping_reply_times_ms,
     position_km,
     read_clock,
+    routed_path,
     router_neighbors,
     routing_on,
     sim_seconds,
@@ -56,6 +56,7 @@ from .harness.workloads import (
     send_a_bundle,
     send_a_file,
 )
+from .peering import networks_that_peer_by_bgp_hear_what_is_there
 
 # The light-time acceptance: each direction within 1 microsecond.
 LIGHT_TIME_ALLOWANCE_MS = 1e-3
@@ -721,41 +722,14 @@ def no_fault_is_reported(operator: Operator) -> list[str]:
     return faults
 
 
-def _routed_path(
-    operator: Operator, shown: ShownNetwork, source: str, destination: str
-) -> list[str]:
-    """The routers a packet passes from one router toward another's loopback, by each one's own
-    forwarding table. It ends early where a router has no route or the packet would come back."""
-    target = loopback_of(shown.nodes[destination])
-    by_address = shown.node_by_address()
-    peers = {
-        (node_id, link_interface(link, node_id)): peer_of(link, node_id)
-        for link in shown.latest["links"]
-        if link["state"] == "active"
-        for node_id in link_key(link)
-    }
-    path = [source]
-    while path[-1] != destination:
-        with operator.terminal(path[-1]) as terminal:
-            hops = next_interfaces(terminal.run(f"show ip route {target} json"))
-        following = [
-            peers.get((path[-1], interface)) or by_address.get(address or "")
-            for interface, address in hops
-        ]
-        if not following or following[0] is None or following[0] in path:
-            break
-        path.append(following[0])
-    return path
-
-
 def _stations_that_reach_each_other(
     operator: Operator, shown: ShownNetwork, stations: list[str], homes: list[str]
 ) -> tuple[list[str], list[str]] | None:
     """The path there and the path back of the first pair of stations that has both."""
     for station in stations:
         for home in homes:
-            there = _routed_path(operator, shown, station, home)
-            back = _routed_path(operator, shown, home, station)
+            there = routed_path(operator, shown, station, home)
+            back = routed_path(operator, shown, home, station)
             if there[-1] == home and back[-1] == station:
                 return there, back
     return None
@@ -809,6 +783,7 @@ def assert_session_is_truthful(operator: Operator) -> None:
         *far_sites_answer_no_sooner_than_light(operator, shown),
         *lan_addresses_shown_answer(operator, shown),
         *every_node_shown_answers_its_own_terminal(operator, shown),
+        *networks_that_peer_by_bgp_hear_what_is_there(operator),
     ]
     quic_clients, dtn_endpoints = find_workloads(operator, shown)
     disagreements += quic_clients_download_from_their_servers(operator, quic_clients)

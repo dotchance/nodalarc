@@ -48,6 +48,7 @@ const ISIS: NodeRoutingInstance = {
   interfaces: [{ name: "term0", area_id: null }],
   area_border: false,
   as_boundary: false,
+  as_number: null,
 };
 
 const OSPF_ABR: NodeRoutingInstance = {
@@ -60,6 +61,7 @@ const OSPF_ABR: NodeRoutingInstance = {
   ],
   area_border: true,
   as_boundary: true,
+  as_number: null,
 };
 
 describe("GroundStationDetail", () => {

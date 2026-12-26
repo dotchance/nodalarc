@@ -1538,6 +1538,7 @@ export interface NodeRoutingInstance {
   readonly interfaces: ReadonlyArray<NodeInstanceInterface>;
   readonly area_border: boolean;
   readonly as_boundary: boolean;
+  readonly as_number: number | null;
 }
 
 /**  */

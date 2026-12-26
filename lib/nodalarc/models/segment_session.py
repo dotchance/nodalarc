@@ -417,9 +417,22 @@ def _validate_protocol_area_id(protocol: str, area_id: str) -> None:
         )
 
 
+# Seconds. BGP refuses a hold time under three and carries it in 16 bits (RFC 4271).
+_BGP_HOLD_TIMES_S = (3, 65535)
+
+
 def _validate_timers(owner: str, protocol: str, timers: RoutingTimers | None) -> None:
     """Timers a protocol does not have are refused, in a domain and between two domains alike."""
     if timers is None:
+        return
+    if protocol == "bgp":
+        if "spf" in timers.model_fields_set:
+            raise ValueError(f"{owner} declares SPF timers on protocol 'bgp', which has none")
+        if not _BGP_HOLD_TIMES_S[0] <= timers.hold_interval_s <= _BGP_HOLD_TIMES_S[1]:
+            raise ValueError(
+                f"{owner} declares a hold interval of {timers.hold_interval_s} s on protocol "
+                f"'bgp', which takes {_BGP_HOLD_TIMES_S[0]} to {_BGP_HOLD_TIMES_S[1]} s"
+            )
         return
     if protocol not in LINK_STATE_PROTOCOLS:
         raise ValueError(
@@ -485,8 +498,9 @@ class RoutingBoundary(BaseModel):
         default=None,
         description=(
             "How the two domains exchange routes where their routers share a site network or a "
-            "link: `static` uses static routes. `isis`, `ospf`, `bgp` and `dtn_bundle` are not "
-            "supported yet. Without it, the domains meet at the routers that belong to both."
+            "link: `static` uses static routes and `bgp` external BGP. `isis`, `ospf` and "
+            "`dtn_bundle` are not supported yet. Without it, the domains meet at the routers that "
+            "belong to both."
         ),
     )
     capabilities: RoutingCapabilities | None = Field(
@@ -495,7 +509,7 @@ class RoutingBoundary(BaseModel):
     )
     timers: RoutingTimers | None = Field(
         default=None,
-        description="Protocol timers. Only for IS-IS and OSPF.",
+        description="Protocol timers. Only for IS-IS, OSPF and BGP.",
     )
     at: NodeSelector | None = Field(
         default=None,

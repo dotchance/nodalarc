@@ -80,6 +80,8 @@ FRR_SUPPORT = AdapterSupport(
             domains_per_router=1,
             link_rate_floor_mbps=_link_rate_floor("isis"),
             sid_index_capacity=_SID_INDEX_CAPACITY,
+            # See ``isis_level`` in template_vars.py.
+            bgp_beside_areas=False,
         ),
         "ospf": RoutingProtocolSupport(
             capabilities=_IGP_CAPABILITIES,
@@ -94,5 +96,5 @@ FRR_SUPPORT = AdapterSupport(
             address_families=_BOTH_FAMILIES, domains_per_router=None, link_rate_floor_mbps=None
         ),
     },
-    peering=frozenset({"static"}),
+    peering=frozenset({"static", "bgp"}),
 )

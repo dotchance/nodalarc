@@ -27,6 +27,7 @@ function instance(
     interfaces: [],
     area_border: false,
     as_boundary: false,
+    as_number: null,
     ...extra,
   };
 }
@@ -119,10 +120,15 @@ describe("routing text", () => {
     const abr = instance("core", "ospf", ["0.0.0.0", "0.0.0.1"], {
       area_border: true,
       as_boundary: true,
+      as_number: null,
     });
 
     expect(instanceSummary(EARTH)).toBe("IS-IS earth_domain · area 49.0001");
     expect(instanceSummary(abr)).toBe("OSPF core · areas 0.0.0.0, 0.0.0.1 · ABR · ASBR");
+    // A router that speaks BGP for its network says by which number other networks know it.
+    expect(instanceSummary({ ...abr, area_border: false, as_number: 64514 })).toBe(
+      "OSPF core · areas 0.0.0.0, 0.0.0.1 · ASBR · BGP AS 64514",
+    );
     expect(instanceSummary(instance("lab", "static", []))).toBe("Static lab · participant");
     expect(routingSummary(node("host", []))).toBe("no routing instance");
   });

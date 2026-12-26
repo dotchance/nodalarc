@@ -31,7 +31,7 @@ export const AUTHORING_FACTS: BuilderVisualAuthoringFacts = {
   ],
   peering_protocols: [
     { id: "static", label: "static routes", runtime_supported: true, support_note: null },
-    { id: "bgp", label: "BGP", runtime_supported: false, support_note: "planned" },
+    { id: "bgp", label: "BGP", runtime_supported: true, support_note: null },
     { id: "ospf", label: "OSPF", runtime_supported: false, support_note: "planned" },
     { id: "isis", label: "IS-IS", runtime_supported: false, support_note: "planned" },
     { id: "dtn_bundle", label: "DTN bundles", runtime_supported: false, support_note: "planned" },

@@ -30,6 +30,7 @@ from adapters.frr.support import FRR_MAXIMUM_IGP_METRIC, FRR_REFERENCE_BANDWIDTH
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from nodalarc.bgp_peering import BgpSpeaker
     from nodalarc.model_validation import AddressFamily
     from nodalarc.models.resolved_session import (
         InstanceAreas,
@@ -47,6 +48,11 @@ _SEGMENT_METRIC = 10
 # FRR's name for the routes of a protocol where it differs from the domain's: OSPFv3 carries an
 # OSPF domain's IPv6 routes.
 _REDISTRIBUTED_AS = {("ospf", "ipv6"): "ospf6"}
+# How long bgpd waits for a neighbor to answer before it starts over. It gives up the attempt it is
+# making when this runs out, so the wait has to outlast a round trip to the farthest neighbor. Two
+# border routers of one network can be half a constellation apart: 2.7 s was measured around a ring
+# of 24 satellites at 20,000 km, and with a wait of 1 s they never connected.
+_BGP_CONNECT_RETRY_S = 10
 # Metric of an originated default route.
 _DEFAULT_ROUTE_METRIC = 100
 # Share of a terminal's transmit rate advertised as reservable, and as
@@ -83,6 +89,7 @@ def build_template_vars_from_resolved(
     }
     exchange = context.router_exchanges.get(node.node_id, RouterExchange())
     protocol_of = {domain.domain_id: domain.protocol for domain in domains}
+    speaker = context.bgp_speakers.get(node.node_id)
     result: dict[str, Any] = {
         "hostname": node.node_id,
         "log_file": LOG_FILE,
@@ -128,6 +135,7 @@ def build_template_vars_from_resolved(
             for (into, family), prefixes in exchange.announces.items()
             if protocol_of[into] in FRR_MAXIMUM_IGP_METRIC
         ],
+        "bgp": _bgp_facts(speaker) if speaker is not None else None,
         "default_route_families": _default_route_families(node),
         "bfd_profiles": [
             {
@@ -159,11 +167,26 @@ def build_template_vars_from_resolved(
                 segments=segments,
                 exchange=exchange,
                 sid_by_domain=sid_by_domain,
+                isis_level=isis_level(context, domain.domain_id),
             )
             for domain in domains
         ],
     }
     return result
+
+
+def isis_level(context: SessionContext, domain_id: str) -> str:
+    """The IS-IS levels the routers of a domain run: both, or Level 2 alone when some of them pass
+    the domain's networks on to BGP.
+
+    When a network that isisd knows in both levels goes away in both, isisd does not tell zebra
+    (FRRouting pull request 25069). The kernel drops the route with its link, but zebra still hands
+    it to BGP, and a border router that has lost its domain would keep announcing it. In one level
+    there is no second copy. A domain split into areas needs both, so FRR_SUPPORT refuses BGP
+    beside areas.
+    """
+    by_bgp = any(speaker.domain_id == domain_id for speaker in context.bgp_speakers.values())
+    return "level-2-only" if by_bgp else "level-1-2"
 
 
 def _domain_facts(
@@ -177,6 +200,7 @@ def _domain_facts(
     segments: dict[str, dict[str, Any]],
     exchange: RouterExchange,
     sid_by_domain: Mapping[str, Mapping[str, int]],
+    isis_level: str,
 ) -> dict[str, Any]:
     """One instance's part of the router: its instance and its interfaces.
 
@@ -214,6 +238,7 @@ def _domain_facts(
         "domain_id": domain.domain_id,
         "protocol": domain.protocol,
         "area_addresses": isis_areas.area_addresses if isis_areas is not None else (),
+        "isis_level": isis_level,
         "loopback_area": ospf_areas.loopback_area if ospf_areas is not None else None,
         "bfd_profile": domain.domain_id if bfd_enabled else None,
         "sr_enabled": sr_enabled,
@@ -403,7 +428,100 @@ def _isis_system_id(resolved: ResolvedSession, node: ResolvedNode) -> str:
 
 def _filter_name(domain_id: str, family: AddressFamily) -> str:
     """The prefix list and route map that say what this router brings into an instance."""
-    return f"into-{domain_id}" if family == "ipv4" else f"into-{domain_id}-{family}"
+    return _in_family(f"into-{domain_id}", family)
+
+
+def _in_family(name: str, family: AddressFamily) -> str:
+    """The name of a filter in one address family: FRR's IPv4 and IPv6 filters are separate."""
+    return name if family == "ipv4" else f"{name}-{family}"
+
+
+def _bgp_facts(speaker: BgpSpeaker) -> dict[str, Any]:
+    """A border router's BGP sessions, and per address family what it announces and accepts."""
+    sessions = [
+        {
+            "name": neighbor.interface or neighbor.address,
+            "interface": neighbor.interface is not None,
+            "as_number": neighbor.as_number,
+            "inside": neighbor.as_number == speaker.as_number,
+            "keepalive_s": neighbor.timers.hello_interval_s,
+            "hold_s": neighbor.timers.hold_interval_s,
+        }
+        for neighbor in speaker.neighbors
+    ]
+    families = []
+    for family in ADDRESS_FAMILIES:
+        if not any(family in neighbor.families for neighbor in speaker.neighbors):
+            continue
+        families.append(
+            {
+                "family": family,
+                "next_hop_filter": _in_family("bgp-next-hop", family),
+                # In a domain without IS-IS or OSPF no route leads to another router of it. The
+                # static routes it has are discards.
+                "next_hop_sources": (
+                    *(
+                        (_REDISTRIBUTED_AS.get((speaker.protocol, family), speaker.protocol),)
+                        if speaker.protocol in FRR_MAXIMUM_IGP_METRIC
+                        else ()
+                    ),
+                    "connected",
+                ),
+                "evidence": speaker.evidence[family],
+                "evidence_filter": _in_family("has-own-network", family),
+                "aggregates": speaker.aggregates[family],
+                "originates": [
+                    {
+                        "source": _REDISTRIBUTED_AS.get((source, family), source),
+                        "filter": _in_family(f"announce-{source}", family),
+                        "prefixes": prefixes,
+                    }
+                    for source, prefixes in _brought_into_bgp(speaker, family).items()
+                ],
+                "accept_filter": _in_family("accept", family),
+                "senders": [
+                    {
+                        "domain_id": domain_id,
+                        "filter": _in_family(f"from-{domain_id}", family),
+                        "prefixes": heard[family],
+                    }
+                    for domain_id, heard in speaker.accepts.items()
+                    if heard.get(family)
+                ],
+                "sessions": [
+                    {
+                        **session,
+                        "filter": _in_family(f"to-{session['name']}", family),
+                        "prefixes": neighbor.announces.get(family, ()),
+                        "default": family in neighbor.defaults,
+                    }
+                    for session, neighbor in zip(sessions, speaker.neighbors, strict=True)
+                    if family in neighbor.families
+                ],
+            }
+        )
+    return {
+        "as_number": speaker.as_number,
+        "connect_retry_s": _BGP_CONNECT_RETRY_S,
+        "sessions": sessions,
+        "senders": [
+            {"domain_id": domain_id, "as_number": speaker.as_numbers[domain_id]}
+            for domain_id in speaker.accepts
+        ],
+        "families": families,
+    }
+
+
+def _brought_into_bgp(speaker: BgpSpeaker, family: AddressFamily) -> dict[str, list[str]]:
+    """The prefix-list entries of what a border router brings into BGP, by where it holds it from.
+    bgpd puts an aggregate together from the networks inside it that it knows itself."""
+    longest = 32 if family == "ipv4" else 128
+    entries: dict[str, list[str]] = {
+        speaker.protocol: [f"{prefix} le {longest}" for prefix in speaker.aggregates[family]]
+    }
+    for source, networks in speaker.originates.items():
+        entries.setdefault(source, []).extend(networks[family])
+    return {source: prefixes for source, prefixes in entries.items() if prefixes}
 
 
 def _segment_facts(node: ResolvedNode) -> dict[str, dict[str, Any]]:

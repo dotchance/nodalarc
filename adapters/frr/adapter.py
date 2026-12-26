@@ -107,7 +107,9 @@ class FrrAdapter:
                 f"node {node_id!r} participates in no routing domain; the FRR adapter renders "
                 "routing participation"
             )
-        stack = resolve_router_stack(domains, resolved_node.address_families)
+        stack = resolve_router_stack(
+            domains, resolved_node.address_families, bgp=node_id in session_context.bgp_speakers
+        )
         sid_by_domain = resolved.sid_index_by_domain()
         validate_sid_indices(domains, sid_by_domain)
         template_vars = build_template_vars_from_resolved(

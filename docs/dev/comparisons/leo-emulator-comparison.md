@@ -71,9 +71,8 @@ replay, script-driven Docker, or workload-focused microVM orchestration.
 NodalArc's differentiators are:
 
 - Kubernetes-native deployment with pod-per-node network namespaces.
-- Real routing implementations for current IGP modes: OSPF and IS-IS through
-  FRR. BGP is not implemented today; the frontend marks it as "Coming Soon" and
-  the FRR adapter declares only `isis`, `ospf` and `static`.
+- Real routing implementations through FRR: OSPF and IS-IS inside a routing
+  domain, static routes and BGP between domains.
 - OME, Scheduler, and Node Agent separation. Orbital mechanics, topology
   reconciliation, and kernel mutation are separate services.
 - Proof-oriented dispatch. The Scheduler advances active state only after exact
@@ -92,7 +91,7 @@ NodalArc's current limitations are also real:
 - The Scheduler and other control-plane services are deployed as single
   replicas today. The code explicitly notes that scheduler horizontal scaling
   needs a NATS queue group or leader election.
-- BGP is not supported today.
+- BGP is not supported as the protocol inside a routing domain today.
 - It is not yet provider-neutral for Juniper cRPD, Arista cEOS, Cisco router
   containers, or mixed NOS experiments. FRR-specific assumptions still exist in
   config generation, templates, measurement adapters, terminal UX, and routing
@@ -122,8 +121,8 @@ bridge attachment, and proof checks.
 Routing is real for the supported distributed modes. In OSPF or IS-IS mode,
 FRR inside the pod reacts to real Linux interface state.
 
-Current routing protocol support is OSPF and IS-IS. BGP is visible in the UI as
-disabled future work, but is not accepted by the current resolver.
+Current routing protocol support is OSPF and IS-IS inside a routing domain, and
+static routes or BGP between two domains.
 
 ### bLEO
 
@@ -216,7 +215,7 @@ but they cannot be checked here at implementation level.
 | Control-plane horizontal scaling | Not today | Not applicable | Limited by orchestrator/client model | No | Host daemons coordinate through etcd | No | Paper-only |
 | Real Linux network stack | Yes | Yes | Yes, guest kernels | Yes | Yes | Yes, Mininet namespaces | Paper-only |
 | Emulator-owned routing daemon | FRR OSPF/IS-IS | Optional FRR OSPF | No | BIRD OSPF | FRR OSPF | No | Paper describes route replay |
-| BGP support | No today | No verified BGP path | User-provided only, not emulator-managed | No verified BGP path | No verified BGP path | No | Paper-only |
+| BGP support | Between routing domains, through FRR | No verified BGP path | User-provided only, not emulator-managed | No verified BGP path | No verified BGP path | No | Paper-only |
 | Offline route replay | No for IGP modes | No for OSPF mode | Yes, emulator path model | Partly precomputed topology | Topology polling and reconfiguration | Yes | Yes, paper-derived |
 | Dynamic ISL/GSL changes | Yes | Yes | Yes | Yes | Yes | Yes | Paper-derived |
 | Make-before-break handoff model | Yes | No verified MBB proof | No first-class MBB | No verified MBB | No verified MBB | Handover modeled for SaTCP | Paper-only |
@@ -370,7 +369,7 @@ NodalArc is weaker when the experiment needs:
 - MicroVM guest-kernel isolation.
 - A small scriptable research artifact rather than a full operator system.
 - Horizontally scaled control-plane services today.
-- BGP or commercial NOS containers today.
+- BGP inside a routing domain, or commercial NOS containers, today.
 
 ## Refactor Implications
 

@@ -18,7 +18,7 @@ router isis {{ domain.domain_id }}
 {% for area in domain.area_addresses %}
  net {{ area }}.{{ system_id }}.00
 {% endfor %}
- is-type level-1-2
+ is-type {{ domain.isis_level }}
  metric-style wide
 {% if "ipv6" in address_families %}
  topology ipv6-unicast

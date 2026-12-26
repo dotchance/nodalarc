@@ -313,6 +313,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -436,6 +437,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -559,6 +561,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -682,6 +685,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -805,6 +809,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -928,6 +933,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1051,6 +1057,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1174,6 +1181,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1297,6 +1305,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1420,6 +1429,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1543,6 +1553,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1666,6 +1677,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1789,6 +1801,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -1912,6 +1925,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2035,6 +2049,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2158,6 +2173,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2281,6 +2297,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2404,6 +2421,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2527,6 +2545,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2650,6 +2669,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2773,6 +2793,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -2896,6 +2917,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3019,6 +3041,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3142,6 +3165,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3270,6 +3294,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3360,6 +3385,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3458,6 +3484,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3556,6 +3583,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3646,6 +3674,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3744,6 +3773,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {
@@ -3862,6 +3892,7 @@
                 "49.0001"
               ],
               "as_boundary": false,
+              "as_number": null,
               "domain_id": "default_domain",
               "interfaces": [
                 {

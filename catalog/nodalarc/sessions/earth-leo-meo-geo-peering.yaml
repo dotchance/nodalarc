@@ -1,0 +1,361 @@
+# Copyright 2024-2026 .chance (dotchance)
+# SPDX-License-Identifier: AGPL-3.0-only OR CC0-1.0
+# Additional terms under AGPL-3.0 Section 7 are in the NOTICE file.
+session:
+  name: earth-leo-meo-geo-peering
+  display_name: Earth LEO, MEO and GEO networks that peer
+  description: Three satellite networks, each with its own routing protocol and addresses,
+    exchange routes by BGP at ground sites they share and between chosen satellites.
+segments:
+- id: leo
+  source: nodalarc:constellations/earth/leo/earth-leo-ring-36.yaml
+- id: meo
+  source: nodalarc:constellations/earth/meo/earth-meo-gps-24.yaml
+- id: geo
+  source: nodalarc:constellations/earth/geo/earth-geo-ring-8.yaml
+- id: leo_ground
+  placement:
+    from_site_set: nodalarc:site-sets/earth/leo/earth-leo-starlink-gateway-sites.yaml
+  apply:
+    scheduling:
+      selection_policy:
+        highest_elevation: {}
+      handover_policy:
+        hysteresis:
+          discount_factor: 1.1
+          mask_fade_range_deg: 3.0
+      handover_mode: mbb
+      mbb_overlap_ticks: 30
+      mbb_reserve: 1
+      handover_concurrency: one_at_a_time
+      ranking_order:
+      - service_priority
+      - per_gs_rank
+      - satellite_ground_terminal_capacity
+      - lex_pair
+      mbb_preemption: 'off'
+      successor_abort_policy: hard_release
+      cross_tenant_displacement: 'off'
+      bbm_acquire_timeout_ticks: 1
+- id: meo_ground
+  placement:
+    from_site_set: nodalarc:site-sets/earth/meo/earth-meo-gateway-sites.yaml
+  apply:
+    scheduling:
+      selection_policy:
+        highest_elevation: {}
+      handover_policy:
+        hysteresis:
+          discount_factor: 1.1
+          mask_fade_range_deg: 3.0
+      handover_mode: mbb
+      mbb_overlap_ticks: 30
+      mbb_reserve: 1
+      handover_concurrency: one_at_a_time
+      ranking_order:
+      - service_priority
+      - per_gs_rank
+      - satellite_ground_terminal_capacity
+      - lex_pair
+      mbb_preemption: 'off'
+      successor_abort_policy: hard_release
+      cross_tenant_displacement: 'off'
+      bbm_acquire_timeout_ticks: 1
+- id: geo_ground
+  placement:
+    from_site_set: nodalarc:site-sets/earth/geo/earth-geo-gateway-sites.yaml
+  apply:
+    scheduling:
+      selection_policy:
+        highest_elevation: {}
+      handover_policy:
+        hysteresis:
+          discount_factor: 1.1
+          mask_fade_range_deg: 3.0
+      handover_mode: mbb
+      mbb_overlap_ticks: 30
+      mbb_reserve: 1
+      handover_concurrency: one_at_a_time
+      ranking_order:
+      - service_priority
+      - per_gs_rank
+      - satellite_ground_terminal_capacity
+      - lex_pair
+      mbb_preemption: 'off'
+      successor_abort_policy: hard_release
+      cross_tenant_displacement: 'off'
+      bbm_acquire_timeout_ticks: 1
+link_rules:
+- id: leo_access
+  topology:
+    mode: visible_candidates
+  endpoints:
+  - select:
+      all:
+      - segment: leo_ground
+      - tag: leo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+    min_elevation_deg: 25
+  - select:
+      segment: leo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+- id: meo_access
+  topology:
+    mode: visible_candidates
+  endpoints:
+  - select:
+      all:
+      - segment: meo_ground
+      - tag: meo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+    min_elevation_deg: 10
+  - select:
+      segment: meo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+- id: geo_access
+  topology:
+    mode: visible_candidates
+  endpoints:
+  - select:
+      all:
+      - segment: geo_ground
+      - tag: geo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+      - mount: access_ka
+    min_elevation_deg: 5
+  - select:
+      segment: geo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+      - mount: access_ka
+- id: santiago_geo_access
+  topology:
+    mode: visible_candidates
+  endpoints:
+  - select:
+      all:
+      - segment: leo_ground
+      - tag: geo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+      - mount: access_ka
+    min_elevation_deg: 5
+  - select:
+      segment: geo
+    terminal:
+      all:
+      - role: access
+      - medium: rf
+      - mount: access_ka
+- id: leo_isl
+  topology:
+    mode: nearest_start
+    n: 2
+  endpoints:
+  - select:
+      segment: leo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+  - select:
+      segment: leo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+- id: meo_isl
+  topology:
+    mode: explicit_pairs
+    pairs:
+    - a: sat-p00s00
+      b: sat-p00s01
+    - a: sat-p00s01
+      b: sat-p00s02
+    - a: sat-p00s02
+      b: sat-p00s03
+    - a: sat-p00s03
+      b: sat-p01s03
+    - a: sat-p01s03
+      b: sat-p01s02
+    - a: sat-p01s02
+      b: sat-p01s01
+    - a: sat-p01s01
+      b: sat-p01s00
+    - a: sat-p01s00
+      b: sat-p02s00
+    - a: sat-p02s00
+      b: sat-p02s01
+    - a: sat-p02s01
+      b: sat-p02s02
+    - a: sat-p02s02
+      b: sat-p02s03
+    - a: sat-p02s03
+      b: sat-p03s03
+    - a: sat-p03s03
+      b: sat-p03s02
+    - a: sat-p03s02
+      b: sat-p03s01
+    - a: sat-p03s01
+      b: sat-p03s00
+    - a: sat-p03s00
+      b: sat-p04s00
+    - a: sat-p04s00
+      b: sat-p04s01
+    - a: sat-p04s01
+      b: sat-p04s02
+    - a: sat-p04s02
+      b: sat-p04s03
+    - a: sat-p04s03
+      b: sat-p05s03
+    - a: sat-p05s03
+      b: sat-p05s02
+    - a: sat-p05s02
+      b: sat-p05s01
+    - a: sat-p05s01
+      b: sat-p05s00
+    - a: sat-p05s00
+      b: sat-p00s00
+  endpoints:
+  - select:
+      segment: meo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+  - select:
+      segment: meo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+- id: geo_isl
+  topology:
+    mode: nearest_start
+    n: 2
+  endpoints:
+  - select:
+      segment: geo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+  - select:
+      segment: geo
+    terminal:
+      all:
+      - role: isl
+      - medium: optical
+- id: meo_to_geo
+  topology:
+    mode: visible_candidates
+    n: 1
+  endpoints:
+  - select:
+      all:
+      - segment: meo
+      - slot: 0
+      - any:
+        - plane: 0
+        - plane: 3
+    terminal:
+      all:
+      - role: crosslink
+      - medium: optical
+  - select:
+      segment: geo
+    terminal:
+      all:
+      - role: crosslink
+      - medium: optical
+routing:
+  domains:
+  - id: leo_network
+    protocol: isis
+    selectors:
+    - any:
+      - segment: leo
+      - tag: leo
+    area_assignment:
+      strategy: flat
+  - id: meo_network
+    protocol: ospf
+    selectors:
+    - any:
+      - segment: meo
+      - tag: meo
+    area_assignment:
+      strategy: flat
+  - id: geo_network
+    protocol: isis
+    selectors:
+    - any:
+      - segment: geo
+      - tag: geo
+    area_assignment:
+      strategy: flat
+  boundaries:
+  - protocol: bgp
+    export:
+    - from: leo_network
+      to: meo_network
+      prefixes:
+        aggregate_of: originated
+    - from: meo_network
+      to: leo_network
+      prefixes:
+        aggregate_of: originated
+      transit: true
+  - protocol: bgp
+    export:
+    - from: leo_network
+      to: geo_network
+      prefixes:
+        aggregate_of: originated
+    - from: geo_network
+      to: leo_network
+      prefixes:
+      - 0.0.0.0/0
+  - protocol: bgp
+    at:
+      segment: meo
+    export:
+    - from: meo_network
+      to: geo_network
+      prefixes:
+        aggregate_of: originated
+      transit: true
+    - from: geo_network
+      to: meo_network
+      prefixes:
+        aggregate_of: originated
+simulation:
+  candidate_limits:
+    max_pairs_per_rule: 2000
+    max_pairs_per_tick: 10000
+time:
+  start_time: '2026-06-08T00:00:00Z'
+  step_seconds: 1
+  compression: 1
+dispatch:
+  latency_authority: ome
+  max_latency_age_ticks: 10

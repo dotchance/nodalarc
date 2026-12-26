@@ -25,8 +25,9 @@ A session is assembled from reusable catalog building blocks:
 - **addressing** - address pools for generated nodes (satellites).
 - **routing** - one or more routing domains over selected nodes, with boundaries
   redistributing between them. The grammar defines `isis`, `ospf`, `bgp`, and
-  `static`; the current runtime executes `isis`, `ospf`, and `static` and rejects
-  `bgp` before deployment. A supported session can mix protocols.
+  `static` domains; the current runtime executes `isis`, `ospf`, and `static` and
+  rejects a `bgp` domain before deployment. Two domains can exchange routes by
+  `static` or `bgp`. A supported session can mix protocols.
 - **workload profiles** - what each node runs: the catalog profile carrying its
   complete container composition, taken from its node definition, its segment,
   or its own placed entry.
@@ -49,6 +50,7 @@ still decide whether a link is actually active.
 | `earth-geo-inmarsat.yaml` | Representative GEO commercial-relay-style session. |
 | `earth-geo-tdrs.yaml` | Representative GEO relay/TDRS-style session. |
 | `earth-leo-heo-geo-luna-reachability.yaml` | Multi-regime session: LEO, HEO, GEO, a lunar relay, and lunar ground reachability in one experiment. |
+| `earth-leo-meo-geo-peering.yaml` | Three satellite networks with a routing protocol each. They exchange routes by BGP at ground sites they share and between chosen satellites. |
 | `earth-luna-quic.yaml` | Earth-to-Luna application path: a QUIC client host on an Earth site reaches a QUIC server host on the lunar surface through LEO, GEO, and cislunar relay hops. |
 
 The reusable parts live under `catalog/nodalarc/` (bodies, terminals, orbits,

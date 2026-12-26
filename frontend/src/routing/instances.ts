@@ -74,7 +74,8 @@ export function areasText(instance: NodeRoutingInstance): string {
   return instance.areas.join(", ");
 }
 
-/** A node's areas and border roles in one instance, e.g. "areas 0.0.0.0, 0.0.0.1 · ABR". */
+/** A node's areas and border roles in one instance, e.g. "areas 0.0.0.0, 0.0.0.1 · ABR", and the
+ *  number a router that speaks BGP for the instance's network has there. */
 export function instanceDetail(instance: NodeRoutingInstance): string {
   const parts: string[] = [];
   if (instance.areas.length > 0) {
@@ -82,6 +83,7 @@ export function instanceDetail(instance: NodeRoutingInstance): string {
   }
   if (instance.area_border) parts.push("ABR");
   if (instance.as_boundary) parts.push("ASBR");
+  if (instance.as_number !== null) parts.push(`BGP AS ${instance.as_number}`);
   return parts.length > 0 ? parts.join(" · ") : "participant";
 }
 

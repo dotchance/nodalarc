@@ -592,3 +592,36 @@ def next_change_of_nearest(
         change = float(math.ceil(high))
         return change, before, nearest(change)
     return None
+
+
+def routed_path(
+    operator: Operator,
+    shown: ShownNetwork,
+    source: str,
+    destination: str,
+    address: str | None = None,
+) -> list[str]:
+    """The routers a packet passes from one router toward an address of another, its loopback if
+    none is named, by each one's own forwarding table. It ends early where a router has no route or
+    the packet would come back."""
+    target = address or loopback_of(shown.nodes[destination])
+    by_address = shown.node_by_address()
+    peers = {
+        (node_id, link_interface(link, node_id)): peer_of(link, node_id)
+        for link in shown.latest["links"]
+        if link["state"] == "active"
+        for node_id in link_key(link)
+    }
+    path = [source]
+    while path[-1] != destination:
+        with operator.terminal(path[-1]) as terminal:
+            hops = next_interfaces(terminal.run(f"show ip route {target} json"))
+        following = [
+            # On a site network the router sends straight to the address it looks for.
+            peers.get((path[-1], interface)) or by_address.get(hop or target)
+            for interface, hop in hops
+        ]
+        if not following or following[0] is None or following[0] in path:
+            break
+        path.append(following[0])
+    return path

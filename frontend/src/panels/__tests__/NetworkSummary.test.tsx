@@ -29,6 +29,7 @@ function isis(domainId: string, area: string, extra: Partial<NodeRoutingInstance
     interfaces: [],
     area_border: false,
     as_boundary: false,
+    as_number: null,
     ...extra,
   } satisfies NodeRoutingInstance;
 }
@@ -45,7 +46,7 @@ describe("NetworkSummary", () => {
       nodes: [
         node("sat-1", "satellite", "router", [isis("earth", "49.0001", { area_border: true })]),
         node("sat-2", "satellite", "router", [isis("earth", "49.0002")]),
-        node("gw-1", "ground_station", "router", [isis("earth", "49.0002", { as_boundary: true })]),
+        node("gw-1", "ground_station", "router", [isis("earth", "49.0002", { as_boundary: true, as_number: null })]),
         node("probe", "ground_station", "forwarding_only", []),
         node("host", "ground_station", "host", []),
       ],

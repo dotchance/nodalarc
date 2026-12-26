@@ -417,8 +417,8 @@ separate assignments when the desired IPv4 and IPv6 prefix lengths differ.
 Routing is an optional set of routing instances, listed under
 `routing.domains`. Each instance selects its nodes and declares its own
 protocol; the selected nodes that run a routing workload participate in it. The current runtime supports `isis`, `ospf`, and `static`.
-BGP is structurally defined but currently rejected by the runtime-support
-gate.
+A `bgp` instance is structurally defined but currently rejected by the
+runtime-support gate.
 
 ```yaml
 routing:
@@ -486,7 +486,7 @@ the same BFD timers; resolution refuses a session where they differ.
 
 A fixed link rule that can join two routers sharing no instance needs a
 boundary with a `protocol` between their instances. The current runtime supports
-`static`; `isis`, `ospf`, `bgp` and `dtn_bundle` are support-gated.
+`static` and `bgp`; `isis`, `ospf` and `dtn_bundle` are support-gated.
 
 IS-IS and OSPF instances may declare MPLS, segment routing, and traffic
 engineering capabilities. Static instances carry no IGP capabilities.
@@ -597,6 +597,7 @@ make session DEFAULT_SESSION=catalog/nodalarc/sessions/earth-leo-walker.yaml
 | `earth-geo-inmarsat` | Representative fixed GEO commercial relay slots. |
 | `earth-geo-tdrs` | Representative fixed GEO relay slots. |
 | `earth-leo-heo-geo-luna-reachability` | Multi-regime Earth-Luna reachability experiment. |
+| `earth-leo-meo-geo-peering` | Three satellite networks with a routing protocol each. They exchange routes by BGP at ground sites they share and between chosen satellites. |
 | `earth-luna-dtn` | The QUIC sky with the lunar relay replaced by a DTN relay vehicle carrying a uD3TN store-and-forward host on its payload bus. |
 | `earth-luna-dtn-custody` | The DTN sky with the relay recomposed for bundle-layer custody: its uD3TN payload manages its own contact plan and holds bundles in storage through occlusions. |
 | `earth-luna-quic` | Earth-to-Luna QUIC application path with host endpoints at both ends. |

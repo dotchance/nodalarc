@@ -72,6 +72,9 @@ class NodeRoutingInstance(BaseModel):
     area_border: bool
     # Redistributes routing-boundary exports into the instance.
     as_boundary: bool
+    # The BGP autonomous system number the router speaks for the instance's network with, or None
+    # on a router that speaks no BGP.
+    as_number: int | None
 
     @model_validator(mode="after")
     def _areas_follow_the_protocol(self) -> NodeRoutingInstance:

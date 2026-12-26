@@ -79,6 +79,7 @@ const ORBITAL: BuilderWorldNode["routing_instances"][number] = {
   interfaces: [],
   area_border: false,
   as_boundary: false,
+  as_number: null,
 };
 
 const WORLD: BuilderWorld = {

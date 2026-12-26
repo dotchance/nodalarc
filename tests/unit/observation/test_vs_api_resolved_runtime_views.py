@@ -20,8 +20,8 @@ from vs_api.resolved_runtime_views import (
 from vs_api.session_context import SessionContext
 
 
-def _resolution():
-    path = Path("catalog/nodalarc/sessions/earth-leo-simple.yaml")
+def _resolution(name="earth-leo-simple"):
+    path = Path(f"catalog/nodalarc/sessions/{name}.yaml")
     return resolve_session_with_assets(
         yaml.safe_load(path.read_text(encoding="utf-8")),
         catalog=FilesystemCatalogReadView(CatalogRoots.from_catalog_root("catalog/nodalarc")),
@@ -119,6 +119,7 @@ def test_a_session_without_authored_routing_reports_the_domain_it_runs():
             ),
             area_border=False,
             as_boundary=False,
+            as_number=None,
         ),
     )
 
@@ -185,6 +186,20 @@ def test_the_moon_relays_are_reported_in_both_domains_and_as_as_boundary_routers
     )
     assert relay["earth_domain"].areas == ("49.0001",)
     assert relay["luna_domain"].areas == ("0.0.0.0",)
+
+
+def test_a_router_that_speaks_bgp_reports_the_number_of_its_network():
+    """Denver holds a LEO gateway and a MEO gateway, which exchange routes by BGP. The numbers are
+    derived, so the page is where a user learns which network a number in `show bgp` is."""
+    resolved = _resolution("earth-leo-meo-geo-peering").resolved
+    instances = routing_instances_by_node_id(resolved)
+    denver = {node_id: views for node_id, views in instances.items() if "denver" in node_id}
+    assert {(view.domain_id, view.as_number) for views in denver.values() for view in views} == {
+        ("leo_network", 64513),
+        ("meo_network", 64514),
+    }
+    madrid = next(views for node_id, views in instances.items() if "madrid" in node_id)
+    assert [view.as_number for view in madrid] == [None]
 
 
 def test_session_context_refuses_data_that_differs_from_the_recorded_files():

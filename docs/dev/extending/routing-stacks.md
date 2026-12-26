@@ -177,7 +177,11 @@ different values. Site LANs carry no terminal and no link parameters.
 A domain with BFD enabled runs `bfdd` and applies one BFD profile, carrying
 the authored timers, to every interface where the IGP runs actively.
 
-BGP is structurally defined in the grammar and gated by runtime support
+BGP runs between routing domains. `lib/nodalarc/bgp_peering.py` derives what
+two border routers have to agree on, whatever makes they are: autonomous
+system numbers, neighbors, and what each announces and accepts. The FRR
+adapter renders it as `bgpd` configuration. BGP as the protocol of a routing
+domain is structurally defined in the grammar and gated by runtime support
 until its execution path exists. DTN bundle *boundary adapters* are gated
 the same way. DTN *daemons* need no gate at all: a bundle protocol is a
 workload, and the shipped uD3TN profiles run one today without touching the

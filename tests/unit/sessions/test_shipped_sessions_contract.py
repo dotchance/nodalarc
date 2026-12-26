@@ -405,6 +405,7 @@ class TestTickRateContract:
         "earth-leo-walker": 1,
         "earth-meo-gps": 1,
         "earth-leo-heo-geo-luna-reachability": 1,
+        "earth-leo-meo-geo-peering": 1,
         "earth-luna-dtn": 1,
         "earth-luna-dtn-custody": 1,
         "earth-luna-quic": 1,

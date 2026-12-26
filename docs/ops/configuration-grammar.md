@@ -2093,13 +2093,13 @@ ExportRule = MappingBegin,
 (* Lets two routing domains reach each other. *)
 RoutingBoundary = MappingBegin,
                   (* How the two domains exchange routes where their routers share a site network or
-                     a link: `static` uses static routes. `isis`, `ospf`, `bgp` and `dtn_bundle` are
-                     not supported yet. Without it, the domains meet at the routers that belong to
-                     both. *)
+                     a link: `static` uses static routes and `bgp` external BGP. `isis`, `ospf` and
+                     `dtn_bundle` are not supported yet. Without it, the domains meet at the routers
+                     that belong to both. *)
                   [ "protocol", ( "static" | "isis" | "ospf" | "bgp" | "dtn_bundle" | Null ) ],
                   (* MPLS, segment routing and traffic engineering between the two domains. *)
                   [ "capabilities", ( RoutingCapabilities | Null ) ],
-                  (* Protocol timers. Only for IS-IS and OSPF. *)
+                  (* Protocol timers. Only for IS-IS, OSPF and BGP. *)
                   [ "timers", ( RoutingTimers | Null ) ],
                   (* Routers where the domains meet. One end of a link is enough. Without it, they
                      meet everywhere they can. *)
@@ -2127,13 +2127,19 @@ forbids non-null `holddown_ms` and `time_to_learn_ms`. `BfdConfig` defaults are
 `RoutingTimers.hello_interval_s` defaults to `1`, `hold_interval_s` defaults to
 `3`, and omitted `spf` and `bfd` fields default to their respective default
 objects. The hold interval must exceed the hello interval. A non-null `timers`
-field is valid only for `isis` and `ospf`.
+field is valid only for `isis` and `ospf`, and on a boundary for `bgp`.
 
 Instance ids (the `id` of each `routing.domains` entry) are unique. When
 `routing` is present, every node running a routing workload participates in
 an instance, and every instance has at least one participant; "Workload
 profile assignment" defines participation and routers. An enabled non-access
 rule that can join two routers sharing no instance requires a boundary.
+
+Two IS-IS instances, or two OSPF instances with the same timers and area, become
+one instance where both run on one link or one Ethernet segment. A session is an
+error when a terminal that can carry links inside one of them can also link to a
+router of the other whose terminal does the same, or when an Ethernet segment has
+two routers of each.
 
 A boundary's exports join exactly two different, existing instances.
 
@@ -2149,6 +2155,20 @@ A boundary's exports join exactly two different, existing instances.
 meets nowhere is an error. `static` needs links whose two ends stay the same: a
 place on a link whose terminals take other peers over time is an error.
 
+With `bgp` the two routers of a place run external BGP. On a shared Ethernet
+segment they are neighbors by their addresses there. Over a link the neighbor is
+the interface, so a link that moves finds the router at its new far end. Each
+instance has a private autonomous system number, 64512 and up in name order.
+`timers.hello_interval_s` is the keepalive interval and `hold_interval_s` the
+hold time, 3 to 65535 seconds; BGP has no `spf` timers. Every router at a place
+also runs BGP with every other such router of its own instance, from loopback to
+loopback, so the instance agrees on the best way out. They exchange IPv6 routes
+where both have an IPv6 loopback, and `transit` passes on IPv6 routes only
+there. A router speaks BGP for one instance. An IS-IS instance that exchanges
+routes by `bgp` has one area. A session over a link takes whichever router is at
+the far end, so it is an error when `at` leaves out a link between two routers
+that both have such sessions on the terminals that would carry it.
+
 `aggregate_of: originated` is the `from` instance's address block: its block on
 each body it is on, and the fewest prefixes that hold the loopbacks it has from
 an `addressing.loopbacks` range and none of another instance. A literal prefix
@@ -2158,7 +2178,8 @@ An export with `transit: true` also announces what the `from` instance learns
 from other instances, except the `to` instance's own block. Without it an
 instance announces nothing it has learned. With static routes, instances that
 pass routes on to each other in a ring can keep a route after its network is
-gone, or send packets around the ring.
+gone, or send packets around the ring. A BGP route carries the path it came by,
+and an instance takes no route that has already passed through it.
 
 At routers in both instances, a block is announced by the routers of the `from`
 instance that are on the ground, or by all of its routers outside the other
@@ -2167,6 +2188,15 @@ literal prefix on while its routing table holds it from the `from` instance, and
 passes a default on while it holds the `from` instance's block. With `static`,
 the receiving router holds each announced prefix toward the other router: its
 address on the Ethernet segment they share, or its loopback over a link.
+
+With `bgp`, a router announces its instance's block, or a literal prefix inside
+it, while it has a route from the instance to another router's network in it. A
+prefix that holds only its own networks it announces always. It announces a
+default while it has a route from the instance to another router's network in the
+block, and a literal prefix outside the block while it has exactly that route. In
+an instance of one router, or without IS-IS or OSPF, it announces them always.
+The receiving router accepts only what the other instance's exports announce to
+its own, and brings it into its instance.
 
 A block has no route in an address family that a receiving router does not
 carry, or in which the other router has no such address. A literal prefix of
@@ -2385,7 +2415,8 @@ construct. The production profile currently supports:
   the instance. IS-IS BFD is refused on an interface of an IPv6 router that
   reaches both IPv6 and IPv4-only neighbors, since FRR's isisd starts BFD
   there only toward neighbors that carry IPv6;
-- routing boundaries at routers in both instances, and with `protocol: static`;
+- routing boundaries at routers in both instances, and with `protocol` `static` or
+  `bgp`;
 - serialized ground handovers with `handover_concurrency: one_at_a_time`, at
   most one reserved MBB overlap, and one-tick BBM acquisition;
 - workload profiles at all three assignment levels, with the `frr` adapter
@@ -2410,7 +2441,7 @@ runtime execution:
 - BFD timers outside the ranges the participant's adapter renders;
 - a routing-instance participant whose adapter does not render the
   instance's protocol, capabilities or BFD timers;
-- routing boundaries with `protocol` `isis`, `ospf`, `bgp` or `dtn_bundle`;
+- routing boundaries with `protocol` `isis`, `ospf` or `dtn_bundle`;
 - an access link between ground stations on two bodies (a direct
   surface-to-surface link across bodies);
 - scheduling stated at both nodes of one candidate pair;

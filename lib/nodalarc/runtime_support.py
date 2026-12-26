@@ -13,7 +13,7 @@ The matrix is data, not code branches: ``resolve_session`` takes a
 supported sets, with no change to call sites.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -69,7 +69,6 @@ FEATURE_SUPPORT_NOTES: dict[tuple[FeatureCategory, str], str] = {
         "future runtime capability - three-body (CR3BP) propagation for NRHO/halo "
         "orbits; Kepler elements cannot represent these trajectories truthfully"
     ),
-    (FeatureCategory.PEERING_PROTOCOL, "bgp"): "planned runtime capability",
     (FeatureCategory.PEERING_PROTOCOL, "dtn_bundle"): "future runtime capability",
     (FeatureCategory.ROUTING_PROTOCOL, "bgp"): "planned runtime capability (eBGP-first)",
     (FeatureCategory.ADDRESSING_POOL, "loopbacks"): "supported pool class",
@@ -323,6 +322,26 @@ def check_peering_routers(
     ]
 
 
+def check_bgp_beside_areas(
+    *, boundary: str, domain_id: str, protocol: str, areas: int, adapters: Iterable[str]
+) -> list[UnsupportedFeature]:
+    """Check that the border routers of a domain can speak BGP to another while their own domain is
+    split into ``areas``. ``adapters`` are theirs; ``boundary`` names the boundary."""
+    return [
+        UnsupportedFeature(
+            category=FeatureCategory.PEERING_PROTOCOL,
+            value=f"{adapter}:bgp:{protocol}_areas",
+            message=(
+                f"{boundary}: {domain_id!r} is split into {areas} {protocol} areas, and workload "
+                f"adapter {adapter!r} renders BGP to another routing domain only for a domain "
+                "that is one area"
+            ),
+        )
+        for adapter in sorted(set(adapters))
+        if areas > 1 and not _protocol_support(adapter, protocol).bgp_beside_areas
+    ]
+
+
 def _protocol_support(adapter: str, protocol: str) -> RoutingProtocolSupport:
     support = registered_adapter_support().get(adapter)
     if support is None:
@@ -554,6 +573,12 @@ class RuntimeSupport(BaseModel):
             FeatureCategory.ROUTING_CAPABILITY,
             f"{protocol}:{capability}",
             "capability between two routing domains",
+        )
+
+    def unsupported_peering_bfd(self, protocol: str) -> UnsupportedFeature:
+        """No adapter renders BFD between two routing domains yet."""
+        return self._unsupported(
+            FeatureCategory.ROUTING_TIMER, f"{protocol}:bfd", "BFD between two routing domains"
         )
 
     def check_routing_protocol(self, protocol: str) -> UnsupportedFeature | None:

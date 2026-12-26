@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from nodalarc.bgp_peering import BgpSpeaker, bgp_speakers
 from nodalarc.model_validation import ADDRESS_FAMILIES, AddressFamily
 from nodalarc.models.segment_session import (
     PEERING_PROTOCOLS,
@@ -125,7 +126,8 @@ class RoutingProtocolSupport:
     link the protocol runs over, or None when it renders every rate; every
     declaration names it. ``sid_index_capacity`` is the largest prefix-SID
     index the adapter renders, declared exactly when it renders segment
-    routing.
+    routing. ``bgp_beside_areas`` says whether a domain that the protocol
+    splits into areas can exchange routes with another domain by BGP.
     """
 
     capabilities: frozenset[RoutingCapability] = frozenset()
@@ -134,6 +136,7 @@ class RoutingProtocolSupport:
     domains_per_router: int | None = field(kw_only=True)
     link_rate_floor_mbps: float | None = field(kw_only=True)
     sid_index_capacity: int | None = field(default=None, kw_only=True)
+    bgp_beside_areas: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.domains_per_router is not None and self.domains_per_router < 1:
@@ -223,6 +226,7 @@ class SessionContext:
     instance_areas_by_node: Mapping[str, tuple[InstanceAreas, ...]] = field(init=False)
     wan_interface_peers: Mapping[tuple[str, str], frozenset[str]] = field(init=False)
     router_exchanges: Mapping[str, RouterExchange] = field(init=False)
+    bgp_speakers: Mapping[str, BgpSpeaker] = field(init=False)
 
     def __post_init__(self) -> None:
         resolved = self.resolved
@@ -232,6 +236,7 @@ class SessionContext:
             "instance_areas_by_node": resolved.instance_areas_by_node(),
             "wan_interface_peers": resolved.wan_interface_peers(),
             "router_exchanges": resolved.router_exchanges(),
+            "bgp_speakers": bgp_speakers(resolved),
         }
         for name, value in derived.items():
             object.__setattr__(self, name, MappingProxyType(value))

@@ -6,7 +6,8 @@
 The stack is the FRR adapter's selection for a router: which FRR daemons run
 and which configuration fragments assemble into ``frr.conf``, in what order.
 It is the union of what every routing domain the router participates in
-needs, plus OSPFv3 beside OSPFv2 when the router carries IPv6.
+needs, plus OSPFv3 beside OSPFv2 when the router carries IPv6, plus BGP on a
+router that exchanges routes with another domain by it.
 
 Kernel requirements (MPLS labels, TTL propagation) are engine-neutral
 substrate facts and live in ``nodalarc.substrate.routing_requirements``.
@@ -75,8 +76,11 @@ def domain_supported(domain: ResolvedRoutingDomain) -> None:
 def resolve_router_stack(
     domains: tuple[ResolvedRoutingDomain, ...],
     address_families: frozenset[AddressFamily],
+    *,
+    bgp: bool = False,
 ) -> RouterStack:
-    """Select the daemons and fragments for a router in ``domains``."""
+    """Select the daemons and fragments for a router in ``domains``, which speaks BGP to other
+    domains when ``bgp`` says so."""
     if not domains:
         raise AdapterRenderRefusal("an FRR router participates in at least one routing domain")
     for domain in domains:
@@ -118,6 +122,9 @@ def resolve_router_stack(
         # provides its own labels and runs no LDP.
         selected.append("ldpd")
         fragments.append("ldpd")
+    if bgp:
+        selected.append("bgpd")
+        fragments.append("bgpd")
     selected.append("staticd")
     fragments.append("staticd")
     return RouterStack(daemons=tuple(selected), fragments=tuple(fragments))

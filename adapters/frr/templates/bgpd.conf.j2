@@ -1,0 +1,133 @@
+{# Copyright 2024-2026 .chance (dotchance)
+   SPDX-License-Identifier: AGPL-3.0-only
+   Additional terms under AGPL-3.0 Section 7 are in the NOTICE file. -#}
+{# External BGP with the routers of other routing domains. A session on an
+   interface takes whichever router is at the far end of the link, so it takes
+   any other autonomous system, and what is accepted is told apart by the first
+   one of the path. #}
+{% for sender in bgp.senders %}
+bgp as-path access-list from-{{ sender.domain_id }} permit ^{{ sender.as_number }}_
+{% endfor %}
+
+{# Between routers of one domain: only what came from another. Each knows the
+   domain's own networks by itself. #}
+bgp as-path access-list own-network permit ^$
+route-map inside deny 10
+ match as-path own-network
+exit
+route-map inside permit 20
+exit
+
+{% for facts in bgp.families %}
+{% set word = "ip" if facts.family == "ipv4" else "ipv6" %}
+{# Another border router is out of reach when the domain's own protocol has no
+   route to it. The aggregate below is a discard route for the whole block, and
+   without this filter it would count as a way to every router in it: what a
+   lost border router had announced would stay until its hold time ends. #}
+{% for source in facts.next_hop_sources %}
+route-map {{ facts.next_hop_filter }} permit {{ loop.index * 10 }}
+ match source-protocol {{ source }}
+exit
+{% endfor %}
+{{ word }} nht bgp route-map {{ facts.next_hop_filter }}
+
+{% if facts.sessions | selectattr("default") | list %}
+{% for prefix in facts.evidence %}
+{{ word }} prefix-list {{ facts.evidence_filter }} permit {{ prefix }}
+{% endfor %}
+route-map {{ facts.evidence_filter }} permit 10
+ match {{ word }} address prefix-list {{ facts.evidence_filter }}
+exit
+{% endif %}
+
+{# What it brings into BGP from inside its domain. #}
+{% for source in facts.originates %}
+{% for prefix in source.prefixes %}
+{{ word }} prefix-list {{ source.filter }} permit {{ prefix }}
+{% endfor %}
+route-map {{ source.filter }} permit 10
+ match {{ word }} address prefix-list {{ source.filter }}
+exit
+{% endfor %}
+
+{# What each other domain's exports let this router hear. #}
+{% for sender in facts.senders %}
+{% for prefix in sender.prefixes %}
+{{ word }} prefix-list {{ sender.filter }} permit {{ prefix }}
+{% endfor %}
+route-map {{ facts.accept_filter }} permit {{ loop.index * 10 }}
+ match as-path from-{{ sender.domain_id }}
+ match {{ word }} address prefix-list {{ sender.filter }}
+exit
+{% endfor %}
+route-map {{ facts.accept_filter }} deny 65535
+exit
+
+{# What this router's domain announces at each session. #}
+{% for session in facts.sessions if not session.inside %}
+{% for prefix in session.prefixes %}
+{{ word }} prefix-list {{ session.filter }} permit {{ prefix }}
+{% endfor %}
+{% if session.prefixes %}
+route-map {{ session.filter }} permit 10
+ match {{ word }} address prefix-list {{ session.filter }}
+exit
+{% endif %}
+route-map {{ session.filter }} deny 65535
+exit
+{% endfor %}
+{% endfor %}
+
+router bgp {{ bgp.as_number }}
+ bgp router-id {{ ipv4_loopback }}
+ no bgp default ipv4-unicast
+{% for session in bgp.sessions %}
+{% if session.interface %}
+ neighbor {{ session.name }} interface remote-as external
+{% else %}
+ neighbor {{ session.name }} remote-as {{ session.as_number }}
+{% endif %}
+{% if session.inside %}
+ neighbor {{ session.name }} update-source lo
+{% endif %}
+ neighbor {{ session.name }} timers {{ session.keepalive_s }} {{ session.hold_s }}
+ neighbor {{ session.name }} timers connect {{ bgp.connect_retry_s }}
+{% endfor %}
+{# The domain's block is an aggregate of the networks in it that the domain's
+   own protocol brings here, so a router that has lost its domain stops
+   announcing it. A default route goes out only while the filter
+   `has-own-network` finds a part of the block with another router's networks
+   in it. Rejected alternative: a static route for the block on this router,
+   which draws traffic to a router that cannot deliver it. Between routers of
+   one domain this router is the way to what it passes on.
+
+   What another router of the domain has learned is no route here: at distance
+   255 zebra never uses it. The domain's own protocol carries that route, from
+   the router that has it. If this router used it, it would bring it into the
+   domain as its own in the moment that router withdraws it, and the domain
+   would keep a way to a network that is gone. #}
+{% for facts in bgp.families %}
+ address-family {{ facts.family }} unicast
+  distance bgp 20 255 200
+{% for source in facts.originates %}
+  redistribute {{ source.source }} route-map {{ source.filter }}
+{% endfor %}
+{% for prefix in facts.aggregates %}
+  aggregate-address {{ prefix }}
+{% endfor %}
+{% for session in facts.sessions %}
+  neighbor {{ session.name }} activate
+{% if session.inside %}
+  neighbor {{ session.name }} next-hop-self
+  neighbor {{ session.name }} route-map inside out
+{% else %}
+  neighbor {{ session.name }} route-map {{ facts.accept_filter }} in
+  neighbor {{ session.name }} route-map {{ session.filter }} out
+{% if session.default %}
+  neighbor {{ session.name }} default-originate route-map {{ facts.evidence_filter }}
+{% endif %}
+{% endif %}
+{% endfor %}
+ exit-address-family
+{% endfor %}
+exit

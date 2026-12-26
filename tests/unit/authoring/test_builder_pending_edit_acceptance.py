@@ -228,8 +228,8 @@ def _boundaries_edit(
 ) -> dict[str, Any]:
     """A pending edit of the boundary list that changes what every boundary announces.
 
-    A boundary with a card is edited on its card, to a default both ways. One without is one
-    that writes a network out, and the field editor changes that network.
+    A boundary with a card is edited on its card, to a default both ways. The field editor
+    changes one without: the network it writes out, or whether what it learned is passed on.
     """
     assert draft.applied_session is not None and draft.applied_revision is not None
     applied_revision = draft.applied_revision
@@ -264,6 +264,13 @@ def _boundaries_edit(
         for export, item in enumerate(base[index]["export"])
         if isinstance(item["prefixes"], list)
     ]
+    commands += [
+        _set_scalar(edited, f"/boundaries/{index}/export/{export}/transit", False)
+        for index, card in enumerate(described.widget.boundaries)
+        if card is None
+        for export, item in enumerate(base[index]["export"])
+        if item.get("transit")
+    ]
     if commands:
         edited = edit(edited.working, {"kind": "controls", "commands": commands})
         assert edited.issues == ()
@@ -279,6 +286,11 @@ def _with_the_same_edits(stored: dict[str, Any]) -> dict[str, Any]:
     for domain in routing.get("domains", ()):
         domain["timers"] = {**domain.get("timers", {}), **TIMERS}
     for boundary in routing.get("boundaries", ()):
+        if "at" in boundary:
+            for export in boundary["export"]:
+                if export.get("transit"):
+                    export["transit"] = False
+            continue
         written = [
             export
             for export in boundary["export"]
@@ -286,6 +298,8 @@ def _with_the_same_edits(stored: dict[str, Any]) -> dict[str, Any]:
         ]
         for export in written or boundary["export"]:
             export["prefixes"] = [OTHER_NETWORK if written else "0.0.0.0/0"]
+            if not written:
+                export.pop("transit", None)
     return edited
 
 

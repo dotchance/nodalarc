@@ -8,6 +8,7 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass
 
+from nodalarc.bgp_peering import as_numbers, networks_spoken_for
 from nodalarc.models.resolved_session import IsisInstanceAreas, OspfInstanceAreas, ResolvedSession
 from nodalarc.models.vs_api import NodeInstanceInterface, NodeRoutingInstance
 from nodalarc.resolve_session import SessionResolution
@@ -102,6 +103,12 @@ def routing_instances_by_node_id(
         for node_id, domain_ids in resolved.as_boundary_instances_by_node().items()
         for domain_id in domain_ids
     }
+    numbers = as_numbers(resolved)
+    number_spoken_for = {
+        (node_id, domain_id): numbers[domain_id]
+        for node_id, domain_ids in networks_spoken_for(resolved).items()
+        for domain_id in domain_ids
+    }
     instances: dict[str, list[NodeRoutingInstance]] = {}
     for domain in resolved.routing_domains:
         for node_id in domain.node_ids:
@@ -125,6 +132,7 @@ def routing_instances_by_node_id(
                     interfaces=interfaces,
                     area_border=key in area_border,
                     as_boundary=key in as_boundary,
+                    as_number=number_spoken_for.get(key),
                 )
             )
     return {node_id: tuple(items) for node_id, items in instances.items()}

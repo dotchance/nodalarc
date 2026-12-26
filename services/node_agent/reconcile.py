@@ -63,13 +63,21 @@ def switch_off_ipv6_on_managed_devices() -> list[str]:
     switched. Links keep running across a Node Agent upgrade on the devices an earlier Node Agent
     made, and the host-side proofs refuse a device with IPv6 on, so a device made before the rule
     gets it here before the Node Agent serves a command. Runs with the calling thread in the server
-    namespace, where the devices are listed."""
-    with IPRoute() as ipr:
-        names = sorted(_managed_devices(ipr))
+    namespace, where the devices are listed.
+
+    A pod that ends takes its devices with it, also while they are gone through here. A device that
+    is no longer there needs no rule."""
     switched = []
-    for name in names:
-        if host_ipv6_sysctl(name).read_text().strip() != "1":
-            switch_off_host_ipv6(name)
+    with IPRoute() as ipr:
+        for name in sorted(_managed_devices(ipr)):
+            try:
+                if host_ipv6_sysctl(name).read_text().strip() == "1":
+                    continue
+                switch_off_host_ipv6(name)
+            except OSError:
+                if name in _managed_devices(ipr):
+                    raise
+                continue
             switched.append(name)
     return switched
 
